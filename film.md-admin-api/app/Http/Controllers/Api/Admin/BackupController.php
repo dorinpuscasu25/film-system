@@ -13,7 +13,9 @@ use App\Services\Backups\Rclone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -134,6 +136,7 @@ class BackupController extends ApiController
         $data = $request->validate(['file' => ['required', 'string', 'max:255']]);
 
         abort_if($this->manager->filePath($backupRun, $data['file']) === null, Response::HTTP_NOT_FOUND, 'Fișierul nu mai există pe server.');
+        $this->ensureDownloadEncryptionConfigured();
 
         $this->auditLog->record('backup.download', 'backup_run', $backupRun->id, ['file' => $data['file']], $request->user(), $request);
 
@@ -147,6 +150,7 @@ class BackupController extends ApiController
         $data = $request->validate(['file' => ['required', 'string', 'max:255']]);
 
         abort_if($this->manager->preMigrationPath($data['file']) === null, Response::HTTP_NOT_FOUND, 'Fișierul nu există.');
+        $this->ensureDownloadEncryptionConfigured();
 
         $this->auditLog->record('backup.download', 'pre_migration_dump', null, ['file' => $data['file']], $request->user(), $request);
 
@@ -170,7 +174,46 @@ class BackupController extends ApiController
 
         abort_if($path === null, Response::HTTP_NOT_FOUND);
 
-        return response()->download($path, basename($path), ['Content-Type' => 'application/octet-stream']);
+        // Only ciphertext ever leaves the server. Files already encrypted at
+        // rest are sent as they are; older plaintext dumps are encrypted on
+        // the fly with the passphrase from .env, which only the owner holds.
+        if (str_ends_with($path, '.enc')) {
+            return response()->download($path, basename($path), ['Content-Type' => 'application/octet-stream']);
+        }
+
+        $this->ensureDownloadEncryptionConfigured();
+
+        $directory = storage_path('app/private/backup-downloads');
+        if (! is_dir($directory)) {
+            mkdir($directory, 0700, true);
+        }
+        $encrypted = $directory.'/'.Str::random(32).'.enc';
+
+        $result = Process::timeout((int) config('backups.timeout', 10800))
+            ->env(['BACKUP_ENCRYPTION_PASSPHRASE' => (string) config('backups.encryption_passphrase')])
+            ->run([
+                (string) config('backups.binaries.openssl'), 'enc', '-aes-256-cbc', '-pbkdf2', '-iter', '200000', '-salt',
+                '-in', $path, '-out', $encrypted, '-pass', 'env:BACKUP_ENCRYPTION_PASSPHRASE',
+            ]);
+
+        if (! $result->successful() || ! is_file($encrypted)) {
+            @unlink($encrypted);
+            report(new \RuntimeException('Backup download encryption failed: '.Str::limit($result->errorOutput(), 500)));
+            abort(Response::HTTP_INTERNAL_SERVER_ERROR, 'Fișierul nu a putut fi criptat pentru descărcare.');
+        }
+
+        return response()
+            ->download($encrypted, basename($path).'.enc', ['Content-Type' => 'application/octet-stream'])
+            ->deleteFileAfterSend();
+    }
+
+    private function ensureDownloadEncryptionConfigured(): void
+    {
+        abort_unless(
+            $this->settings->encryptionAvailable(),
+            Response::HTTP_CONFLICT,
+            'Descărcarea backup-urilor este blocată: setează BACKUP_ENCRYPTION_PASSPHRASE în .env, iar fișierele vor fi descărcate doar criptate.',
+        );
     }
 
     public function updateSettings(Request $request): JsonResponse
@@ -193,7 +236,11 @@ class BackupController extends ApiController
             'remote' => ['sometimes', 'array'],
             'remote.enabled' => ['sometimes', 'boolean'],
             'remote.destination' => ['sometimes', 'nullable', 'string', 'max:500', 'regex:/^[A-Za-z0-9_.\-]+:[^\s]*$/'],
-            'remote.rclone_config' => ['sometimes', 'nullable', 'string', 'max:20000'],
+            'remote.rclone_config' => ['sometimes', 'nullable', 'string', 'max:20000', function (string $attribute, mixed $value, \Closure $fail): void {
+                if (is_string($value) && ($problem = BackupSettings::unsafeRcloneConfigReason($value)) !== null) {
+                    $fail($problem);
+                }
+            }],
             'remote.clear_rclone_config' => ['sometimes', 'boolean'],
             'remote.prune' => ['sometimes', 'boolean'],
             'notifications' => ['sometimes', 'array'],

@@ -205,6 +205,8 @@ class AuthApiTest extends TestCase
 
     public function test_admin_login_returns_a_bearer_token_and_me_payload(): void
     {
+        Mail::fake();
+
         $loginResponse = $this->postJson('/api/v1/auth/login', [
             'email' => 'admin@filmoteca.md',
             'password' => 'password',
@@ -212,10 +214,18 @@ class AuthApiTest extends TestCase
         ]);
 
         $loginResponse
-            ->assertOk()
+            ->assertAccepted()
+            ->assertJsonPath('next_step', 'email_code');
+
+        $code = collect(Mail::sent(\App\Mail\LoginCodeMail::class))->last()->code;
+
+        $verifyResponse = $this->postJson('/api/v1/auth/login/verify', [
+            'challenge_token' => $loginResponse->json('challenge_token'),
+            'code' => $code,
+        ])->assertOk()
             ->assertJsonPath('user.admin_panel_access', true);
 
-        $token = $loginResponse->json('token');
+        $token = $verifyResponse->json('token');
 
         $this->assertNotEmpty($token);
         $this->assertDatabaseCount('personal_access_tokens', 1);

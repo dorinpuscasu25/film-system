@@ -140,9 +140,27 @@ final class APIClient {
         try await request("storefront/content/\(slug)/recommendations", authenticated: true)
     }
 
-    func login(email: String, password: String) async throws -> AuthResponse {
+    func login(email: String, password: String) async throws -> LoginResult {
         struct Body: Encodable { let email: String; let password: String; let app = "client" }
-        return try await request("auth/login", method: "POST", body: Body(email: email, password: password))
+        let response: LoginResultResponse = try await request("auth/login", method: "POST", body: Body(email: email, password: password))
+        return try response.result()
+    }
+
+    func verifyLogin(challengeToken: String, code: String) async throws -> LoginResult {
+        struct Body: Encodable { let challenge_token: String; let code: String }
+        let response: LoginResultResponse = try await request("auth/login/verify", method: "POST", body: Body(challenge_token: challengeToken, code: code))
+        return try response.result()
+    }
+
+    func resendLogin(challengeToken: String) async throws -> LoginResult {
+        struct Body: Encodable { let challenge_token: String }
+        let response: LoginResultResponse = try await request("auth/login/resend", method: "POST", body: Body(challenge_token: challengeToken))
+        return try response.result()
+    }
+
+    func changePasswordOnLogin(challengeToken: String, password: String) async throws -> AuthResponse {
+        struct Body: Encodable { let challenge_token: String; let password: String; let password_confirmation: String }
+        return try await request("auth/login/password", method: "POST", body: Body(challenge_token: challengeToken, password: password, password_confirmation: password))
     }
 
     func register(name: String, email: String, password: String, locale: LocaleCode) async throws -> RegistrationResponse {

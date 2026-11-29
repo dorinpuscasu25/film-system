@@ -11,8 +11,23 @@ use Illuminate\Support\Facades\DB;
 
 class HomePageService
 {
-    /** @var Collection<int, Content>|null */
+    /**
+     * The published catalogue, kept for the duration of ONE request only. Under Octane the
+     * controllers (and this service injected into them) live as long as the worker, so a memo
+     * kept on the instance would serve a stale catalogue to every later request of that worker:
+     * a film published or added to the home page after the worker started was filtered out, and
+     * the home page showed it or not depending on which worker answered (and rebuilt the cache).
+     *
+     * @var Collection<int, Content>|null
+     */
     private ?Collection $publishedContent = null;
+
+    /** The request the memo belongs to, and when it was built (queue / console have one request). */
+    private ?object $publishedContentRequest = null;
+
+    private float $publishedContentAt = 0.0;
+
+    private const MEMO_SECONDS = 10.0;
 
     public function listSections(): Collection
     {
@@ -43,7 +58,7 @@ class HomePageService
                     : null;
 
                 if (! $section instanceof HomePageSection) {
-                    $section = new HomePageSection();
+                    $section = new HomePageSection;
                 }
 
                 $section->fill([
@@ -240,6 +255,16 @@ class HomePageService
 
     public function publishedContentForHome(): Collection
     {
+        $request = app()->bound('request') ? app('request') : null;
+        if ($this->publishedContent !== null
+            && ($this->publishedContentRequest !== $request || microtime(true) - $this->publishedContentAt > self::MEMO_SECONDS)) {
+            $this->publishedContent = null;
+        }
+        $this->publishedContentRequest = $request;
+        if ($this->publishedContent === null) {
+            $this->publishedContentAt = microtime(true);
+        }
+
         return $this->publishedContent ??= $this->publishedContentQuery()
             ->orderByDesc('is_featured')
             ->orderBy('sort_order')

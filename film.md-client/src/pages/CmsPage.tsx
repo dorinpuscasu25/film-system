@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import DOMPurify from "dompurify";
 import { useParams } from "react-router-dom";
 import { getCmsPage, PublicCmsPage } from "../lib/storefront";
 import { useLanguage } from "../contexts/LanguageContext";
@@ -42,6 +43,12 @@ export function CmsPage() {
     void loadPage();
   }, [currentLanguage.code, slug]);
 
+  // The API already sanitizes CMS HTML; this is a second, client-side barrier.
+  const safeContent = useMemo(
+    () => DOMPurify.sanitize(page?.content || "", { FORBID_TAGS: ["style", "form", "iframe"], ADD_TAGS: ["oembed"], ADD_ATTR: ["url", "target"] }),
+    [page?.content],
+  );
+
   if (isLoading) {
     return <div className="container mx-auto px-4 pb-20 pt-32 text-gray-400 md:px-8">Se încarcă pagina...</div>;
   }
@@ -59,7 +66,7 @@ export function CmsPage() {
       <article className="cms-content text-gray-200">
         <h1 className="mb-6 text-4xl font-bold text-white md:text-5xl">{page.title}</h1>
         {page.excerpt ? <p className="mb-8 text-lg leading-8 text-gray-400">{page.excerpt}</p> : null}
-        <div dangerouslySetInnerHTML={{ __html: page.content || "" }} />
+        <div dangerouslySetInnerHTML={{ __html: safeContent }} />
       </article>
     </div>
   );

@@ -211,7 +211,8 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
 
       {/* Unified Checkout renders its iframes here (embedded mode, no redirect). */}
       <div id={selectionId} className={phase === 'confirming' ? 'hidden' : ''} />
-      <div id={screenId} className={`mt-3 rounded-xl bg-white ${phase === 'confirming' ? 'hidden' : ''}`} />
+      {/* No background of our own: the iframe uses the Look & feel published in Business Center. */}
+      <div id={screenId} className={`mt-3 overflow-hidden rounded-xl ${phase === 'confirming' ? 'hidden' : ''}`} />
 
       <p className="mt-4 text-center text-xs text-gray-400">{t('wallet.card_secure_notice')}</p>
     </div>

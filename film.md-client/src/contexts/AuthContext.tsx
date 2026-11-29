@@ -8,6 +8,12 @@ import {
   deleteStorefrontProfile,
   fetchCurrentUser,
   loginWithPassword,
+  verifyLoginCode as verifyLoginCodeRequest,
+  resendLoginCode as resendLoginCodeRequest,
+  changePasswordOnLogin as changePasswordOnLoginRequest,
+  isLoginChallenge,
+  type LoginChallengePayload,
+  type LoginResultPayload,
   logoutCurrentUser,
   readAuthToken,
   registerWithPassword,
@@ -49,7 +55,11 @@ interface AuthContextType {
   pendingRegistration: PendingRegistrationState | null;
   isAuthModalOpen: boolean;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  /** Resolves to the next step (email code / new password), or null once signed in. */
+  login: (email: string, password: string) => Promise<LoginChallengePayload | null>;
+  verifyLoginCode: (challengeToken: string, code: string) => Promise<LoginChallengePayload | null>;
+  resendLoginCode: (challengeToken: string) => Promise<LoginChallengePayload>;
+  changePasswordOnLogin: (challengeToken: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string, preferredLocale?: "en" | "ro" | "ru") => Promise<void>;
   verifyRegistration: (code: string) => Promise<void>;
   resendRegistration: (email?: string) => Promise<void>;
@@ -232,12 +242,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const login = async (email: string, password: string) => {
-    const response = await loginWithPassword(email, password);
+  const finishLogin = (response: LoginResultPayload): LoginChallengePayload | null => {
+    if (isLoginChallenge(response)) {
+      return response;
+    }
+
     writeAuthToken(response.token);
     applySessionUser(response.user);
     setPendingRegistration(null);
     setIsAuthModalOpen(false);
+
+    return null;
+  };
+
+  const login = async (email: string, password: string) => finishLogin(await loginWithPassword(email, password));
+
+  const verifyLoginCode = async (challengeToken: string, code: string) =>
+    finishLogin(await verifyLoginCodeRequest(challengeToken, code));
+
+  const resendLoginCode = (challengeToken: string) => resendLoginCodeRequest(challengeToken);
+
+  const changePasswordOnLogin = async (challengeToken: string, password: string) => {
+    finishLogin(await changePasswordOnLoginRequest(challengeToken, password));
   };
 
   const register = async (name: string, email: string, password: string, preferredLocale?: "en" | "ro" | "ru") => {
@@ -358,6 +384,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthModalOpen,
         isLoading,
         login,
+        verifyLoginCode,
+        resendLoginCode,
+        changePasswordOnLogin,
         register,
         verifyRegistration,
         resendRegistration,

@@ -13,6 +13,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'wallet_id',
     'provider',
     'payment_method',
+    'channel',
+    'card_brand',
+    'card_last4',
     'provider_reference',
     'billing_address_id',
     'subscriber_id',
@@ -63,6 +66,16 @@ class PaymentTopUp extends Model
     public const METHOD_CARD = 'card';
 
     public const METHOD_MIA = 'mia';
+
+    public const CHANNEL_CARD = 'card';
+
+    public const CHANNEL_APPLE_PAY = 'apple_pay';
+
+    public const CHANNEL_GOOGLE_PAY = 'google_pay';
+
+    public const CHANNEL_MIA = 'mia';
+
+    public const CHANNEL_CARD_LEGACY = 'card_legacy';
 
     public function getRouteKeyName(): string
     {

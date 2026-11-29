@@ -51,7 +51,9 @@ class EmailVerificationService
 
     public function consumeRegistrationCode(string $email, string $code): User
     {
-        return DB::transaction(function () use ($email, $code): User {
+        // The transaction returns instead of throwing on a wrong code, so the
+        // attempt counter that checkCode() increments is committed.
+        $result = DB::transaction(function () use ($email, $code): User|string {
             $normalizedEmail = strtolower(trim($email));
             $user = User::query()
                 ->where('email', $normalizedEmail)
@@ -60,9 +62,7 @@ class EmailVerificationService
                 ->first();
 
             if ($user === null) {
-                throw ValidationException::withMessages([
-                    'email' => ['No pending registration was found for this email.'],
-                ]);
+                return 'email';
             }
 
             $verification = EmailVerificationCode::query()
@@ -73,16 +73,28 @@ class EmailVerificationService
                 ->lockForUpdate()
                 ->first();
 
-            if ($verification === null || ! hash_equals($verification->code_hash, hash('sha256', trim($code)))) {
-                throw ValidationException::withMessages([
-                    'code' => ['The confirmation code is invalid or expired.'],
-                ]);
+            if ($verification === null || ! $verification->checkCode($code)) {
+                return 'code';
             }
 
             $verification->forceFill(['consumed_at' => now()])->save();
 
             return $user;
         });
+
+        if ($result === 'email') {
+            throw ValidationException::withMessages([
+                'email' => ['No pending registration was found for this email.'],
+            ]);
+        }
+
+        if (! $result instanceof User) {
+            throw ValidationException::withMessages([
+                'code' => ['The confirmation code is invalid or expired.'],
+            ]);
+        }
+
+        return $result;
     }
 
     public function consumeRegistrationToken(string $token): User
@@ -165,11 +177,13 @@ class EmailVerificationService
      * Validates the reset code and sets the new password.
      *
      * Every existing API token is revoked so a session that was open on a
-     * stolen device cannot survive the reset.
+     * stolen device cannot survive the reset. A successful reset also clears a
+     * forced password change: the new password was chosen by someone who
+     * controls the mailbox.
      */
     public function consumePasswordResetCode(string $email, string $code, string $password): User
     {
-        return DB::transaction(function () use ($email, $code, $password): User {
+        $result = DB::transaction(function () use ($email, $code, $password): ?User {
             $normalizedEmail = strtolower(trim($email));
             $user = User::query()
                 ->where('email', $normalizedEmail)
@@ -185,18 +199,24 @@ class EmailVerificationService
                 ->lockForUpdate()
                 ->first();
 
-            if ($user === null || $verification === null || ! hash_equals($verification->code_hash, hash('sha256', trim($code)))) {
-                throw ValidationException::withMessages([
-                    'code' => ['The reset code is invalid or expired.'],
-                ]);
+            if ($user === null || $verification === null || ! $verification->checkCode($code)) {
+                return null;
             }
 
             $verification->forceFill(['consumed_at' => now()])->save();
-            $user->forceFill(['password' => $password])->save();
+            $user->changePassword($password);
             $user->apiTokens()->delete();
 
             return $user;
         });
+
+        if ($result === null) {
+            throw ValidationException::withMessages([
+                'code' => ['The reset code is invalid or expired.'],
+            ]);
+        }
+
+        return $result;
     }
 
     private function localeFor(User $user): string

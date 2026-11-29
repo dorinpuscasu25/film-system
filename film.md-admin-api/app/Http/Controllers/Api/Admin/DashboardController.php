@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
 use App\Services\ContentScopeService;
+use App\Services\PurchaseReturnService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -381,6 +382,16 @@ class DashboardController extends ApiController
             'own_amount' => round((float) data_get($transaction->meta ?? [], 'own_amount', 0), 2),
             'platform_percent' => round((float) data_get($transaction->meta ?? [], 'platform_percent', 0), 2),
             'funding_source' => data_get($transaction->meta ?? [], 'funding_source'),
+            'channel_label' => data_get($transaction->meta ?? [], 'channel_label') ?? match (data_get($transaction->meta ?? [], 'funding_source')) {
+                'apple' => 'App Store',
+                'platform' => 'Bonus',
+                default => null,
+            },
+            'returnable' => $transaction->type === WalletTransaction::TYPE_PURCHASE
+                && (float) $transaction->amount < 0
+                && ! app(PurchaseReturnService::class)->isReturned($transaction),
+            'is_purchase_return' => $transaction->type === WalletTransaction::TYPE_REFUND
+                && data_get($transaction->meta ?? [], 'purchase_transaction_id') !== null,
             'access_location' => $accessLocation,
             'access_location_label' => match ($accessLocation) {
                 ContentEntitlement::ACCESS_LOCATION_MOLDOVA => 'Moldova',

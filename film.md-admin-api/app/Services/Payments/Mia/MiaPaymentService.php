@@ -64,6 +64,7 @@ class MiaPaymentService implements TopUpPaymentProvider
             'wallet_id' => $wallet->id,
             'provider' => PaymentTopUp::PROVIDER_MIA,
             'payment_method' => PaymentTopUp::METHOD_MIA,
+            'channel' => PaymentTopUp::CHANNEL_MIA,
             'billing_address_id' => $payload['billing_address_id'] ?? null,
             'subscriber_id' => 'user-'.$user->id,
             'amount' => $amount,

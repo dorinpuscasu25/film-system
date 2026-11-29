@@ -141,6 +141,11 @@ export interface WalletTransaction {
   status?: 'pending' | 'redirect_created' | 'processing' | 'paid' | 'failed' | 'canceled' | 'refunded';
   date: string;
   movieTitle?: string;
+  /** Where the money came from (top-ups and refunds): card, apple_pay, google_pay, mia, card_legacy. */
+  channel?: string;
+  cardBrand?: string;
+  cardLast4?: string;
+  fundingSource?: string;
 }
 
 export interface Review {

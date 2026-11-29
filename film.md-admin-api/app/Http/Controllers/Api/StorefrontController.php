@@ -22,6 +22,7 @@ use App\Services\Payments\TopUpSettlementService;
 use App\Services\PlaybackAccessService;
 use App\Services\StorefrontPurchaseService;
 use App\Services\WalletService;
+use App\Support\PaymentChannel;
 use App\Support\SalesChannel;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -124,7 +125,7 @@ class StorefrontController extends ApiController
             }
         }
 
-        $purchase = $this->purchases->purchase($user, $offer, $validated['access_location'] ?? null, SalesChannel::fromRequest($request));
+        $purchase = $this->purchases->purchase($user, $offer, $validated['access_location'] ?? null, SalesChannel::fromRequest($request), $this->geoLocation->resolveCountryCode($request));
         $libraryItem = $this->libraryItemData($purchase['entitlement'], $locale);
 
         return response()->json([
@@ -154,6 +155,9 @@ class StorefrontController extends ApiController
                 'payment_top_up_id' => $topUp->uuid,
                 'provider' => TopUpSettlementService::providerLabel($topUp->provider),
                 'payment_method' => $topUp->payment_method,
+                'channel' => PaymentChannel::ofTopUp($topUp),
+                'card_brand' => $topUp->card_brand,
+                'card_last4' => $topUp->card_last4,
                 'provider_order_id' => $topUp->provider_order_id,
                 'provider_status' => $topUp->provider_status,
                 'payment_url' => $topUp->provider_payment_url,

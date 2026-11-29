@@ -7,6 +7,7 @@ use App\Models\ContentCreator;
 use App\Models\CreatorFiscalProfile;
 use App\Models\PersonalAccessToken;
 use App\Models\User;
+use App\Services\RightsReportingService;
 use Database\Seeders\AccessControlSeeder;
 use Database\Seeders\ContentSeeder;
 use Database\Seeders\TaxonomySeeder;
@@ -45,7 +46,9 @@ class RightsHolderApiTest extends TestCase
             'iban' => 'md24 ag00 0225 1000 1310 4168',
             'bank_name' => 'Moldova Agroindbank',
             'bank_swift' => 'agrnmd2x',
-            'is_vat_payer' => true,
+            'vat_status' => 'payer',
+            'vat_deductible' => true,
+            'invoice_vat_rate' => 20,
             'vat_code' => '0405123',
             'contact_person' => 'Ion Borș',
             'phone' => '+373 69 000 000',
@@ -60,6 +63,8 @@ class RightsHolderApiTest extends TestCase
         $profile = CreatorFiscalProfile::query()->where('content_creator_id', $holder->id)->sole();
         $this->assertSame('PJ', $profile->person_type);
         $this->assertTrue($profile->is_vat_registered);
+        $this->assertSame('payer', $profile->vat_status);
+        $this->assertTrue($profile->vat_deductible);
         $this->assertSame('1003600012345', $profile->tax_identifier);
         $this->assertSame('MD24AG000225100013104168', $profile->iban);
         $this->assertSame(20.0, (float) $profile->vat_rate);
@@ -92,7 +97,8 @@ class RightsHolderApiTest extends TestCase
         ]);
 
         $this->patchJson("/api/v1/admin/content-creators/{$holder->id}", [
-            'name' => 'Titular', 'person_type' => 'PJ', 'idno' => '1003600099999', 'is_vat_payer' => true,
+            'name' => 'Titular', 'person_type' => 'PJ', 'idno' => '1003600099999',
+            'vat_status' => 'payer', 'vat_deductible' => true, 'invoice_vat_rate' => 20,
         ], $this->auth())->assertOk();
 
         $this->assertSame('2026-11-12', Carbon::parse($old->fresh()->effective_until)->toDateString());
@@ -168,7 +174,7 @@ class RightsHolderApiTest extends TestCase
 
         $this->postJson('/api/v1/admin/reporting/fiscal-profiles', [
             'content_creator_id' => $holder->id, 'person_type' => 'PJ', 'tax_residency' => 'MD',
-            'is_vat_registered' => true, 'vat_rate' => 20, 'withholding_enabled' => false, 'withholding_rate' => 0,
+            'vat_status' => 'payer', 'vat_rate' => 20, 'vat_deductible' => true, 'withholding_enabled' => false, 'withholding_rate' => 0,
             'tax_identifier' => '1003600012345', 'iban' => 'MD24AG000225100013104168', 'payment_currency' => 'MDL',
             'effective_from' => now()->toDateString(),
         ], $this->auth())->assertCreated();
@@ -225,6 +231,78 @@ class RightsHolderApiTest extends TestCase
         $this->assertSame('2001234567890', $holder->idno);
         $this->assertSame('MD24AG000225100013104168', $holder->iban);
         $this->assertSame('PJ', ContentCreator::query()->findOrFail($first)->person_type);
+    }
+
+    public function test_a_company_saved_without_a_vat_status_is_not_presumed_a_non_payer(): void
+    {
+        $id = $this->postJson('/api/v1/admin/content-creators', [
+            'name' => 'Studio Nou', 'person_type' => 'PJ', 'idno' => '1003600011111',
+        ], $this->auth())->assertCreated()->json('creator.id');
+
+        $holder = ContentCreator::query()->findOrFail($id);
+        $this->assertNull($holder->vat_status);
+        $this->assertFalse($holder->is_vat_payer);
+        $this->assertSame(sprintf('T%04d', $id), $holder->code);
+        $profile = CreatorFiscalProfile::query()->where('content_creator_id', $id)->sole();
+        $this->assertNull($profile->vat_status);
+        $this->assertContains('vat_status_missing', app(RightsReportingService::class)->diagnostics($holder));
+    }
+
+    public function test_combinations_outside_the_recovery_schema_are_refused(): void
+    {
+        // A VAT payer must say whether its invoice VAT is deductible and give the rate.
+        $this->postJson('/api/v1/admin/content-creators', [
+            'name' => 'X', 'person_type' => 'PJ', 'vat_status' => 'payer',
+        ], $this->auth())->assertUnprocessable()->assertJsonValidationErrors(['vat_deductible', 'vat_rate']);
+
+        // A person registered for VAT is not one of the six scenarios.
+        $this->postJson('/api/v1/admin/content-creators', [
+            'name' => 'Y', 'person_type' => 'PF', 'vat_status' => 'payer', 'vat_deductible' => true, 'invoice_vat_rate' => 20,
+        ], $this->auth())->assertUnprocessable()->assertJsonValidationErrors(['vat_status']);
+
+        // "Not applicable" is for persons only.
+        $holder = ContentCreator::query()->create(['name' => 'Z']);
+        $this->postJson('/api/v1/admin/reporting/fiscal-profiles', [
+            'content_creator_id' => $holder->id, 'person_type' => 'PJ', 'tax_residency' => 'MD', 'vat_status' => 'not_applicable',
+            'withholding_enabled' => false, 'withholding_rate' => 0, 'payment_currency' => 'MDL', 'effective_from' => now()->toDateString(),
+        ], $this->auth())->assertUnprocessable()->assertJsonValidationErrors(['vat_status']);
+        $this->assertSame(0, ContentCreator::query()->whereIn('name', ['X', 'Y'])->count());
+    }
+
+    public function test_a_non_resident_titular_is_flagged_for_a_separate_regime(): void
+    {
+        $holder = ContentCreator::query()->create(['name' => 'Studio RO']);
+        $this->postJson('/api/v1/admin/reporting/fiscal-profiles', [
+            'content_creator_id' => $holder->id, 'person_type' => 'PJ', 'tax_residency' => 'ro', 'vat_status' => 'non_payer',
+            'withholding_enabled' => false, 'withholding_rate' => 0, 'payment_currency' => 'EUR', 'effective_from' => now()->toDateString(),
+        ], $this->auth())->assertCreated();
+
+        $holder->refresh();
+        $this->assertSame('RO', $holder->tax_residency);
+        $this->assertContains('non_resident', app(RightsReportingService::class)->diagnostics($holder));
+    }
+
+    public function test_the_migration_does_not_presume_a_vat_status(): void
+    {
+        $migration = require database_path('migrations/2026_11_27_100000_add_fiscal_status_to_rights_holders.php');
+        $migration->down();
+        $now = now();
+        $pj = DB::table('content_creators')->insertGetId(['name' => 'PJ veche', 'person_type' => 'PJ', 'is_vat_payer' => false, 'created_at' => $now, 'updated_at' => $now]);
+        $pf = DB::table('content_creators')->insertGetId(['name' => 'PF veche', 'person_type' => 'PF', 'is_vat_payer' => false, 'created_at' => $now, 'updated_at' => $now]);
+        $payer = DB::table('content_creators')->insertGetId(['name' => 'Plătitor', 'person_type' => 'PJ', 'is_vat_payer' => true, 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('creator_fiscal_profiles')->insert([
+            'content_creator_id' => $payer, 'person_type' => 'PJ', 'tax_residency' => 'MD', 'is_vat_registered' => true, 'vat_rate' => 20,
+            'withholding_enabled' => false, 'withholding_rate' => 0, 'payment_currency' => 'MDL', 'effective_from' => '2026-01-01',
+            'status' => 'active', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        $migration->up();
+
+        $this->assertNull(DB::table('content_creators')->where('id', $pj)->value('vat_status'));
+        $this->assertSame('not_applicable', DB::table('content_creators')->where('id', $pf)->value('vat_status'));
+        $this->assertSame('payer', DB::table('content_creators')->where('id', $payer)->value('vat_status'));
+        $this->assertNull(DB::table('creator_fiscal_profiles')->where('content_creator_id', $payer)->value('vat_deductible'));
+        $this->assertSame(sprintf('T%04d', $pj), DB::table('content_creators')->where('id', $pj)->value('code'));
     }
 
     /** @return array<int, int> */

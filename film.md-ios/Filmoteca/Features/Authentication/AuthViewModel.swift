@@ -12,6 +12,13 @@ final class AuthViewModel {
     var pendingEmail: String?
     var state: LoadableState = .idle
 
+    // Two-step sign-in (emailed code, then a new password when required)
+    var loginChallenge: LoginChallenge?
+    var loginCode = ""
+    var newPassword = ""
+    var canVerifyLogin: Bool { loginCode.count == 6 }
+    var canSubmitNewPassword: Bool { PasswordPolicy.isValid(newPassword) }
+
     // Password reset
     var resetEmail = ""
     var resetCode = ""
@@ -35,9 +42,8 @@ final class AuthViewModel {
         state = .loading
         do {
             if mode == 0 {
-                let response = try await session.login(email: email, password: password)
-                state = .loaded
-                return response
+                let result = try await session.login(email: email, password: password)
+                return handle(result)
             }
             let response = try await session.register(name: name, email: email, password: password, locale: locale)
             pendingEmail = response.email
@@ -55,6 +61,58 @@ final class AuthViewModel {
             state = .failed(message: error.localizedDescription)
             return nil
         }
+    }
+
+    private func handle(_ result: LoginResult) -> AuthResponse? {
+        switch result {
+        case .authenticated(let response):
+            loginChallenge = nil
+            state = .loaded
+            return response
+        case .challenge(let challenge):
+            loginChallenge = challenge
+            loginCode = ""
+            password = ""
+            state = .idle
+            return nil
+        }
+    }
+
+    func sanitizeLoginCode() { loginCode = String(loginCode.filter(\.isNumber).prefix(6)) }
+
+    func verifyLoginCode() async -> AuthResponse? {
+        guard let loginChallenge else { return nil }
+        state = .loading
+        do { return handle(try await session.verifyLogin(challengeToken: loginChallenge.challengeToken, code: loginCode)) }
+        catch { state = .failed(message: error.localizedDescription); return nil }
+    }
+
+    func resendLoginCode() async {
+        guard let loginChallenge else { return }
+        do { _ = handle(try await session.resendLogin(challengeToken: loginChallenge.challengeToken)) }
+        catch { state = .failed(message: error.localizedDescription) }
+    }
+
+    func submitNewPassword() async -> AuthResponse? {
+        guard let loginChallenge else { return nil }
+        state = .loading
+        do {
+            let response = try await session.changePasswordOnLogin(challengeToken: loginChallenge.challengeToken, password: newPassword)
+            self.loginChallenge = nil
+            newPassword = ""
+            state = .loaded
+            return response
+        } catch {
+            state = .failed(message: error.localizedDescription)
+            return nil
+        }
+    }
+
+    func cancelLoginChallenge() {
+        loginChallenge = nil
+        loginCode = ""
+        newPassword = ""
+        state = .idle
     }
 
     func verify() async -> AuthResponse? {

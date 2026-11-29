@@ -19,7 +19,10 @@ class FortifyServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // This service is API-only. Fortify's web routes (/login, /register,
+        // /reset-password, /two-factor-challenge …) bypassed the API's email
+        // verification, rate limits and login confirmation, so none are exposed.
+        Fortify::ignoreRoutes();
     }
 
     /**

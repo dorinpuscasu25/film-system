@@ -60,10 +60,11 @@ class ExportController extends ApiController
                 'message' => 'Doar administratorii pot exporta date editabile (Excel/CSV). Creators pot exporta în format PDF.',
             ], Response::HTTP_FORBIDDEN);
         }
-        if ($payload['scope'] === 'reporting-holder' && ! $user?->hasPermission('content.view_financials')) {
-            return response()->json(['message' => 'Nu ai acces la raportul titularului.'], Response::HTTP_FORBIDDEN);
+        // The old server-side holder statement was replaced by the recovery-schema report (Raportare → PDF / Excel).
+        if ($payload['scope'] === 'reporting-holder') {
+            return response()->json(['message' => 'Raportul titularului se descarcă din Raportare (PDF sau Excel cu formule).'], Response::HTTP_GONE);
         }
-        if ($payload['scope'] !== 'reporting-holder' && ! $user?->hasPermission('exports.manage')) {
+        if (! $user?->hasPermission('exports.manage')) {
             return response()->json(['message' => 'Acest tip de export este disponibil doar administratorilor.'], Response::HTTP_FORBIDDEN);
         }
 

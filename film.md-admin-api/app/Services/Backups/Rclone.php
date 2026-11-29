@@ -27,6 +27,11 @@ class Rclone
     {
         $config = $this->settings->rcloneConfig();
         $configPath = null;
+
+        // A config stored before validation existed is checked again here.
+        if ($config !== null && ($problem = BackupSettings::unsafeRcloneConfigReason($config)) !== null) {
+            throw new BackupStepException($problem);
+        }
         $command = [config('backups.binaries.rclone')];
 
         if ($config !== null) {

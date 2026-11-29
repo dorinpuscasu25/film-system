@@ -37,6 +37,22 @@ export interface AuthResponsePayload {
   redirect_app?: "admin" | "client";
 }
 
+export interface LoginChallengePayload {
+  next_step: "email_code" | "change_password";
+  two_factor_required: boolean;
+  password_change_required: boolean;
+  challenge_token: string;
+  email: string;
+  expires_at?: string | null;
+  message: string;
+}
+
+export type LoginResultPayload = AuthResponsePayload | LoginChallengePayload;
+
+export function isLoginChallenge(result: LoginResultPayload): result is LoginChallengePayload {
+  return "challenge_token" in result && !("token" in result);
+}
+
 export interface RegistrationStartPayload {
   message: string;
   email: string;
@@ -416,13 +432,34 @@ export function clearAuthToken() {
 }
 
 export async function loginWithPassword(email: string, password: string) {
-  return requestJson<AuthResponsePayload>("/auth/login", {
+  return requestJson<LoginResultPayload>("/auth/login", {
     method: "POST",
     body: JSON.stringify({
       email,
       password,
       app: "client",
     }),
+  });
+}
+
+export async function verifyLoginCode(challengeToken: string, code: string) {
+  return requestJson<LoginResultPayload>("/auth/login/verify", {
+    method: "POST",
+    body: JSON.stringify({ challenge_token: challengeToken, code }),
+  });
+}
+
+export async function resendLoginCode(challengeToken: string) {
+  return requestJson<LoginChallengePayload>("/auth/login/resend", {
+    method: "POST",
+    body: JSON.stringify({ challenge_token: challengeToken }),
+  });
+}
+
+export async function changePasswordOnLogin(challengeToken: string, password: string) {
+  return requestJson<AuthResponsePayload>("/auth/login/password", {
+    method: "POST",
+    body: JSON.stringify({ challenge_token: challengeToken, password, password_confirmation: password }),
   });
 }
 

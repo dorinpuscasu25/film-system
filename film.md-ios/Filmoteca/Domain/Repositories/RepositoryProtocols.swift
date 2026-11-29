@@ -28,7 +28,10 @@ protocol CatalogRepositoryProtocol {
 @MainActor
 protocol SessionRepositoryProtocol {
     var hasStoredSession: Bool { get }
-    func login(email: String, password: String) async throws -> AuthResponse
+    func login(email: String, password: String) async throws -> LoginResult
+    func verifyLogin(challengeToken: String, code: String) async throws -> LoginResult
+    func resendLogin(challengeToken: String) async throws -> LoginResult
+    func changePasswordOnLogin(challengeToken: String, password: String) async throws -> AuthResponse
     func register(name: String, email: String, password: String, locale: LocaleCode) async throws -> RegistrationResponse
     func verify(email: String, code: String) async throws -> AuthResponse
     func resend(email: String) async throws

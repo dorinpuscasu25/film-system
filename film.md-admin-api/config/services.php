@@ -122,6 +122,13 @@ return [
         'card_enabled' => (bool) env('PAYMENTS_CARD_ENABLED', true),
         // Who processes card top-ups: 'cybersource' (Victoriabank, direct) or 'pay_filmoteca' (legacy).
         'card_provider' => env('PAYMENTS_CARD_PROVIDER', 'pay_filmoteca'),
+        // Who gets payments:health alerts (stuck payments, unknown refunds, failed releases).
+        'alert_emails' => array_values(array_filter(array_map('trim', explode(',', (string) env('PAYMENTS_ALERT_EMAILS', ''))))),
+    ],
+
+    // Holder reports (cap. 6): who gets the "payouts due by the 20th" alert; falls back to PAYMENTS_ALERT_EMAILS.
+    'reporting' => [
+        'alert_emails' => array_values(array_filter(array_map('trim', explode(',', (string) env('REPORTING_ALERT_EMAILS', ''))))),
     ],
 
     // Victoriabank card acquiring through CyberSource: Unified Checkout embedded in our page
@@ -148,6 +155,9 @@ return [
         'capture' => (bool) env('CYBERSOURCE_CAPTURE', false),
         // PANENTRY, plus APPLEPAY / GOOGLEPAY once the bank enables them on the MID.
         'payment_types' => array_values(array_filter(array_map('trim', explode(',', (string) env('CYBERSOURCE_PAYMENT_TYPES', 'PANENTRY'))))),
+        // Apple Pay / Google Pay (device cryptogram): count the wallet cryptogram as authentication
+        // (guide §15, provisional until the bank confirms). false = such payments are reversed.
+        'wallet_cryptogram_as_3ds' => (bool) env('CYBERSOURCE_WALLET_CRYPTOGRAM_AS_3DS', true),
         // Accept 3-D Secure "attempted" (ECI 06 Visa / 01 Mastercard)? null = the bank's rule file policy.
         'accept_attempted_3ds' => env('CYBERSOURCE_ACCEPT_ATTEMPTED_3DS') === null ? null : (bool) env('CYBERSOURCE_ACCEPT_ATTEMPTED_3DS'),
         // Webhook subscription digital-signature key (v-c-signature).

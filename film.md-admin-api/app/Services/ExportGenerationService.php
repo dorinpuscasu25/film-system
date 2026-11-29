@@ -20,7 +20,6 @@ use App\Models\User;
 use App\Models\VideoMonthlyCost;
 use App\Models\WalletTransaction;
 use App\Models\WatchProgress;
-use App\Services\AdEventTrackingService;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -82,7 +81,6 @@ class ExportGenerationService
             'billing' => $this->buildBillingExport($job, $actor),
             'accounting' => $this->buildAccountingExport($job),
             'reporting-accounting' => $this->buildRightsAccountingExport($job, $actor),
-            'reporting-holder' => $this->buildRightsHolderExport($job, $actor),
             'creator-statements' => $this->buildCreatorStatementsExport($job, $actor),
             'full-platform' => $this->buildFullPlatformExport($job, $actor),
             'ads-campaign' => $this->buildAdsCampaignExport($job, $actor),
@@ -233,42 +231,6 @@ class ExportGenerationService
      *
      * @return array{0:string,1:string,2:string,3:array<string,mixed>}
      */
-    protected function buildRightsHolderExport(ExportJob $job, ?User $actor): array
-    {
-        if ($actor === null || ! $actor->hasPermission('content.view_financials')) {
-            throw new \RuntimeException('Nu ai acces la raportul titularului.');
-        }
-
-        $rows = $this->rightsReporting->exportRows($actor, $job->filters ?? []);
-        $holderNames = $rows->pluck('titular')->filter()->unique()->implode(', ') ?: 'Titular';
-        $lines = [
-            'FILMOTECA.MD — RAPORT TITULAR',
-            'Titular: '.$holderNames,
-            'Perioada: '.Arr::get($job->filters ?? [], 'from', 'început').' — '.Arr::get($job->filters ?? [], 'to', 'astăzi'),
-            'Generat: '.now()->format('Y-m-d H:i'),
-            '',
-            sprintf('Cumpărări: %d', $rows->where('suma_achitata', '>', 0)->count()),
-            sprintf('Vânzări brute: %.2f MDL', $rows->sum('suma_achitata')),
-            sprintf('Cota titularului: %.2f MDL', $rows->sum('cota_titular')),
-            sprintf('Impozite / rețineri: %.2f MDL', $rows->sum('retinere_la_sursa')),
-            sprintf('Net de plată: %.2f MDL', $rows->sum('net_titular')),
-            '', 'DETALIU PE FILME',
-        ];
-        foreach ($rows->groupBy('film') as $film => $filmRows) {
-            $lines[] = sprintf('%s — %d cumpărări — brut %.2f — net %.2f MDL', $film, $filmRows->count(), $filmRows->sum('suma_achitata'), $filmRows->sum('net_titular'));
-        }
-        $lines[] = '';
-        $lines[] = 'TRANZACȚII (fără date personale ale cumpărătorilor)';
-        foreach ($rows->take(500) as $row) {
-            $lines[] = sprintf('%s | %s | %s | %s | %.2f MDL', $row['data'] ?? '', $row['film'] ?? '', $row['tara'] ?? '', $row['oferta'] ?? '', $row['suma_achitata'] ?? 0);
-        }
-
-        return [$this->toSimplePdf($lines), 'pdf', 'application/pdf', ['row_count' => $rows->count(), 'filters' => $job->filters ?? []]];
-    }
-
-    /**
-     * @return array{0:string,1:string,2:string,3:array<string,mixed>}
-     */
     protected function buildAccountingExport(ExportJob $job): array
     {
         $result = $this->accountingLedger->build($job->filters ?? []);
@@ -289,6 +251,15 @@ class ExportGenerationService
                 'currency' => $row['currency'] ?? null,
                 'user_name' => $user['name'] ?? null,
                 'user_email' => $user['email'] ?? null,
+                'channel' => $row['channel'] ?? null,
+                'channel_label' => $row['channel_label'] ?? null,
+                'card_brand' => $row['card_brand'] ?? null,
+                'card_last4' => $row['card_last4'] ?? null,
+                'refund_kind' => $row['kind_label'] ?? null,
+                'external_reference' => $row['external_reference'] ?? null,
+                'paid_to_store_amount' => $row['paid_amount'] ?? null,
+                'paid_to_store_currency' => $row['paid_currency'] ?? null,
+                'provider' => $row['provider'] ?? null,
                 'provider_order_id' => $row['provider_order_id'] ?? null,
                 'provider_checkout_id' => $row['provider_checkout_id'] ?? null,
                 'provider_rrn' => $row['provider_rrn'] ?? null,
@@ -313,6 +284,7 @@ class ExportGenerationService
             [
                 'row_count' => $rows->count(),
                 'gross_inflow' => $result['summary']['gross_inflow'],
+                'by_channel' => $result['summary']['by_channel'] ?? [],
                 'refunds' => $result['summary']['refunds'],
                 'net_inflow' => $result['summary']['net_inflow'],
                 'filters' => $job->filters ?? [],
@@ -327,10 +299,10 @@ class ExportGenerationService
     {
         [$isScoped, $assignedContentIds] = $this->resolveScope($actor);
         $range = $this->resolveRangeFromFilters($job->filters ?? []);
-        $from = Carbon::now()->startOfDay()->subDays($range['days'] - 1);
-        $to = Carbon::now()->endOfDay();
-        $month = now()->format('Y-m');
+        [$from, $to] = $this->resolvePeriod($job->filters ?? [], $range['days']);
+        $month = $to->format('Y-m');
 
+        // Every transaction of the period: an accounting export must not stop at a row limit.
         $transactions = $this->scopeTransactions(
             WalletTransaction::query()
                 ->with('user')
@@ -339,7 +311,7 @@ class ExportGenerationService
                 ->latest('id'),
             $isScoped,
             $assignedContentIds,
-        )->limit(200)->get();
+        )->get();
 
         $monthlyCosts = $this->scopeContentQuery(
             VideoMonthlyCost::query()->with(['content', 'format'])->where('month', $month),
@@ -373,6 +345,11 @@ class ExportGenerationService
                 'own_money_amount' => round((float) Arr::get($transaction->meta ?? [], 'own_amount', 0), 2),
                 'platform_money_percent' => round((float) Arr::get($transaction->meta ?? [], 'platform_percent', 0), 2),
                 'funding_source' => Arr::get($transaction->meta ?? [], 'funding_source'),
+                'channel' => Arr::get($transaction->meta ?? [], 'channel_label') ?? match (Arr::get($transaction->meta ?? [], 'funding_source')) {
+                    'apple' => 'App Store',
+                    'platform' => 'Bonus',
+                    default => null,
+                },
                 'currency' => $transaction->currency,
                 'description' => $transaction->description,
             ]);
@@ -416,6 +393,8 @@ class ExportGenerationService
             [
                 'row_count' => $rows->count(),
                 'range' => $range['value'],
+                'from' => $from->toDateString(),
+                'to' => $to->toDateString(),
             ],
         ];
     }
@@ -640,7 +619,7 @@ class ExportGenerationService
             $sheetData[] = array_map(fn (string $header) => $row[$header] ?? null, $headers);
         }
 
-        $zip = new \ZipArchive();
+        $zip = new \ZipArchive;
         $tmp = tempnam(sys_get_temp_dir(), 'billing-xlsx-');
 
         if ($tmp === false || $zip->open($tmp, \ZipArchive::OVERWRITE) !== true) {
@@ -671,7 +650,7 @@ class ExportGenerationService
             ->map(function (array $row, int $rowIndex): string {
                 $cells = collect(array_values($row))
                     ->map(function (mixed $value, int $columnIndex) use ($rowIndex): string {
-                        $cell = $this->xlsxColumnName($columnIndex + 1) . ($rowIndex + 1);
+                        $cell = $this->xlsxColumnName($columnIndex + 1).($rowIndex + 1);
 
                         if (is_numeric($value)) {
                             return sprintf('<c r="%s"><v>%s</v></c>', $cell, htmlspecialchars((string) $value, ENT_XML1));
@@ -690,9 +669,9 @@ class ExportGenerationService
             ->implode('');
 
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            . '<sheetData>'.$xmlRows.'</sheetData>'
-            . '</worksheet>';
+            .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            .'<sheetData>'.$xmlRows.'</sheetData>'
+            .'</worksheet>';
     }
 
     protected function xlsxColumnName(int $column): string
@@ -701,7 +680,7 @@ class ExportGenerationService
 
         while ($column > 0) {
             $column--;
-            $name = chr(65 + ($column % 26)) . $name;
+            $name = chr(65 + ($column % 26)).$name;
             $column = intdiv($column, 26);
         }
 
@@ -711,52 +690,51 @@ class ExportGenerationService
     protected function xlsxContentTypes(): string
     {
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-            . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-            . '<Default Extension="xml" ContentType="application/xml"/>'
-            . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-            . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
-            . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
-            . '</Types>';
+            .'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            .'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            .'<Default Extension="xml" ContentType="application/xml"/>'
+            .'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            .'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            .'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            .'</Types>';
     }
 
     protected function xlsxRootRels(): string
     {
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
-            . '</Relationships>';
+            .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            .'</Relationships>';
     }
 
     protected function xlsxWorkbook(): string
     {
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-            . '<sheets><sheet name="Billing" sheetId="1" r:id="rId1"/></sheets>'
-            . '</workbook>';
+            .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            .'<sheets><sheet name="Billing" sheetId="1" r:id="rId1"/></sheets>'
+            .'</workbook>';
     }
 
     protected function xlsxWorkbookRels(): string
     {
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
-            . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
-            . '</Relationships>';
+            .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            .'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            .'</Relationships>';
     }
 
     protected function xlsxStyles(): string
     {
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>'
-        ;
+            .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>';
     }
 
     protected function toSimplePdf(array $lines): string
     {
         $fontObjectId = 3;
         $pages = array_chunk($lines, 38) ?: [[]];
-        $objects = [1 => "<< /Type /Catalog /Pages 2 0 R >>"];
+        $objects = [1 => '<< /Type /Catalog /Pages 2 0 R >>'];
         $kids = [];
         $nextObjectId = 4;
 
@@ -773,18 +751,18 @@ class ExportGenerationService
 
                 $stream .= sprintf("(%s) Tj\n", $this->escapePdfText((string) $line));
             }
-            $stream .= "ET";
+            $stream .= 'ET';
 
             $objects[$pageObjectId] = sprintf(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>",
+                '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>',
                 $fontObjectId,
                 $contentObjectId,
             );
             $objects[$contentObjectId] = sprintf("<< /Length %d >>\nstream\n%s\nendstream", strlen($stream), $stream);
         }
 
-        $objects[2] = sprintf("<< /Type /Pages /Count %d /Kids [%s] >>", count($kids), implode(' ', $kids));
-        $objects[$fontObjectId] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+        $objects[2] = sprintf('<< /Type /Pages /Count %d /Kids [%s] >>', count($kids), implode(' ', $kids));
+        $objects[$fontObjectId] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
         ksort($objects);
 
         $pdf = "%PDF-1.4\n";
@@ -890,6 +868,22 @@ class ExportGenerationService
     /**
      * @return array{value:string,days:int}
      */
+    /**
+     * Explicit from/to win over the relative range (7days / 30days / 3months).
+     *
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    protected function resolvePeriod(array $filters, int $fallbackDays): array
+    {
+        $from = trim((string) Arr::get($filters, 'from', ''));
+        $to = trim((string) Arr::get($filters, 'to', ''));
+
+        $end = $to !== '' ? Carbon::parse($to)->endOfDay() : Carbon::now()->endOfDay();
+        $start = $from !== '' ? Carbon::parse($from)->startOfDay() : $end->copy()->startOfDay()->subDays($fallbackDays - 1);
+
+        return [$start, $end];
+    }
+
     protected function resolveRangeFromFilters(array $filters): array
     {
         return match ((string) Arr::get($filters, 'range', '30days')) {

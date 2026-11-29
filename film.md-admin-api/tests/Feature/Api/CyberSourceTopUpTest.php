@@ -165,8 +165,25 @@ class CyberSourceTopUpTest extends TestCase
         $this->assertSame($topUp->provider_reference.'-CP1', $capture['clientReferenceInformation']['code']);
         $this->assertSame('capture-1', $topUp->fresh()->raw_details['capture_id']);
 
+        // Same day, whole amount: the capture is voided and the authorization released — no refund fee.
         app(CyberSourcePaymentService::class)->refundTopUp($topUp->fresh(), 150, 'Client request');
+        $this->assertNotNull($this->transport->lastRequest('POST', '/pts/v2/captures/capture-1/voids'));
+        $this->assertNotNull($this->transport->lastRequest('POST', '/pts/v2/payments/'.self::PAYMENT_ID.'/reversals'));
+        $this->assertNull($this->transport->lastRequest('POST', '/pts/v2/payments/capture-1/refunds'));
+        $this->assertSame('VOIDED', $topUp->refunds()->sole()->provider_status);
+        $this->assertSame(PaymentTopUp::STATUS_REFUNDED, $topUp->fresh()->status);
+    }
+
+    public function test_a_settled_payment_is_refunded_when_the_void_is_refused(): void
+    {
+        config(['services.cybersource.capture' => false]);
+        $topUp = $this->paidTopUp(150);
+        $this->transport->rejectVoids = true;
+
+        app(CyberSourcePaymentService::class)->refundTopUp($topUp->fresh(), 150, 'Client request');
+
         $this->assertNotNull($this->transport->lastRequest('POST', '/pts/v2/payments/capture-1/refunds'));
+        $this->assertSame(PaymentTopUp::STATUS_REFUNDED, $topUp->fresh()->status);
     }
 
     public function test_auth_mode_reverses_a_payment_without_full_3ds(): void
@@ -193,8 +210,41 @@ class CyberSourceTopUpTest extends TestCase
         $this->submitResult($topUp, status: 'COMPLETED')->assertOk()->assertJsonPath('top_up.status', 'paid');
 
         $this->assertSame('05', $topUp->fresh()->raw_details['eci']);
+        $this->assertSame('card', $topUp->fresh()->channel);
+        $this->assertSame('visa', $topUp->fresh()->card_brand);
+        $this->assertSame('2701', $topUp->fresh()->card_last4);
+        $credit = WalletTransaction::query()->where('type', 'top_up')->sole();
+        $this->assertSame('Card Visa •••• 2701 (Victoriabank)', $credit->meta['channel_label']);
         $this->assertNotNull($this->transport->lastRequest('POST', '/pts/v2/payments/'.self::PAYMENT_ID.'/captures'));
         $this->assertNull($this->transport->lastRequest('POST', '/pts/v2/payments/'.self::PAYMENT_ID.'/reversals'));
+    }
+
+    public function test_a_google_pay_payment_with_a_device_cryptogram_is_credited(): void
+    {
+        config(['services.cybersource.capture' => false]);
+        $topUp = $this->createdTopUp(200);
+        $tx = $this->realTransaction($topUp, authRCode: '1', eci: '7', cavv: null);
+        $tx['processingInformation']['paymentSolution'] = '012';
+        $this->transport->transactions[self::PAYMENT_ID] = $tx;
+
+        $this->submitResult($topUp, status: 'COMPLETED')->assertOk()->assertJsonPath('top_up.status', 'paid');
+
+        $this->assertSame('google_pay', $topUp->fresh()->raw_details['wallet']);
+        $this->assertSame('google_pay', $topUp->fresh()->channel);
+        $this->assertSame('wallet_cryptogram', $topUp->fresh()->raw_details['evidence_by']);
+    }
+
+    public function test_wallet_payments_are_reversed_when_the_bank_does_not_accept_the_cryptogram(): void
+    {
+        config(['services.cybersource.capture' => false, 'services.cybersource.wallet_cryptogram_as_3ds' => false]);
+        $topUp = $this->createdTopUp(200);
+        $tx = $this->realTransaction($topUp, authRCode: '1', eci: '7', cavv: null);
+        $tx['processingInformation']['paymentSolution'] = '001';
+        $this->transport->transactions[self::PAYMENT_ID] = $tx;
+
+        $this->submitResult($topUp, status: 'COMPLETED')->assertOk()->assertJsonPath('top_up.status', 'failed');
+
+        $this->assertNotNull($this->transport->lastRequest('POST', '/pts/v2/payments/'.self::PAYMENT_ID.'/reversals'));
     }
 
     public function test_a_real_sandbox_decline_fails_without_release(): void
@@ -317,6 +367,7 @@ class CyberSourceTopUpTest extends TestCase
     public function test_a_refund_with_an_unknown_outcome_is_reconciled_by_reference(): void
     {
         $topUp = $this->paidTopUp(150);
+        $this->transport->rejectVoids = true;
         $this->transport->failNext['POST /pts/v2/payments/'.self::PAYMENT_ID.'/refunds'] = true;
 
         $refund = app(CyberSourcePaymentService::class)->refundTopUp($topUp, 150, 'Client request');
@@ -487,6 +538,9 @@ class FakeCyberSourceTransport implements Transport
     /** @var array<string, bool> "METHOD path" => throw UnknownStatusException once */
     public array $failNext = [];
 
+    /** true: the payment was already settled, so CyberSource refuses voids. */
+    public bool $rejectVoids = false;
+
     public function __construct(private string $base, private string $sessionJwt) {}
 
     public function baseUrl(): string
@@ -522,7 +576,9 @@ class FakeCyberSourceTransport implements Transport
         }
 
         if ($method === 'POST' && str_ends_with($path, '/voids')) {
-            return [201, ['id' => 'void-1', 'status' => 'VOIDED']];
+            return $this->rejectVoids
+                ? [400, ['status' => 'INVALID_REQUEST', 'reason' => 'NOT_VOIDABLE', 'message' => 'The capture has already been settled']]
+                : [201, ['id' => 'void-1', 'status' => 'VOIDED']];
         }
 
         if ($method === 'POST' && str_ends_with($path, '/reversals')) {

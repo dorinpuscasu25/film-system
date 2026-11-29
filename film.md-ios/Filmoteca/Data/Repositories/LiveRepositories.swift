@@ -36,7 +36,12 @@ final class LiveSessionRepository: SessionRepositoryProtocol {
     init(api: APIClient) { self.api = api }
     var hasStoredSession: Bool { KeychainStore.readToken() != nil }
 
-    func login(email: String, password: String) async throws -> AuthResponse { try await api.login(email: email, password: password) }
+    func login(email: String, password: String) async throws -> LoginResult { try await api.login(email: email, password: password) }
+    func verifyLogin(challengeToken: String, code: String) async throws -> LoginResult { try await api.verifyLogin(challengeToken: challengeToken, code: code) }
+    func resendLogin(challengeToken: String) async throws -> LoginResult { try await api.resendLogin(challengeToken: challengeToken) }
+    func changePasswordOnLogin(challengeToken: String, password: String) async throws -> AuthResponse {
+        try await api.changePasswordOnLogin(challengeToken: challengeToken, password: password)
+    }
     func register(name: String, email: String, password: String, locale: LocaleCode) async throws -> RegistrationResponse { try await api.register(name: name, email: email, password: password, locale: locale) }
     func verify(email: String, code: String) async throws -> AuthResponse { try await api.verify(email: email, code: code) }
     func resend(email: String) async throws { _ = try await api.resend(email: email) }

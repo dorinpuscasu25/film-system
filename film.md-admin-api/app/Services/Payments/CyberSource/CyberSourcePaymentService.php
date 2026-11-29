@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\Wallet;
 use App\Services\Payments\TopUpPaymentProvider;
 use App\Services\Payments\TopUpSettlementService;
+use App\Support\PaymentChannel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -64,6 +65,8 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
             'wallet_id' => $wallet->id,
             'provider' => PaymentTopUp::PROVIDER_CYBERSOURCE,
             'payment_method' => PaymentTopUp::METHOD_CARD,
+            // Card until the confirmation says it was Apple Pay / Google Pay.
+            'channel' => PaymentTopUp::CHANNEL_CARD,
             'billing_address_id' => $payload['billing_address_id'] ?? null,
             'subscriber_id' => 'user-'.$user->id,
             'amount' => $amount,
@@ -335,6 +338,16 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
             'raw_request' => ['reference' => $refundReference, 'refunded_id' => $refundableId, 'amount' => $amount],
         ]);
 
+        // A full refund on the same day is a void (before settlement): no refund fee, the money
+        // never leaves the customer's account. Once settled, CyberSource refuses the void → refund.
+        $isFull = abs($amount - round((float) $topUp->amount, 2)) < 0.005 && $this->settlement->refundedAmount($topUp) <= 0;
+        if ($isFull) {
+            $voided = $this->tryVoid($topUp, $refund, $refundableId, $refundReference);
+            if ($voided !== null) {
+                return $voided;
+            }
+        }
+
         try {
             $response = $this->vb($topUp->currency)->refund($refundableId, $refundReference, number_format($amount, 2, '.', ''));
         } catch (UnknownStatusException $exception) {
@@ -369,6 +382,61 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         $message = is_array($response['data'] ?? null) ? ($response['data']['message'] ?? $response['data']['errorInformation']['message'] ?? null) : null;
 
         throw ValidationException::withMessages(['refund' => [is_string($message) && $message !== '' ? $message : 'Banca a refuzat refundul.']]);
+    }
+
+    /**
+     * Same-day void of the whole payment. Returns the settled refund when the void went through,
+     * the refund left "requested" when its outcome is unknown (reconciled later, never refunded
+     * twice), or null when CyberSource refused the void (already settled) and a refund must follow.
+     */
+    protected function tryVoid(PaymentTopUp $topUp, PaymentRefund $refund, string $refundableId, string $reference): ?PaymentRefund
+    {
+        $vb = $this->vb($topUp->currency);
+        $captureId = $topUp->raw_details['capture_id'] ?? null;
+        $paymentId = (string) $topUp->provider_checkout_id;
+
+        try {
+            $response = $captureId !== null
+                ? $vb->voidCapture((string) $captureId, $reference)
+                : $vb->voidPayment($paymentId, $reference);
+        } catch (UnknownStatusException $exception) {
+            Log::channel('payments')->warning('CyberSource void outcome unknown; will reconcile', [
+                'payment_refund_uuid' => $refund->uuid,
+                'message' => $exception->getMessage(),
+            ]);
+            $refund->forceFill(['provider_status' => 'unknown', 'raw_response' => ['message' => $exception->getMessage(), 'operation' => 'void']])->save();
+
+            return $refund->fresh();
+        } catch (VbRuleException) {
+            return null;
+        }
+
+        $status = is_array($response['data'] ?? null) ? ($response['data']['status'] ?? null) : null;
+        if (! in_array($response['httpStatus'] ?? 0, [200, 201], true) || $status !== 'VOIDED') {
+            Log::channel('payments')->info('CyberSource void refused, refunding instead', [
+                'payment_refund_uuid' => $refund->uuid,
+                'http_status' => $response['httpStatus'] ?? null,
+                'status' => $status,
+            ]);
+
+            return null;
+        }
+
+        if ($captureId !== null) {
+            // AUTH + capture: after voiding the capture the amount stays authorized; release it.
+            try {
+                $vb->reverse($paymentId, $topUp->provider_reference.'-RV1', number_format((float) $topUp->amount, 2, '.', ''), 'Refunded');
+            } catch (\Throwable $exception) {
+                Log::channel('payments')->warning('CyberSource reversal after void failed (the hold expires on its own)', [
+                    'payment_refund_uuid' => $refund->uuid,
+                    'message' => $exception->getMessage(),
+                ]);
+            }
+        }
+
+        $refund->forceFill(['provider_checkout_id' => $response['data']['id'] ?? $refundableId])->save();
+
+        return $this->settlement->settleRefund($refund, ['operation' => 'void', 'response' => $response['data']], 'VOIDED', 'Victoriabank card refund (void)');
     }
 
     /**
@@ -486,7 +554,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         $credit = collect($found['transactions'] ?? [])->first(function (array $summary): bool {
             $apps = collect($summary['applicationInformation']['applications'] ?? []);
 
-            return $apps->contains(fn (array $app): bool => ($app['name'] ?? null) === 'ics_credit' && ($app['rCode'] ?? null) === '1');
+            return $apps->contains(fn (array $app): bool => in_array($app['name'] ?? null, ['ics_credit', 'ics_void'], true) && ($app['rCode'] ?? null) === '1');
         });
 
         if ($credit === null) {
@@ -553,6 +621,8 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
             ])->save();
         }
 
+        $this->rememberChannel($topUp, (array) ($c['transaction'] ?? []));
+
         if ($c['paid'] ?? false) {
             return $this->settlePaid($topUp->fresh(), $paymentId, $c);
         }
@@ -613,6 +683,27 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         return $topUp->fresh();
     }
 
+    /**
+     * Card or wallet, brand and the last 4 digits (PCI allows them), as the transaction reports them.
+     * For Apple Pay / Google Pay the digits are those of the device token the wallet showed.
+     */
+    protected function rememberChannel(PaymentTopUp $topUp, array $tx): void
+    {
+        if ($tx === []) {
+            return;
+        }
+
+        $card = (array) ($tx['paymentInformation']['card'] ?? []);
+        $type = $card['type'] ?? $tx['paymentAccountInformation']['card']['type'] ?? $tx['paymentInformation']['tokenizedCard']['type'] ?? null;
+        $suffix = preg_replace('/\D/', '', (string) ($card['suffix'] ?? ''));
+
+        $topUp->forceFill([
+            'channel' => PaymentChannel::fromPaymentSolution($tx['processingInformation']['paymentSolution'] ?? null),
+            'card_brand' => PaymentChannel::brandFromCardType(is_string($type) ? $type : null) ?? $topUp->card_brand,
+            'card_last4' => strlen($suffix) >= 4 ? substr($suffix, -4) : $topUp->card_last4,
+        ])->save();
+    }
+
     /** Void a sale (CAPTURE) or reverse an authorization (AUTH). Never a new attempt. */
     protected function release(PaymentTopUp $topUp, string $paymentId, mixed $amount, string $suffix): void
     {
@@ -641,6 +732,8 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
                 'payment_id' => $paymentId,
                 'message' => $exception->getMessage(),
             ]);
+            // Picked up by payments:health, which alerts the team.
+            $topUp->forceFill(['raw_callback' => [...((array) $topUp->raw_callback), 'release_failed' => ['payment_id' => $paymentId, 'at' => now()->toIso8601String()]]])->save();
         }
     }
 
@@ -682,7 +775,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         }
 
         $outcome = Requests::interpretPayment(201, ['status' => $status, 'errorInformation' => $tx['errorInformation'] ?? null]);
-        $evidence = $vb->evidence($this->withPaddedEci($tx));
+        $evidence = $this->walletAware($vb->evidence($this->withPaddedEci($tx)), $tx);
         $mustReverse = in_array($outcome['next'], ['APPROVED', 'REVIEW'], true) && ! $evidence['full3ds'];
 
         return [
@@ -737,6 +830,31 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         }
 
         return null;
+    }
+
+    /**
+     * Apple Pay (001) and Google Pay (012) arrive as network tokens with a device cryptogram
+     * instead of a 3-D Secure CAVV (Google Pay PAN_ONLY still goes through 3DS and keeps its
+     * CAVV). Guide §15: the wallet cryptogram is the authentication evidence; applying R4 to it
+     * is provisional until the bank confirms — hence the config switch.
+     */
+    protected function walletAware(array $evidence, array $tx): array
+    {
+        $solution = (string) ($tx['processingInformation']['paymentSolution'] ?? '');
+        $wallet = ['001' => 'apple_pay', '012' => 'google_pay'][$solution] ?? null;
+
+        if ($wallet === null) {
+            return $evidence;
+        }
+
+        $evidence['wallet'] = $wallet;
+
+        if (! $evidence['full3ds'] && (bool) config('services.cybersource.wallet_cryptogram_as_3ds', true)) {
+            $evidence['full3ds'] = true;
+            $evidence['by'] = 'wallet_cryptogram';
+        }
+
+        return $evidence;
     }
 
     /** ECI comes back as "5" / "2" from the real API; the bank's rule table expects "05" / "02". */
@@ -853,6 +971,8 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
             'full_3ds' => $c['evidence']['full3ds'] ?? null,
             'authorized_amount' => $c['authorizedAmount'] ?? null,
             'payment_solution' => $c['transaction']['processingInformation']['paymentSolution'] ?? null,
+            'wallet' => $c['evidence']['wallet'] ?? null,
+            'evidence_by' => $c['evidence']['by'] ?? '3ds',
         ];
     }
 

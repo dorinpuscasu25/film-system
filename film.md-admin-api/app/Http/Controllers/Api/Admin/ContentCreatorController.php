@@ -11,6 +11,7 @@ use App\Models\CreatorMonthlyStatement;
 use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\RightsHolderService;
+use App\Support\FiscalStatus;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -31,8 +32,15 @@ class ContentCreatorController extends ApiController
 
     /** Fields the admin edits directly, in the order the form shows them. */
     private const HOLDER_FIELDS = [
-        'name', 'email', 'company_name', 'person_type', 'idno', 'legal_address', 'iban', 'bank_name',
-        'bank_swift', 'is_vat_payer', 'vat_code', 'contact_person', 'phone', 'platform_fee_percent', 'is_active',
+        'code', 'name', 'email', 'company_name', 'person_type', 'tax_residency', 'idno', 'legal_address', 'iban', 'bank_name',
+        'bank_swift', 'vat_status', 'is_vat_payer', 'vat_deductible', 'invoice_vat_rate', 'vat_code', 'contact_person', 'phone',
+        'platform_fee_percent', 'is_active',
+    ];
+
+    /** Legal/fiscal fields written from the form (code is generated, never edited). */
+    private const EDITABLE_FIELDS = [
+        'name', 'email', 'company_name', 'person_type', 'tax_residency', 'idno', 'legal_address', 'iban', 'bank_name',
+        'bank_swift', 'vat_status', 'vat_deductible', 'invoice_vat_rate', 'vat_code', 'contact_person', 'phone',
     ];
 
     public function index(): JsonResponse
@@ -141,16 +149,34 @@ class ContentCreatorController extends ApiController
      */
     private function holderAttributes(array $payload, ?ContentCreator $creator = null): array
     {
+        // The old yes/no field is still accepted; the status it implies is explicit (never a default).
+        if (! array_key_exists('vat_status', $payload) && array_key_exists('is_vat_payer', $payload)) {
+            $payload['vat_status'] = FiscalStatus::fromPayload([
+                'is_vat_payer' => $payload['is_vat_payer'],
+                'person_type' => $payload['person_type'] ?? $creator?->person_type ?? 'PJ',
+            ], 'is_vat_payer');
+        }
+
         $attributes = [];
-        foreach (['name', 'email', 'company_name', 'person_type', 'idno', 'legal_address', 'iban', 'bank_name', 'bank_swift', 'is_vat_payer', 'vat_code', 'contact_person', 'phone'] as $field) {
+        foreach (self::EDITABLE_FIELDS as $field) {
             if (array_key_exists($field, $payload)) {
                 $attributes[$field] = is_string($payload[$field]) ? (trim($payload[$field]) ?: null) : $payload[$field];
             } elseif ($creator === null) {
                 $attributes[$field] = match ($field) {
                     'person_type' => 'PJ',
-                    'is_vat_payer' => false,
-                    default => null,
+                    'tax_residency' => FiscalStatus::DOMESTIC_RESIDENCY,
+                    default => null, // vat_status stays "not filled in"
                 };
+            }
+        }
+        if (isset($attributes['tax_residency'])) {
+            $attributes['tax_residency'] = strtoupper($attributes['tax_residency']);
+        }
+        if (array_key_exists('vat_status', $attributes)) {
+            $attributes['is_vat_payer'] = $attributes['vat_status'] === FiscalStatus::PAYER;
+            if (! $attributes['is_vat_payer']) {
+                $attributes['vat_deductible'] = null;
+                $attributes['invoice_vat_rate'] = null;
             }
         }
         // Normalised so the fiscal profile compares like for like.
@@ -159,7 +185,7 @@ class ContentCreatorController extends ApiController
                 $attributes[$field] = strtoupper(preg_replace('/\s+/', '', $attributes[$field]));
             }
         }
-        if (array_key_exists('is_vat_payer', $attributes) && ! $attributes['is_vat_payer']) {
+        if (array_key_exists('vat_status', $attributes) && $attributes['vat_status'] !== FiscalStatus::PAYER) {
             $attributes['vat_code'] = null;
         }
 
@@ -174,6 +200,10 @@ class ContentCreatorController extends ApiController
             'email' => ['nullable', 'email', 'max:255'],
             'company_name' => ['nullable', 'string', 'max:255'],
             'person_type' => ['sometimes', Rule::in(ContentCreator::PERSON_TYPES)],
+            'tax_residency' => ['sometimes', 'string', 'size:2'],
+            'vat_status' => ['sometimes', 'nullable', Rule::in(FiscalStatus::VALUES)],
+            'vat_deductible' => ['sometimes', 'nullable', 'boolean'],
+            'invoice_vat_rate' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
             // IDNO (companies) / IDNP (persons) in Moldova; foreign holders use their own tax code.
             'idno' => ['nullable', 'string', 'max:32'],
             'legal_address' => ['nullable', 'string', 'max:500'],

@@ -75,7 +75,17 @@
     "reset_code": "Cod de resetare",
     "new_password": "Parolă nouă",
     "reset_confirm": "Schimbă parola",
-    "reset_done": "Parola a fost schimbată. Autentifică-te cu parola nouă."
+    "reset_done": "Parola a fost schimbată. Autentifică-te cu parola nouă.",
+    "login_code_title": "Confirmă autentificarea",
+    "login_code_intro": "Am trimis un cod din 6 cifre la {{email}}. Introdu-l pentru a intra în cont.",
+    "login_code_resent": "Am trimis un cod nou.",
+    "new_password_title": "Alege o parolă nouă",
+    "new_password_intro": "Din motive de securitate, parola veche nu mai poate fi folosită. Alege una nouă, pe care nu o folosești în altă parte.",
+    "new_password_confirm": "Confirmă parola nouă",
+    "password_mismatch": "Parolele nu coincid.",
+    "password_policy": "Minimum 12 caractere, cu litere mari și mici, cifre și simboluri.",
+    "save_and_continue": "Salvează parola și intră",
+    "too_many_attempts": "Prea multe încercări. Așteaptă câteva minute și încearcă din nou."
   },
   "btn": {
     "watch": "Vizionează acum",
@@ -226,6 +236,8 @@
     "coupon_invalid": "Cuponul nu este valid"
   },
   "wallet": {
+    "channel_card": "Card",
+    "channel_mia": "MIA (plată instant)",
     "title": "Portofel",
     "balance": "Sold portofel",
     "current_balance": "Sold curent",
@@ -344,6 +356,7 @@
     "view_wallet": "Vezi portofelul"
   },
   "dashboard": {
+    "refund": "Rambursare",
     "my_films": "Filmele mele",
     "favorites": "Favorite",
     "wallet_billing": "Portofel și plăți",

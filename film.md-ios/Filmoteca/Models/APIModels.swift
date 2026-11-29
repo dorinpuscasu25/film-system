@@ -348,6 +348,41 @@ private enum AgeRating {
 struct Wallet: Codable, Hashable { let id: StringOrInt; let currency: String; let balanceAmount: Double; enum CodingKeys: String, CodingKey { case id, currency; case balanceAmount = "balance_amount" } }
 struct User: Codable, Identifiable { let idValue: StringOrInt; let name: String; let email: String; let preferredLocale: LocaleCode?; let wallet: Wallet?; let profiles: [Profile]?; var id: String { switch idValue { case .string(let value): value; case .int(let value): String(value) } }; enum CodingKeys: String, CodingKey { case idValue = "id", name, email, wallet, profiles; case preferredLocale = "preferred_locale" } }
 struct AuthResponse: Codable { let token: String; let user: User }
+
+/// What the API asks for after a correct password: the emailed 6-digit code,
+/// then — for accounts flagged after the security incident — a new password.
+struct LoginChallenge: Codable, Equatable {
+    let nextStep: String
+    let challengeToken: String
+    let email: String
+    let expiresAt: String?
+    var needsNewPassword: Bool { nextStep == "change_password" }
+    enum CodingKeys: String, CodingKey { case email; case nextStep = "next_step"; case challengeToken = "challenge_token"; case expiresAt = "expires_at" }
+}
+
+enum LoginResult {
+    case authenticated(AuthResponse)
+    case challenge(LoginChallenge)
+}
+
+/// `/auth/login` and `/auth/login/verify` answer with either a session or a challenge.
+struct LoginResultResponse: Decodable {
+    let token: String?
+    let user: User?
+    let nextStep: String?
+    let challengeToken: String?
+    let email: String?
+    let expiresAt: String?
+    enum CodingKeys: String, CodingKey { case token, user, email; case nextStep = "next_step"; case challengeToken = "challenge_token"; case expiresAt = "expires_at" }
+
+    func result() throws -> LoginResult {
+        if let token, let user { return .authenticated(AuthResponse(token: token, user: user)) }
+        if let nextStep, let challengeToken {
+            return .challenge(LoginChallenge(nextStep: nextStep, challengeToken: challengeToken, email: email ?? "", expiresAt: expiresAt))
+        }
+        throw APIError(status: 0, message: "Unexpected sign-in response.")
+    }
+}
 struct UserResponse: Codable { let user: User }
 struct RegistrationResponse: Codable { let message: String; let email: String; let expiresAt: String?; enum CodingKeys: String, CodingKey { case message, email; case expiresAt = "expires_at" } }
 

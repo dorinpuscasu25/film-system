@@ -64,8 +64,19 @@ class CmsPageController extends ApiController
         ]);
     }
 
-    public function destroy(CmsPage $cmsPage): JsonResponse
+    public function destroy(Request $request, CmsPage $cmsPage): JsonResponse
     {
+        if ((string) \App\Models\PlatformSetting::getValue('terms_page_id') === (string) $cmsPage->getKey()) {
+            return response()->json([
+                'message' => 'Pagina este setată ca „Termeni și condiții”. Alege altă pagină în Setări înainte de a o șterge.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        app(\App\Services\AuditLogService::class)->record('cms_page.deleted', 'cms_page', $cmsPage->getKey(), [
+            'slug' => $cmsPage->getTranslations('slug'),
+            'title' => $cmsPage->getTranslations('title'),
+        ], $request->user(), $request);
+
         $cmsPage->delete();
         $this->storefrontCache->clear();
 
@@ -105,7 +116,9 @@ class CmsPageController extends ApiController
             'slug' => $this->localized($request->input('slug', [])),
             'status' => $request->input('status', CmsPage::STATUS_UNPUBLISHED),
             'excerpt' => $this->localized($request->input('excerpt', [])),
-            'content' => $this->localized($request->input('content', [])),
+            'content' => app(\App\Services\RichTextSanitizer::class)->sanitizeTranslations(
+                $this->localized($request->input('content', [])),
+            ),
             'meta_title' => $this->localized($request->input('meta_title', [])),
             'meta_description' => $this->localized($request->input('meta_description', [])),
             'meta_keywords' => $this->localized($request->input('meta_keywords', [])),

@@ -17,6 +17,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 class InvitationController extends ApiController
 {
+    use \App\Concerns\PasswordValidationRules;
+
     public function __construct(
         protected AccountProfileService $profiles,
         protected WalletService $wallets,
@@ -45,7 +47,7 @@ class InvitationController extends ApiController
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'password' => $this->passwordRules(),
             'preferred_locale' => ['nullable', Rule::in(['en', 'ro', 'ru'])],
         ]);
 
@@ -62,6 +64,10 @@ class InvitationController extends ApiController
                 'email' => strtolower($invitation->email),
             ]);
 
+            $user->forceFill([
+                'must_change_password' => false,
+                'password_changed_at' => now(),
+            ]);
             $user->fill([
                 'name' => $validated['name'],
                 'password' => $validated['password'],

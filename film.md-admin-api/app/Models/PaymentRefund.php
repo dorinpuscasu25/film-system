@@ -14,6 +14,8 @@ use Illuminate\Database\Eloquent\Relations\MorphOne;
     'wallet_id',
     'wallet_transaction_id',
     'provider',
+    'kind',
+    'external_reference',
     'requested_by_admin_id',
     'provider_order_id',
     'provider_checkout_id',
@@ -30,8 +32,16 @@ use Illuminate\Database\Eloquent\Relations\MorphOne;
 class PaymentRefund extends Model
 {
     public const STATUS_REQUESTED = 'requested';
+
     public const STATUS_SUCCEEDED = 'succeeded';
+
     public const STATUS_FAILED = 'failed';
+
+    public const KIND_REFUND = 'refund';
+
+    public const KIND_MANUAL = 'manual_refund';
+
+    public const KIND_CHARGEBACK = 'chargeback';
 
     public function getRouteKeyName(): string
     {

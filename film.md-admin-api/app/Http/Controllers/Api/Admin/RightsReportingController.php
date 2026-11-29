@@ -3,7 +3,12 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Api\ApiController;
+use App\Models\Content;
+use App\Models\ContentCreator;
+use App\Models\CreatorContractVersion;
+use App\Models\PlatformSetting;
 use App\Models\ReportingSettingsVersion;
+use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\RightsReportingService;
 use Illuminate\Http\JsonResponse;
@@ -45,26 +50,27 @@ class RightsReportingController extends ApiController
     public function profiles(): JsonResponse
     {
         return response()->json([
-            'creators' => \App\Models\ContentCreator::query()
+            'creators' => ContentCreator::query()
                 ->with(['user:id,name,email', 'contents:id,original_title', 'contractVersions.content:id,original_title', 'fiscalProfiles'])
                 ->orderBy('name')->get()->map(fn ($creator) => [
-                    'id' => $creator->id, 'name' => $creator->name, 'company_name' => $creator->company_name,
+                    'id' => $creator->id, 'code' => $creator->code, 'name' => $creator->name, 'company_name' => $creator->company_name,
                     'email' => $creator->email, 'is_active' => $creator->is_active,
                     'user' => $creator->user ? ['id' => $creator->user->id, 'name' => $creator->user->name, 'email' => $creator->user->email] : null,
                     'diagnostics' => $this->reporting->diagnostics($creator),
                     'contents' => $creator->contents->map(fn ($content) => ['id' => $content->id, 'title' => $content->original_title])->values(),
                     'contracts' => $creator->contractVersions->sortByDesc('effective_from')->map(fn ($contract) => [
-                        ...$contract->only(['id', 'content_id', 'share_percent', 'territories', 'effective_from', 'effective_until', 'contract_reference', 'status', 'notes']),
+                        ...$contract->only(['id', 'content_id', 'share_percent', 'territories', 'exploitation_models', 'effective_from', 'effective_until', 'contract_reference', 'status', 'notes']),
                         'content_title' => $contract->content?->original_title,
                     ])->values(),
                     'fiscal_profiles' => $creator->fiscalProfiles->sortByDesc('effective_from')->map(fn ($profile) => $profile->only([
-                        'id', 'person_type', 'tax_residency', 'is_vat_registered', 'vat_rate', 'withholding_enabled',
-                        'withholding_rate', 'tax_identifier', 'iban', 'payment_currency', 'effective_from', 'effective_until', 'status',
+                        'id', 'person_type', 'tax_residency', 'vat_status', 'is_vat_registered', 'vat_rate', 'vat_deductible', 'withholding_enabled',
+                        'withholding_rate', 'tax_identifier', 'iban', 'payment_currency', 'min_payout_amount', 'effective_from', 'effective_until', 'status',
                     ]))->values(),
                 ])->values(),
-            'contents' => \App\Models\Content::query()->orderBy('original_title')->get(['id', 'original_title'])->map(fn ($content) => ['id' => $content->id, 'title' => $content->original_title]),
-            'users' => \App\Models\User::query()->where('status', 'active')->orderBy('name')->get(['id', 'name', 'email'])->values(),
-            'settings' => ReportingSettingsVersion::query()->latest('effective_from')->get()->map(fn ($settings) => $settings->only(['id', 'domestic_country_code', 'domestic_vat_rate', 'effective_from', 'effective_until', 'is_active']))->values(),
+            'contents' => Content::query()->orderBy('original_title')->get(['id', 'original_title'])->map(fn ($content) => ['id' => $content->id, 'title' => $content->original_title]),
+            'wallet_spend_order' => PlatformSetting::getValue('wallet_spend_order', 'bonus_first'),
+            'users' => User::query()->where('status', 'active')->orderBy('name')->get(['id', 'name', 'email'])->values(),
+            'settings' => ReportingSettingsVersion::query()->latest('effective_from')->get()->map(fn ($settings) => $settings->only(['id', 'domestic_country_code', 'domestic_vat_rate', 'min_payout_amount', 'bonus_in_vat_base', 'unknown_country_regime', 'effective_from', 'effective_until', 'is_active']))->values(),
         ]);
     }
 
@@ -86,10 +92,15 @@ class RightsReportingController extends ApiController
             'contract.effective_from' => ['required', 'date'],
             'contract.effective_until' => ['nullable', 'date', 'after_or_equal:contract.effective_from'],
             'contract.contract_reference' => ['nullable', 'string', 'max:255'],
+            'contract.exploitation_models' => ['nullable', 'array'],
+            'contract.exploitation_models.*' => ['string', 'in:'.implode(',', CreatorContractVersion::EXPLOITATION_MODELS)],
             'fiscal.person_type' => ['required', 'in:PF,PJ'],
             'fiscal.tax_residency' => ['required', 'string', 'size:2'],
-            'fiscal.is_vat_registered' => ['required', 'boolean'],
-            'fiscal.vat_rate' => ['required', 'numeric', 'min:0', 'max:100'],
+            'fiscal.vat_status' => ['nullable', 'in:payer,non_payer,not_applicable'],
+            'fiscal.is_vat_registered' => ['sometimes', 'nullable', 'boolean'],
+            'fiscal.vat_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'fiscal.vat_deductible' => ['nullable', 'boolean'],
+            'fiscal.min_payout_amount' => ['nullable', 'numeric', 'min:0'],
             'fiscal.withholding_enabled' => ['required', 'boolean'],
             'fiscal.withholding_rate' => ['required', 'numeric', 'min:0', 'max:100'],
             'fiscal.tax_identifier' => ['nullable', 'string', 'max:32'],
@@ -119,6 +130,7 @@ class RightsReportingController extends ApiController
             'territories' => ['nullable', 'array'], 'territories.*' => ['string', 'size:2'],
             'effective_from' => ['required', 'date'], 'effective_until' => ['nullable', 'date', 'after_or_equal:effective_from'],
             'contract_reference' => ['nullable', 'string', 'max:255'], 'notes' => ['nullable', 'string', 'max:2000'],
+            'exploitation_models' => ['nullable', 'array'], 'exploitation_models.*' => ['string', 'in:'.implode(',', CreatorContractVersion::EXPLOITATION_MODELS)],
         ]);
         $contract = $this->reporting->createContractVersion($payload, $request->user()?->id);
         $this->auditLog->record('reporting.contract.created', 'creator_contract_version', $contract->id, $contract->toArray(), $request->user(), $request);
@@ -133,8 +145,10 @@ class RightsReportingController extends ApiController
     {
         $payload = $request->validate([
             'content_creator_id' => ['required', 'integer', 'exists:content_creators,id'], 'person_type' => ['required', 'in:PF,PJ'],
-            'tax_residency' => ['required', 'string', 'size:2'], 'is_vat_registered' => ['required', 'boolean'],
-            'vat_rate' => ['required', 'numeric', 'min:0', 'max:100'], 'withholding_enabled' => ['required', 'boolean'],
+            'tax_residency' => ['required', 'string', 'size:2'], 'vat_status' => ['nullable', 'in:payer,non_payer,not_applicable'],
+            'is_vat_registered' => ['sometimes', 'nullable', 'boolean'], 'vat_deductible' => ['nullable', 'boolean'],
+            'vat_rate' => ['nullable', 'numeric', 'min:0', 'max:100'], 'withholding_enabled' => ['required', 'boolean'],
+            'min_payout_amount' => ['nullable', 'numeric', 'min:0'],
             'withholding_rate' => ['required', 'numeric', 'min:0', 'max:100'], 'tax_identifier' => ['nullable', 'string', 'max:32'],
             'iban' => ['nullable', 'string', 'max:64'], 'payment_currency' => ['required', 'string', 'size:3'],
             'effective_from' => ['required', 'date'], 'effective_until' => ['nullable', 'date', 'after_or_equal:effective_from'],
@@ -150,8 +164,17 @@ class RightsReportingController extends ApiController
     {
         $payload = $request->validate([
             'domestic_country_code' => ['required', 'string', 'size:2'], 'domestic_vat_rate' => ['required', 'numeric', 'min:0', 'max:100'],
+            'min_payout_amount' => ['sometimes', 'numeric', 'min:0'], 'bonus_in_vat_base' => ['sometimes', 'boolean'],
+            'unknown_country_regime' => ['sometimes', 'in:export,domestic,unvalidated'],
+            'wallet_spend_order' => ['sometimes', 'in:bonus_first,money_first'],
             'effective_from' => ['required', 'date'],
         ]);
+
+        // Not versioned with the reporting rules: it decides how future purchases consume the wallet.
+        if (array_key_exists('wallet_spend_order', $payload)) {
+            PlatformSetting::setValue('wallet_spend_order', $payload['wallet_spend_order']);
+            unset($payload['wallet_spend_order']);
+        }
 
         $settings = DB::transaction(function () use ($payload, $request) {
             $effectiveFrom = Carbon::parse($payload['effective_from'])->startOfDay();

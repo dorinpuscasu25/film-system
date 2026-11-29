@@ -11,6 +11,7 @@ import { Switch } from "../components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { adminApi, type ApiRequestError } from "../lib/api";
 import type { AdminContent, AdminUser, RightsHolder } from "../types";
+import { FiscalStatusFields, VAT_STATUS_LABELS, fiscalStatusPayload, type VatStatus } from "../components/FiscalStatusFields";
 
 type HolderForm = {
   user_id: string | number;
@@ -23,7 +24,10 @@ type HolderForm = {
   iban: string;
   bank_name: string;
   bank_swift: string;
-  is_vat_payer: boolean;
+  tax_residency: string;
+  vat_status: VatStatus;
+  vat_deductible: "" | "1" | "0";
+  invoice_vat_rate: string;
   vat_code: string;
   contact_person: string;
   phone: string;
@@ -43,7 +47,10 @@ const EMPTY_FORM: HolderForm = {
   iban: "",
   bank_name: "",
   bank_swift: "",
-  is_vat_payer: false,
+  tax_residency: "MD",
+  vat_status: "",
+  vat_deductible: "",
+  invoice_vat_rate: "",
   vat_code: "",
   contact_person: "",
   phone: "",
@@ -117,7 +124,10 @@ export function ContentCreators() {
         iban: holder.iban ?? "",
         bank_name: holder.bank_name ?? "",
         bank_swift: holder.bank_swift ?? "",
-        is_vat_payer: holder.is_vat_payer,
+        tax_residency: holder.tax_residency ?? "MD",
+        vat_status: (holder.vat_status ?? "") as VatStatus,
+        vat_deductible: holder.vat_deductible == null ? "" : holder.vat_deductible ? "1" : "0",
+        invoice_vat_rate: holder.invoice_vat_rate ? String(holder.invoice_vat_rate) : "",
         vat_code: holder.vat_code ?? "",
         contact_person: holder.contact_person ?? "",
         phone: holder.phone ?? "",
@@ -138,14 +148,16 @@ export function ContentCreators() {
       name: form.name,
       email: form.email || null,
       company_name: form.company_name || null,
-      person_type: form.person_type,
       idno: form.idno || null,
       legal_address: form.legal_address || null,
       iban: form.iban || null,
       bank_name: form.bank_name || null,
       bank_swift: form.bank_swift || null,
-      is_vat_payer: form.is_vat_payer,
-      vat_code: form.is_vat_payer ? form.vat_code || null : null,
+      ...fiscalStatusPayload({
+        person_type: form.person_type, tax_residency: form.tax_residency, vat_status: form.vat_status,
+        vat_deductible: form.vat_deductible, vat_rate: form.invoice_vat_rate,
+      }, "invoice_vat_rate"),
+      vat_code: form.vat_status === "payer" ? form.vat_code || null : null,
       contact_person: form.contact_person || null,
       phone: form.phone || null,
       platform_fee_percent: Number(form.platform_fee_percent),
@@ -234,15 +246,15 @@ export function ContentCreators() {
                 {items.map((holder) => (
                   <TableRow key={holder.id}>
                     <TableCell>
-                      <p className="font-medium">{holder.name}</p>
+                      <p className="font-medium">{holder.name}{holder.code ? <span className="ml-2 font-mono text-[11px] font-normal text-muted-foreground">{holder.code}</span> : null}</p>
                       <p className="text-xs text-muted-foreground">
                         {[holder.company_name, holder.person_type, holder.email].filter(Boolean).join(" • ") || "—"}
                       </p>
                     </TableCell>
                     <TableCell className="font-mono text-xs">{holder.idno ?? "—"}</TableCell>
                     <TableCell>
-                      <Badge variant={holder.is_vat_payer ? "active" : "inactive"}>
-                        {holder.is_vat_payer ? "Plătitor TVA" : "Neplătitor"}
+                      <Badge variant={holder.vat_status ? (holder.vat_status === "payer" ? "active" : "inactive") : "suspended"}>
+                        {holder.vat_status ? VAT_STATUS_LABELS[holder.vat_status] ?? holder.vat_status : "Necompletat"}
                       </Badge>
                     </TableCell>
                     <TableCell className="font-mono text-xs text-muted-foreground">
@@ -339,18 +351,15 @@ export function ContentCreators() {
             </Section>
 
             <Section title="TVA">
-              <label className="flex items-center justify-between gap-4 rounded-lg border p-4 md:col-span-2">
-                <div className="space-y-1">
-                  <span className="text-sm font-medium">{t("creators.form.is_vat_payer")}</span>
-                  <p className="text-xs text-muted-foreground">
-                    {form.is_vat_payer
-                      ? "Titularul primește și componenta de TVA din cota sa."
-                      : "Neplătitor: cota se calculează fără TVA."}
-                  </p>
-                </div>
-                <Switch checked={form.is_vat_payer} onCheckedChange={(checked) => set("is_vat_payer", checked)} />
-              </label>
-              {form.is_vat_payer ? (
+              <div className="md:col-span-2">
+                <FiscalStatusFields
+                  showPersonType={false}
+                  value={{ person_type: form.person_type, tax_residency: form.tax_residency, vat_status: form.vat_status, vat_deductible: form.vat_deductible, vat_rate: form.invoice_vat_rate }}
+                  errors={{ vat_status: fieldError("vat_status"), vat_deductible: fieldError("vat_deductible"), vat_rate: fieldError("vat_rate") ?? fieldError("invoice_vat_rate"), tax_residency: fieldError("tax_residency") }}
+                  onChange={(value) => setForm((current) => ({ ...current, tax_residency: value.tax_residency, vat_status: value.vat_status, vat_deductible: value.vat_deductible, invoice_vat_rate: value.vat_rate }))}
+                />
+              </div>
+              {form.vat_status === "payer" ? (
                 <Field label={t("creators.form.vat_code")} error={fieldError("vat_code")}>
                   <Input value={form.vat_code} onChange={(event) => set("vat_code", event.target.value)} className="font-mono" />
                 </Field>

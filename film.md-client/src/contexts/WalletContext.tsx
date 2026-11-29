@@ -50,6 +50,10 @@ function mapTransaction(transaction: Awaited<ReturnType<typeof fetchStorefrontAc
     status: transaction.status ?? undefined,
     date: transaction.processed_at ?? transaction.created_at ?? new Date().toISOString(),
     movieTitle: contentSlug,
+    channel: typeof transaction.meta?.channel === "string" ? transaction.meta.channel : undefined,
+    cardBrand: typeof transaction.meta?.card_brand === "string" ? transaction.meta.card_brand : undefined,
+    cardLast4: typeof transaction.meta?.card_last4 === "string" ? transaction.meta.card_last4 : undefined,
+    fundingSource: typeof transaction.meta?.funding_source === "string" ? transaction.meta.funding_source : undefined,
   };
 }
 

@@ -6,6 +6,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 
 class AccessControlSeeder extends Seeder
@@ -151,10 +152,12 @@ class AccessControlSeeder extends Seeder
                         'users.edit',
                         'users.change_roles',
                         'users.suspend',
+                        'users.delete',
                         'cms.view',
                         'cms.create',
                         'cms.edit',
                         'cms.publish',
+                        'cms.delete',
                         'moderation.view_queue',
                         'moderation.approve',
                         'moderation.reject',
@@ -187,17 +190,34 @@ class AccessControlSeeder extends Seeder
                     ->all(),
             );
 
-            $adminUser = User::query()->updateOrCreate(
-                ['email' => 'admin@filmoteca.md'],
-                [
+            // Never a fixed password: the production admin kept the seeded
+            // "password" and that is how the site was taken over. Set
+            // SEED_ADMIN_PASSWORD, or a random one is printed once; either way
+            // the account must choose its own password on first login. An
+            // existing admin's password is never overwritten by re-seeding.
+            $adminUser = User::query()->firstOrNew(['email' => 'admin@filmoteca.md']);
+
+            if (! $adminUser->exists) {
+                $isTesting = app()->environment('testing');
+                $password = (string) (env('SEED_ADMIN_PASSWORD') ?: ($isTesting ? 'password' : Str::password(24)));
+
+                $adminUser->fill([
                     'name' => 'Filmoteca.md Admin',
-                    'password' => 'password',
+                    'password' => $password,
                     'preferred_locale' => 'ro',
                     'status' => 'active',
-                    'email_verified_at' => now(),
                     'last_seen_at' => now(),
-                ],
-            );
+                ]);
+                $adminUser->forceFill([
+                    'email_verified_at' => now(),
+                    'must_change_password' => ! $isTesting,
+                ]);
+                $adminUser->save();
+
+                if (! $isTesting && ! env('SEED_ADMIN_PASSWORD')) {
+                    $this->command?->warn("Admin admin@filmoteca.md created with temporary password: {$password}");
+                }
+            }
 
             $adminUser->roles()->sync([$admin->id]);
         });

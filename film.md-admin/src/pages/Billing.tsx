@@ -19,8 +19,7 @@ import {
   SearchIcon,
   Settings2Icon,
   WalletCardsIcon,
-  XIcon,
-} from "lucide-react";
+  XIcon, RefreshCwIcon } from "lucide-react";
 import { Modal } from "../components/shared/Modal";
 import { SalesTimeline } from "../components/shared/SalesTimeline";
 import { Tabs } from "../components/shared/Tabs";
@@ -40,6 +39,7 @@ import {
   AccountingTransactionsResponse,
   CostSettingsResponse,
   DashboardResponse,
+  DashboardTransaction,
   ExportJobsResponse,
   PaymentTopUpItem,
   PaymentTopUpsResponse,
@@ -145,7 +145,17 @@ export function Billing() {
   const [exportProgress, setExportProgress] = React.useState<ExportProgress | null>(null);
   const [selectedTopUp, setSelectedTopUp] = React.useState<PaymentTopUpItem | null>(null);
   const [copiedCheckoutId, setCopiedCheckoutId] = React.useState<string | null>(null);
-  const [refundForm, setRefundForm] = React.useState({ amount: "", reason: "" });
+  const [refundForm, setRefundForm] = React.useState<{
+    mode: "api" | "manual_refund" | "chargeback";
+    amount: string;
+    reason: string;
+    external_reference: string;
+  }>({ mode: "api", amount: "", reason: "", external_reference: "" });
+  const [recheckingId, setRecheckingId] = React.useState<string | null>(null);
+  const [returnTarget, setReturnTarget] = React.useState<DashboardTransaction | null>(null);
+  const [returnReason, setReturnReason] = React.useState("");
+  const [returnError, setReturnError] = React.useState<string | null>(null);
+  const [isReturning, setIsReturning] = React.useState(false);
   const [refundError, setRefundError] = React.useState<string | null>(null);
   const [isRefunding, setIsRefunding] = React.useState(false);
   const [costForm, setCostForm] = React.useState({
@@ -420,10 +430,14 @@ export function Billing() {
   };
 
   const openRefund = (topUp: PaymentTopUpItem) => {
+    // pay.filmoteca.md no longer answers: its refunds are made at the bank and only recorded here.
+    const apiAvailable = topUp.refund_policy?.api_refund_available !== false;
     setSelectedTopUp(topUp);
     setRefundForm({
+      mode: apiAvailable ? "api" : "manual_refund",
       amount: topUp.refundable_amount > 0 ? topUp.refundable_amount.toFixed(2) : "",
       reason: "",
+      external_reference: "",
     });
     setRefundError(null);
   };
@@ -431,8 +445,36 @@ export function Billing() {
   const closeRefund = () => {
     if (isRefunding) return;
     setSelectedTopUp(null);
-    setRefundForm({ amount: "", reason: "" });
+    setRefundForm({ mode: "api", amount: "", reason: "", external_reference: "" });
     setRefundError(null);
+  };
+
+  const submitReturn = async () => {
+    if (!returnTarget) return;
+    setIsReturning(true);
+    setReturnError(null);
+    try {
+      await adminApi.returnPurchase(returnTarget.id, returnReason.trim());
+      setReturnTarget(null);
+      setReturnReason("");
+      await Promise.all([loadDashboard(range), loadAccounting(accountingFilters)]);
+    } catch (requestError) {
+      setReturnError(requestError instanceof Error ? requestError.message : "Returul nu a putut fi făcut.");
+    } finally {
+      setIsReturning(false);
+    }
+  };
+
+  const recheckTopUp = async (topUp: PaymentTopUpItem) => {
+    setRecheckingId(topUp.id);
+    try {
+      const response = await adminApi.recheckPaymentTopUp(topUp.id);
+      setPaymentTopUps((current) => ({
+        items: current.items.map((item) => (item.id === response.top_up.id ? response.top_up : item)),
+      }));
+    } finally {
+      setRecheckingId(null);
+    }
   };
 
   const submitRefund = async () => {
@@ -440,15 +482,22 @@ export function Billing() {
     setIsRefunding(true);
     setRefundError(null);
     try {
-      const response = await adminApi.refundPaymentTopUp(selectedTopUp.id, {
-        amount: Number(refundForm.amount || 0),
-        reason: refundForm.reason.trim(),
-      });
+      const response = refundForm.mode === "api"
+        ? await adminApi.refundPaymentTopUp(selectedTopUp.id, {
+          amount: Number(refundForm.amount || 0),
+          reason: refundForm.reason.trim(),
+        })
+        : await adminApi.recordManualRefund(selectedTopUp.id, {
+          kind: refundForm.mode,
+          amount: Number(refundForm.amount || 0),
+          reason: refundForm.reason.trim(),
+          external_reference: refundForm.external_reference.trim() || undefined,
+        });
       setPaymentTopUps((current) => ({
         items: current.items.map((item) => (item.id === response.top_up.id ? response.top_up : item)),
       }));
       setSelectedTopUp(null);
-      setRefundForm({ amount: "", reason: "" });
+      setRefundForm({ mode: "api", amount: "", reason: "", external_reference: "" });
       await Promise.all([loadDashboard(range), loadAccounting(accountingFilters)]);
     } catch (requestError) {
       setRefundError(requestError instanceof Error ? requestError.message : "Refundul nu a putut fi procesat.");
@@ -567,6 +616,12 @@ export function Billing() {
           direction={walletDirection}
           setDirection={setWalletDirection}
           items={filteredWalletTransactions}
+          canReturn={canProcessRefunds}
+          onReturn={(transaction) => {
+            setReturnTarget(transaction);
+            setReturnReason("");
+            setReturnError(null);
+          }}
           />
         </>
       ) : null}
@@ -581,6 +636,8 @@ export function Billing() {
           onCopyCheckoutId={copyCheckoutId}
           canProcessRefunds={canProcessRefunds}
           onRefund={openRefund}
+          onRecheck={recheckTopUp}
+          recheckingId={recheckingId}
         />
       ) : null}
 
@@ -616,15 +673,56 @@ export function Billing() {
       />
 
       <Modal
+        isOpen={returnTarget !== null}
+        onClose={() => (isReturning ? undefined : setReturnTarget(null))}
+        title="Returnează achiziția"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setReturnTarget(null)} disabled={isReturning}>
+              Anulează
+            </Button>
+            <Button onClick={() => void submitReturn()} disabled={isReturning || !returnReason.trim()}>
+              <RotateCcwIcon className="h-4 w-4" />
+              {isReturning ? "Se procesează..." : "Returnează în portofel"}
+            </Button>
+          </>
+        }
+      >
+        {returnTarget ? (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg border bg-muted/30 p-4">
+              <p className="font-medium">{returnTarget.content?.title ?? returnTarget.description ?? "Achiziție"}</p>
+              <p className="text-muted-foreground">
+                {returnTarget.user.email ?? returnTarget.user.name} · {formatCurrency(returnTarget.amount_absolute, returnTarget.currency)}
+              </p>
+            </div>
+            <p className="text-muted-foreground">
+              Creditele revin în portofelul clientului din aceleași surse din care a plătit (bonus / App Store / bani
+              proprii), accesul la film se închide, iar vânzarea se anulează în raportarea titularilor. Dacă clientul
+              vrea banii pe card, faci după aceea un refund din tabul Plăți și refunduri.
+            </p>
+            <label className="space-y-2">
+              <span className="text-muted-foreground">Motiv</span>
+              <Textarea
+                value={returnReason}
+                maxLength={500}
+                onChange={(event) => setReturnReason(event.target.value)}
+                placeholder="Ex: filmul nu a rulat, cumpărat din greșeală..."
+              />
+            </label>
+            {returnError ? (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-rose-700 dark:text-rose-300">
+                {returnError}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
         isOpen={selectedTopUp !== null}
         onClose={closeRefund}
-        title={
-          selectedTopUp?.provider === "mia"
-            ? "Refund MIA (Victoriabank)"
-            : selectedTopUp?.provider === "cybersource"
-              ? "Refund card (Victoriabank)"
-              : "Refund Pay.Filmoteca"
-        }
+        title={`Rambursare · ${selectedTopUp?.channel_label ?? "plată"}`}
         footer={
           <>
             <Button variant="outline" onClick={closeRefund} disabled={isRefunding}>
@@ -635,7 +733,13 @@ export function Billing() {
               disabled={isRefunding || !refundForm.amount || !refundForm.reason.trim()}
             >
               <RotateCcwIcon className="h-4 w-4" />
-              {isRefunding ? "Se procesează..." : "Trimite refund"}
+              {isRefunding
+                ? "Se procesează..."
+                : refundForm.mode === "api"
+                  ? "Trimite refund la bancă"
+                  : refundForm.mode === "chargeback"
+                    ? "Înregistrează chargeback"
+                    : "Înregistrează refund manual"}
             </Button>
           </>
         }
@@ -673,11 +777,70 @@ export function Billing() {
               </div>
             </div>
 
+            <div className="space-y-2 text-sm">
+              <span className="text-muted-foreground">Tip</span>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {([
+                  ["api", "Refund prin bancă", "Banii se întorc automat pe cardul / contul clientului."],
+                  ["manual_refund", "Refund făcut manual", "Rambursat deja direct la bancă; doar îl înregistrăm."],
+                  ["chargeback", "Chargeback", "Banca clientului a retras banii (contestație)."],
+                ] as const).map(([mode, label, hint]) => {
+                  const apiUnavailable = selectedTopUp.refund_policy?.api_refund_available === false;
+                  const disabled = mode === "api" && (apiUnavailable || Boolean(selectedTopUp.refund_policy?.locked) || selectedTopUp.status !== "paid");
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => setRefundForm((current) => ({
+                        ...current,
+                        mode,
+                        amount: mode === "chargeback"
+                          ? String(selectedTopUp.refund_policy?.not_yet_returned ?? selectedTopUp.amount)
+                          : current.amount,
+                      }))}
+                      className={`rounded-lg border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        refundForm.mode === mode ? "border-primary bg-primary/10" : "hover:bg-muted/50"
+                      }`}
+                    >
+                      <span className="block font-medium">{label}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {disabled
+                          ? apiUnavailable
+                            ? "Indisponibil: pay.filmoteca.md nu mai răspunde."
+                            : "Indisponibil pentru această plată."
+                          : hint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {refundForm.mode !== "api" ? (
+              <label className="space-y-2 text-sm">
+                <span className="text-muted-foreground">Referința băncii (opțional)</span>
+                <Input
+                  value={refundForm.external_reference}
+                  maxLength={191}
+                  onChange={(event) => setRefundForm((current) => ({ ...current, external_reference: event.target.value }))}
+                  placeholder="Ex: nr. operațiune MAIB / dosar chargeback"
+                />
+              </label>
+            ) : null}
+
+            {refundForm.mode === "chargeback" ? (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
+                Chargeback-ul se înregistrează integral (banii au plecat deja). Din portofel se retrag doar creditele
+                plătite de client care au rămas necheltuite; restul apare în contabilitate ca nerecuperat.
+              </div>
+            ) : null}
+
             <label className="space-y-2 text-sm">
-              <span className="text-muted-foreground">Suma refund</span>
+              <span className="text-muted-foreground">Suma</span>
               <Input
                 type="number"
-                min={String(selectedTopUp.refund_policy?.minimum_amount ?? 20)}
+                min={String(refundForm.mode === "api" ? selectedTopUp.refund_policy?.minimum_amount ?? 20 : 0.01)}
                 step="0.01"
                 value={refundForm.amount}
                 onChange={(event) => setRefundForm((current) => ({ ...current, amount: event.target.value }))}
@@ -894,6 +1057,20 @@ function AccountingSection({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {(summary?.by_channel ?? []).length > 0 ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {(summary?.by_channel ?? []).map((row) => (
+                <div key={row.channel} className="rounded-lg border p-3 text-sm">
+                  <p className="font-semibold">{row.label}</p>
+                  <p className="mt-1 text-muted-foreground">
+                    {row.transactions} operațiuni · intrat {formatCurrency(row.inflow, summary?.currency ?? "MDL")}
+                    {row.outflow > 0 ? ` · returnat ${formatCurrency(row.outflow, summary?.currency ?? "MDL")}` : ""}
+                  </p>
+                  <p className="mt-1 text-base font-bold">Net {formatCurrency(row.net, summary?.currency ?? "MDL")}</p>
+                </div>
+              ))}
+            </div>
+          ) : null}
           <div className="grid gap-3 rounded-lg border bg-muted/30 p-4 text-sm md:grid-cols-2">
             <div>
               <p className="font-semibold text-foreground">Cum stabilim Moldova sau extern?</p>
@@ -955,6 +1132,20 @@ function AccountingSection({
                 <option value="all">Intrări + ieșiri</option>
                 <option value="inflow">Doar intrări</option>
                 <option value="outflow">Doar ieșiri</option>
+              </select>
+            </FilterField>
+            <FilterField label="Canal de plată">
+              <select
+                className={SELECT_CLASS}
+                value={draft.channel ?? ""}
+                onChange={(event) => setDraft((current) => ({ ...current, channel: event.target.value }))}
+              >
+                <option value="">Toate canalele</option>
+                {(data?.options.channels ?? []).map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </FilterField>
             <FilterField label="Țară facturare">
@@ -1107,7 +1298,7 @@ function AccountingSection({
                   <TableHead>Operațiune</TableHead>
                   <TableHead>Client</TableHead>
                   <TableHead>Facturare</TableHead>
-                  <TableHead>Provider</TableHead>
+                  <TableHead>Canal / bancă</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Sumă</TableHead>
                   <TableHead>Când</TableHead>
@@ -1156,6 +1347,9 @@ function AccountingRow({ item }: { item: AccountingTransactionItem }) {
             {isInflow ? <ArrowDownLeftIcon className="h-3 w-3" /> : <ArrowUpRightIcon className="h-3 w-3" />}
             {item.direction_label}
           </span>
+          {item.kind_label && item.direction === "outflow" ? (
+            <p className="text-xs font-medium">{item.kind_label}</p>
+          ) : null}
           <p className="max-w-[220px] truncate text-xs text-muted-foreground">{item.description}</p>
         </div>
       </TableCell>
@@ -1183,8 +1377,11 @@ function AccountingRow({ item }: { item: AccountingTransactionItem }) {
         </div>
       </TableCell>
       <TableCell>
-        <p className="max-w-[180px] truncate font-mono text-xs">{item.provider_checkout_id ?? "Fără checkout"}</p>
-        <p className="max-w-[180px] truncate text-xs text-muted-foreground">RRN: {item.provider_rrn ?? "N/A"}</p>
+        <p className="max-w-[200px] truncate text-xs font-semibold">{item.channel_label ?? "—"}</p>
+        <p className="max-w-[180px] truncate font-mono text-xs">{item.provider_checkout_id ?? item.provider_order_id ?? "Fără checkout"}</p>
+        <p className="max-w-[180px] truncate text-xs text-muted-foreground">
+          {item.external_reference ? `Ref: ${item.external_reference}` : `RRN: ${item.provider_rrn ?? "N/A"}`}
+        </p>
       </TableCell>
       <TableCell>
         <StatusPill status={item.status} accounted={item.is_accounted} />
@@ -1217,7 +1414,11 @@ function WalletSection({
   direction,
   setDirection,
   items,
+  canReturn,
+  onReturn,
 }: {
+  canReturn: boolean;
+  onReturn: (transaction: DashboardTransaction) => void;
   dashboard: DashboardResponse | null;
   loading: boolean;
   search: string;
@@ -1277,6 +1478,7 @@ function WalletSection({
                 <TableHead>Loc livrare</TableHead>
                 <TableHead className="text-right">Sumă</TableHead>
                 <TableHead>Când</TableHead>
+                <TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1298,7 +1500,10 @@ function WalletSection({
                     <p className="text-xs text-muted-foreground">{transaction.content?.slug ?? transaction.description}</p>
                   </TableCell>
                   <TableCell>
-                    <p>{transaction.offer.name ?? transaction.funding_source ?? "N/A"}</p>
+                    <p>{transaction.offer.name ?? transaction.channel_label ?? transaction.funding_source ?? "N/A"}</p>
+                    {transaction.is_purchase_return ? (
+                      <p className="text-xs font-medium text-amber-600">Achiziție returnată</p>
+                    ) : null}
                     <p className="text-xs text-muted-foreground">
                       {transaction.offer.quality ?? ""}
                       {transaction.platform_amount || transaction.own_amount
@@ -1336,11 +1541,19 @@ function WalletSection({
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
                     {formatDate(transaction.processed_at)}
                   </TableCell>
+                  <TableCell>
+                    {canReturn && transaction.returnable ? (
+                      <Button size="sm" variant="outline" onClick={() => onReturn(transaction)}>
+                        <RotateCcwIcon className="h-4 w-4" />
+                        Returnează
+                      </Button>
+                    ) : null}
+                  </TableCell>
                 </TableRow>
               ))}
               {items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
+                  <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">
                     {loading ? "Se încarcă tranzacțiile..." : "Nu există tranzacții pentru filtrele curente."}
                   </TableCell>
                 </TableRow>
@@ -1365,6 +1578,8 @@ function PaymentsSection({
   onCopyCheckoutId,
   canProcessRefunds,
   onRefund,
+  onRecheck,
+  recheckingId,
 }: {
   items: PaymentTopUpItem[];
   loading: boolean;
@@ -1374,6 +1589,8 @@ function PaymentsSection({
   onCopyCheckoutId: (checkoutId: string) => Promise<void>;
   canProcessRefunds: boolean;
   onRefund: (topUp: PaymentTopUpItem) => void;
+  onRecheck: (topUp: PaymentTopUpItem) => Promise<void>;
+  recheckingId: string | null;
 }) {
   return (
     <Card>
@@ -1414,13 +1631,14 @@ function PaymentsSection({
             <TableBody>
               {items.map((topUp) => {
                 const isMia = topUp.provider === "mia";
-                const minimumRefund = topUp.refund_policy?.minimum_amount ?? 20;
+                // The modal also records manual refunds / chargebacks, so it opens whenever something
+                // of this payment has not been returned yet; the bank-refund option checks its own limits.
+                const notYetReturned = topUp.refund_policy?.not_yet_returned ?? topUp.refundable_amount;
                 const canRefund =
                   canProcessRefunds &&
-                  topUp.status === "paid" &&
-                  Boolean(isMia ? topUp.provider_rrn : topUp.provider_checkout_id) &&
-                  !topUp.refund_policy?.locked &&
-                  topUp.refundable_amount >= minimumRefund;
+                  (topUp.status === "paid" || topUp.status === "refunded") &&
+                  notYetReturned > 0;
+                const canRecheck = topUp.status === "pending" || topUp.status === "processing";
                 const providerIdentifier = isMia ? topUp.provider_reference : topUp.provider_checkout_id;
 
                 return (
@@ -1437,7 +1655,7 @@ function PaymentsSection({
                     </TableCell>
                     <TableCell>
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        {isMia ? "MIA · QR" : topUp.provider === "cybersource" ? "Card · Victoriabank" : "Card · Pay.Filmoteca"}
+                        {topUp.channel_label ?? (isMia ? "MIA" : "Card")}
                       </p>
                       <div className="flex max-w-[220px] items-center gap-2">
                         <p className="truncate font-mono text-xs">{providerIdentifier ?? "Fără checkout"}</p>
@@ -1473,14 +1691,27 @@ function PaymentsSection({
                       {formatDate(topUp.credited_at ?? topUp.created_at)}
                     </TableCell>
                     <TableCell>
-                      {canProcessRefunds ? (
-                        <Button size="sm" variant="outline" onClick={() => onRefund(topUp)} disabled={!canRefund}>
-                          <RotateCcwIcon className="h-4 w-4" />
-                          Refund
-                        </Button>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">Fără permisiune</span>
-                      )}
+                      <div className="flex flex-col gap-2">
+                        {canRecheck ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void onRecheck(topUp)}
+                            disabled={recheckingId === topUp.id}
+                          >
+                            <RefreshCwIcon className={`h-4 w-4 ${recheckingId === topUp.id ? "animate-spin" : ""}`} />
+                            Verifică la bancă
+                          </Button>
+                        ) : null}
+                        {canProcessRefunds ? (
+                          <Button size="sm" variant="outline" onClick={() => onRefund(topUp)} disabled={!canRefund}>
+                            <RotateCcwIcon className="h-4 w-4" />
+                            Refund
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">Fără permisiune</span>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 );

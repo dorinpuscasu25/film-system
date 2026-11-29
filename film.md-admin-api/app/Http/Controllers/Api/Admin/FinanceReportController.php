@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Api\ApiController;
+use App\Models\PaymentRefund;
 use App\Models\PaymentTopUp;
 use App\Models\VideoMonthlyCost;
 use App\Services\AuditLogService;
@@ -63,13 +64,24 @@ class FinanceReportController extends ApiController
             ->whereBetween('credited_at', [$from, $to])
             ->get(['user_id', 'amount', 'currency', 'status']);
 
+        // Every refund that actually went out in the period — partial ones included, dated by
+        // when the money left, not by when the original top-up was paid.
+        $refunds = PaymentRefund::query()
+            ->where('status', PaymentRefund::STATUS_SUCCEEDED)
+            ->whereBetween('processed_at', [$from, $to])
+            ->get(['amount', 'currency']);
+
+        $amount = round((float) $paid->sum('amount'), 2);
+        $refundedAmount = round((float) $refunds->sum('amount'), 2);
+
         return [
             'count' => $paid->count(),
-            'amount' => round((float) $paid->sum('amount'), 2),
+            'amount' => $amount,
             'payers' => $paid->pluck('user_id')->filter()->unique()->count(),
-            'refunded_count' => $paid->where('status', PaymentTopUp::STATUS_REFUNDED)->count(),
-            'refunded_amount' => round((float) $paid->where('status', PaymentTopUp::STATUS_REFUNDED)->sum('amount'), 2),
-            'currency' => $paid->first()?->currency ?? 'MDL',
+            'refunded_count' => $refunds->count(),
+            'refunded_amount' => $refundedAmount,
+            'net_amount' => round($amount - $refundedAmount, 2),
+            'currency' => $paid->first()?->currency ?? $refunds->first()?->currency ?? 'MDL',
         ];
     }
 

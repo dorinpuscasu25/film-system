@@ -75,7 +75,17 @@
     "reset_code": "Reset code",
     "new_password": "New password",
     "reset_confirm": "Change password",
-    "reset_done": "Password changed. Sign in with your new password."
+    "reset_done": "Password changed. Sign in with your new password.",
+    "login_code_title": "Confirm your sign-in",
+    "login_code_intro": "We sent a 6-digit code to {{email}}. Enter it to sign in.",
+    "login_code_resent": "A new code was sent.",
+    "new_password_title": "Choose a new password",
+    "new_password_intro": "For security reasons your previous password can no longer be used. Choose a new one that you don't use anywhere else.",
+    "new_password_confirm": "Confirm new password",
+    "password_mismatch": "The passwords do not match.",
+    "password_policy": "At least 12 characters, with upper and lower case letters, numbers and symbols.",
+    "save_and_continue": "Save password and continue",
+    "too_many_attempts": "Too many attempts. Please wait a few minutes and try again."
   },
   "btn": {
     "watch": "Watch now",
@@ -225,6 +235,8 @@
     "coupon_invalid": "Coupon is not valid"
   },
   "wallet": {
+    "channel_card": "Card",
+    "channel_mia": "MIA (instant payment)",
     "title": "Wallet",
     "balance": "Wallet balance",
     "current_balance": "Current balance",
@@ -343,6 +355,7 @@
     "view_wallet": "View wallet"
   },
   "dashboard": {
+    "refund": "Refund",
     "my_films": "My films",
     "favorites": "Favorites",
     "wallet_billing": "Wallet & billing",

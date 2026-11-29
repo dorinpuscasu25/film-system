@@ -14,6 +14,18 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
 
+        // Behind Cloudflare / a reverse proxy the client IP arrives in
+        // X-Forwarded-For. Only trust it from the proxies listed in
+        // TRUSTED_PROXIES (comma separated IPs/CIDRs, or "*" when the app
+        // port is reachable ONLY through the proxy); otherwise anyone could
+        // spoof their IP and dodge the login rate limits.
+        $trustedProxies = array_values(array_filter(array_map('trim', explode(',', (string) env('TRUSTED_PROXIES', '')))));
+        if ($trustedProxies !== []) {
+            $middleware->trustProxies(at: $trustedProxies === ['*'] ? '*' : $trustedProxies);
+        }
+
+        $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
+
         $middleware->alias([
             'api.token' => \App\Http\Middleware\AuthenticateApiToken::class,
             'admin.panel' => \App\Http\Middleware\EnsureAdminPanelAccess::class,

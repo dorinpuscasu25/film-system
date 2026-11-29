@@ -40,7 +40,8 @@ class PublicCmsController extends ApiController
             'title' => $this->translated($page, 'title', $locale),
             'slug' => $this->translated($page, 'slug', $locale),
             'excerpt' => $this->translated($page, 'excerpt', $locale),
-            'content' => $this->translated($page, 'content', $locale),
+            // Sanitized on output too, so pages saved before sanitization existed are safe.
+            'content' => app(\App\Services\RichTextSanitizer::class)->sanitize($this->translated($page, 'content', $locale)),
             'meta_title' => $this->translated($page, 'meta_title', $locale),
             'meta_description' => $this->translated($page, 'meta_description', $locale),
             'meta_keywords' => $this->translated($page, 'meta_keywords', $locale),

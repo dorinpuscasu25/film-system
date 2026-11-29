@@ -83,6 +83,7 @@ class RightsReportingApiTest extends TestCase
             ->assertJsonMissingPath('transactions.0.buyer_user_id');
 
         $this->assertStringNotContainsString('buyer-private@example.com', $response->getContent());
+
     }
 
     public function test_new_profile_versions_close_previous_period_automatically(): void
@@ -99,7 +100,7 @@ class RightsReportingApiTest extends TestCase
         ], $headers)->assertCreated()->assertJsonPath('contract.share_percent', 40);
         $this->postJson('/api/v1/admin/reporting/fiscal-profiles', [
             'content_creator_id' => $creator->id, 'person_type' => 'PJ', 'tax_residency' => 'MD',
-            'is_vat_registered' => true, 'vat_rate' => 20, 'withholding_enabled' => false,
+            'is_vat_registered' => true, 'vat_rate' => 20, 'vat_deductible' => true, 'withholding_enabled' => false,
             'withholding_rate' => 0, 'payment_currency' => 'MDL', 'effective_from' => '2026-01-01',
         ], $headers)->assertCreated()->assertJsonPath('profile.person_type', 'PJ');
 
@@ -145,6 +146,20 @@ class RightsReportingApiTest extends TestCase
             ->assertJsonStructure(['period' => ['from', 'to'], 'top_ups' => ['count', 'amount'], 'costs' => ['months', 'items']]);
 
         $this->assertStringNotContainsString('buyer-private@example.com', $response->getContent());
+
+        // The recovery-schema block: fiscal data of the titular, the 13 steps and one calculation row.
+        $response->assertJsonPath('recovery.holders.0.vat_status', 'not_applicable')
+            ->assertJsonPath('recovery.holders.0.code', $creator->fresh()->code)
+            ->assertJsonPath('recovery.waterfall.price', 120)
+            ->assertJsonPath('recovery.waterfall.vat_collected', 20)
+            ->assertJsonPath('recovery.waterfall.vat_excluded', 20)
+            ->assertJsonPath('recovery.waterfall.distribution_base', 100)
+            ->assertJsonPath('recovery.waterfall.remuneration', 50)
+            ->assertJsonPath('recovery.waterfall.withholding', 6)
+            ->assertJsonPath('recovery.waterfall.net', 44)
+            ->assertJsonPath('recovery.rows.0.regime', 'RM')
+            ->assertJsonPath('recovery.rows.0.viewer', 'S001')
+            ->assertJsonPath('recovery.rows.0.validation', 'ok');
     }
 
     public function test_capture_missing_repairs_sales_that_were_captured_before_the_contract_existed(): void
@@ -249,7 +264,8 @@ class RightsReportingApiTest extends TestCase
     {
         return CreatorFiscalProfile::query()->create([
             'content_creator_id' => $creator->id, 'person_type' => $personType, 'tax_residency' => 'MD',
-            'is_vat_registered' => $vatRegistered, 'vat_rate' => $vatRegistered ? 20 : 0,
+            'vat_status' => $vatRegistered ? 'payer' : ($personType === 'PF' ? 'not_applicable' : 'non_payer'),
+            'vat_rate' => $vatRegistered ? 20 : 0, 'vat_deductible' => $vatRegistered ? true : null,
             'withholding_enabled' => $withholdingRate > 0, 'withholding_rate' => $withholdingRate,
             'payment_currency' => 'MDL', 'effective_from' => '2020-01-01', 'status' => 'active',
         ]);

@@ -25,6 +25,7 @@ class AccountingTransactionController extends ApiController
             'direction' => ['nullable', Rule::in(['all', 'inflow', 'outflow'])],
             'status' => ['nullable', 'string', 'max:32'],
             'search' => ['nullable', 'string', 'max:160'],
+            'channel' => ['nullable', 'string', 'max:32'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:10', 'max:200'],
         ]);

@@ -118,4 +118,15 @@ return [
 
     'password_reset_code_ttl_minutes' => env('PASSWORD_RESET_CODE_TTL_MINUTES', 15),
 
+    /*
+    | Login confirmation by email code: "all" (every account), "staff" (only
+    | accounts with admin panel access) or "off".
+    */
+    'email_two_factor' => env('AUTH_EMAIL_2FA', 'all'),
+
+    'login_code_ttl_minutes' => env('LOGIN_CODE_TTL_MINUTES', 10),
+
+    /** How many times one login challenge may ask for a new code. */
+    'login_code_max_resends' => env('LOGIN_CODE_MAX_RESENDS', 3),
+
 ];

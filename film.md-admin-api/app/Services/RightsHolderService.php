@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ContentCreator;
 use App\Models\CreatorFiscalProfile;
+use App\Support\FiscalStatus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 
@@ -30,27 +31,26 @@ class RightsHolderService
 
         $wanted = [
             'person_type' => $holder->person_type ?: 'PJ',
-            'is_vat_registered' => (bool) $holder->is_vat_payer,
+            'tax_residency' => strtoupper((string) ($holder->tax_residency ?: FiscalStatus::DOMESTIC_RESIDENCY)),
+            'vat_status' => $holder->vat_status,
+            'vat_deductible' => $holder->vat_status === FiscalStatus::PAYER ? $holder->vat_deductible : null,
+            'vat_rate' => $holder->vat_status === FiscalStatus::PAYER ? $holder->invoice_vat_rate : 0,
             'tax_identifier' => $holder->idno ?: null,
             'iban' => $holder->iban ?: null,
         ];
 
         if ($current === null) {
             // Nothing fiscal entered yet: leave it to the reporting diagnostics to flag.
-            if (! $wanted['is_vat_registered'] && $wanted['tax_identifier'] === null && $wanted['iban'] === null) {
+            if ($wanted['vat_status'] === null && $wanted['tax_identifier'] === null && $wanted['iban'] === null) {
                 return null;
             }
         } elseif ($this->matches($current, $wanted)) {
             return $current;
         }
 
-        $vatRate = $current !== null && (float) $current->vat_rate > 0
-            ? (float) $current->vat_rate
-            : (float) ($this->reporting->settingsFor(now())?->domestic_vat_rate ?? 20);
-
         // Corrected again on the day it was opened: fix that version instead of stacking another.
         if ($current !== null && Carbon::parse($current->effective_from)->isSameDay($today)) {
-            $current->update([...$wanted, 'vat_rate' => $wanted['is_vat_registered'] ? $vatRate : 0]);
+            $current->update(FiscalStatus::normalise([...$current->only(['person_type', 'tax_residency']), ...$wanted]));
 
             return $current;
         }
@@ -58,11 +58,10 @@ class RightsHolderService
         return $this->reporting->createFiscalProfile([
             'content_creator_id' => $holder->id,
             ...$wanted,
-            'tax_residency' => $current?->tax_residency ?? 'MD',
-            'vat_rate' => $vatRate,
             'withholding_enabled' => (bool) ($current?->withholding_enabled ?? false),
             'withholding_rate' => (float) ($current?->withholding_rate ?? 0),
             'payment_currency' => $current?->payment_currency ?? 'MDL',
+            'min_payout_amount' => $current?->min_payout_amount,
             'effective_from' => $today->toDateString(),
         ], $actorId);
     }
@@ -70,7 +69,10 @@ class RightsHolderService
     private function matches(CreatorFiscalProfile $profile, array $wanted): bool
     {
         return $profile->person_type === $wanted['person_type']
-            && (bool) $profile->is_vat_registered === $wanted['is_vat_registered']
+            && strtoupper((string) $profile->tax_residency) === $wanted['tax_residency']
+            && $profile->vat_status === $wanted['vat_status']
+            && $profile->vat_deductible === $wanted['vat_deductible']
+            && round((float) $profile->vat_rate, 3) === round((float) $wanted['vat_rate'], 3)
             && ($profile->tax_identifier ?: null) === $wanted['tax_identifier']
             && ($profile->iban ?: null) === $wanted['iban'];
     }

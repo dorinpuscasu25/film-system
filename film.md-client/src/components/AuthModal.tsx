@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeftIcon, EyeIcon, EyeOffIcon, MailIcon, RefreshCcwIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, EyeIcon, EyeOffIcon, MailIcon, RefreshCcwIcon, ShieldCheckIcon, XIcon } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
 import { correctPopularEmailAddress } from "../lib/emailAddress";
-import { confirmPasswordReset, requestPasswordReset } from "../lib/session";
+import { confirmPasswordReset, requestPasswordReset, type LoginChallengePayload } from "../lib/session";
 
 export function AuthModal() {
   const {
@@ -12,6 +12,9 @@ export function AuthModal() {
     pendingRegistration,
     closeAuthModal,
     login,
+    verifyLoginCode,
+    resendLoginCode,
+    changePasswordOnLogin,
     register,
     verifyRegistration,
     resendRegistration,
@@ -37,20 +40,103 @@ export function AuthModal() {
   const [resetPassword, setResetPassword] = useState("");
   const [resetDone, setResetDone] = useState(false);
 
+  // Two-step sign-in: emailed code, then (for flagged accounts) a new password.
+  const [loginChallenge, setLoginChallenge] = useState<LoginChallengePayload | null>(null);
+  const [loginCode, setLoginCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newPasswordConfirm, setNewPasswordConfirm] = useState("");
+
   const isVerificationStep = pendingRegistration !== null;
+  const isLoginChallengeStep = loginChallenge !== null;
   const modalTitle = useMemo(() => {
+    if (loginChallenge) {
+      return loginChallenge.next_step === "change_password" ? t("auth.new_password_title") : t("auth.login_code_title");
+    }
+
     if (isVerificationStep) {
       return t("auth.confirm_email");
     }
 
     return mode === "login" ? t("auth.welcome_back") : t("auth.create_account");
-  }, [isVerificationStep, mode, t]);
+  }, [isVerificationStep, loginChallenge, mode, t]);
 
   if (!isAuthModalOpen) {
     return null;
   }
 
+  const friendlyError = (error: unknown) => {
+    if ((error as { status?: number })?.status === 429) {
+      return t("auth.too_many_attempts");
+    }
+
+    return error instanceof Error ? error.message : t("auth.failed");
+  };
+
+  const resetLoginChallenge = () => {
+    setLoginChallenge(null);
+    setLoginCode("");
+    setNewPassword("");
+    setNewPasswordConfirm("");
+    setErrorMessage(null);
+    setInfoMessage(null);
+  };
+
+  const handleLoginChallenge = async (event: React.FormEvent) => {
+    event.preventDefault();
+
+    if (!loginChallenge) {
+      return;
+    }
+
+    setErrorMessage(null);
+    setInfoMessage(null);
+
+    if (loginChallenge.next_step === "change_password" && newPassword !== newPasswordConfirm) {
+      setErrorMessage(t("auth.password_mismatch"));
+      return;
+    }
+
+    setIsLoading(true);
+
+    try {
+      if (loginChallenge.next_step === "email_code") {
+        const next = await verifyLoginCode(loginChallenge.challenge_token, loginCode);
+        setLoginChallenge(next);
+        if (next) {
+          setInfoMessage(t("auth.new_password_intro"));
+        }
+      } else {
+        await changePasswordOnLogin(loginChallenge.challenge_token, newPassword);
+        resetLoginChallenge();
+      }
+    } catch (error) {
+      setErrorMessage(friendlyError(error));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleLoginCodeResend = async () => {
+    if (!loginChallenge) {
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsLoading(true);
+
+    try {
+      setLoginChallenge(await resendLoginCode(loginChallenge.challenge_token));
+      setLoginCode("");
+      setInfoMessage(t("auth.login_code_resent"));
+    } catch (error) {
+      setErrorMessage(friendlyError(error));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const switchMode = (nextMode: "login" | "register") => {
+    resetLoginChallenge();
     setMode(nextMode);
     setErrorMessage(null);
     setInfoMessage(null);
@@ -83,7 +169,15 @@ export function AuthModal() {
       }
 
       if (mode === "login") {
-        await login(submittedEmail, password);
+        const next = await login(submittedEmail, password);
+        if (next) {
+          setLoginChallenge(next);
+          setLoginCode("");
+          setPassword("");
+          if (next.next_step === "change_password") {
+            setInfoMessage(t("auth.new_password_intro"));
+          }
+        }
       } else {
         await register(name, submittedEmail, password, currentLanguage.code);
         setInfoMessage(t("auth.code_sent"));
@@ -95,7 +189,7 @@ export function AuthModal() {
         startVerification(submittedEmail);
         setInfoMessage(t("auth.enter_code"));
       } else {
-        setErrorMessage(message);
+        setErrorMessage(friendlyError(error) || message);
       }
     } finally {
       setIsLoading(false);
@@ -189,6 +283,101 @@ export function AuthModal() {
           <p className="text-sm text-gray-400">{modalTitle}</p>
         </div>
 
+        {isLoginChallengeStep && loginChallenge && (
+          <form onSubmit={handleLoginChallenge} className="space-y-5">
+            <button
+              type="button"
+              onClick={resetLoginChallenge}
+              className="flex items-center gap-2 text-sm text-gray-400 transition-colors hover:text-white"
+            >
+              <ArrowLeftIcon className="h-4 w-4" />
+              {t("auth.back_to_login")}
+            </button>
+
+            {loginChallenge.next_step === "email_code" ? (
+              <>
+                <div className="flex items-start gap-3 rounded-xl border border-white/10 bg-surfaceHover/60 p-4">
+                  <div className="rounded-full border border-white/10 bg-white/5 p-2">
+                    <MailIcon className="h-5 w-5 text-white" />
+                  </div>
+                  <p className="text-sm text-gray-300">{t("auth.login_code_intro", { email: loginChallenge.email })}</p>
+                </div>
+                <input
+                  type="text"
+                  value={loginCode}
+                  onChange={(event) => setLoginCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="123456"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  className="w-full whitespace-nowrap rounded-lg border border-white/10 bg-surfaceHover px-3 py-3 text-center text-2xl tabular-nums tracking-[0.2em] text-white placeholder-gray-500 transition-colors focus:border-accent focus:outline-none sm:px-4 sm:tracking-[0.35em]"
+                  required
+                />
+              </>
+            ) : (
+              <>
+                <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
+                  <ShieldCheckIcon className="mt-0.5 h-5 w-5 shrink-0 text-amber-200" />
+                  <p className="text-sm text-amber-100">{t("auth.new_password_intro")}</p>
+                </div>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  placeholder={t("auth.new_password")}
+                  autoComplete="new-password"
+                  autoFocus
+                  className="w-full rounded-lg border border-white/10 bg-surfaceHover px-4 py-3 text-white placeholder-gray-500 transition-colors focus:border-accent focus:outline-none"
+                  required
+                />
+                <input
+                  type="password"
+                  value={newPasswordConfirm}
+                  onChange={(event) => setNewPasswordConfirm(event.target.value)}
+                  placeholder={t("auth.new_password_confirm")}
+                  autoComplete="new-password"
+                  className="w-full rounded-lg border border-white/10 bg-surfaceHover px-4 py-3 text-white placeholder-gray-500 transition-colors focus:border-accent focus:outline-none"
+                  required
+                />
+                <p className="text-xs text-gray-400">{t("auth.password_policy")}</p>
+              </>
+            )}
+
+            {errorMessage && (
+              <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{errorMessage}</div>
+            )}
+            {infoMessage && loginChallenge.next_step === "email_code" && (
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{infoMessage}</div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLoading || (loginChallenge.next_step === "email_code" && loginCode.length !== 6)}
+              className="flex w-full items-center justify-center rounded-lg bg-accent py-3 font-bold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isLoading ? (
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              ) : loginChallenge.next_step === "email_code" ? (
+                t("auth.confirm_code")
+              ) : (
+                t("auth.save_and_continue")
+              )}
+            </button>
+
+            {loginChallenge.next_step === "email_code" && (
+              <button
+                type="button"
+                onClick={() => void handleLoginCodeResend()}
+                disabled={isLoading}
+                className="inline-flex items-center gap-2 text-sm text-gray-300 transition-colors hover:text-white"
+              >
+                <RefreshCcwIcon className="h-4 w-4" />
+                {t("auth.resend_code")}
+              </button>
+            )}
+          </form>
+        )}
+
         {isResetStep && (
           <form onSubmit={handlePasswordReset} className="space-y-5">
             <button
@@ -251,6 +440,7 @@ export function AuthModal() {
                         required
                         minLength={8}
                       />
+                      <p className="mt-2 text-xs text-gray-400">{t("auth.password_policy")}</p>
                     </div>
                   </>
                 )}
@@ -270,7 +460,7 @@ export function AuthModal() {
           </form>
         )}
 
-        {!isVerificationStep && !isResetStep && (
+        {!isVerificationStep && !isResetStep && !isLoginChallengeStep && (
           <div className="mb-8 flex space-x-6 border-b border-white/10">
             <button
               onClick={() => switchMode("login")}
@@ -291,7 +481,7 @@ export function AuthModal() {
           </div>
         )}
 
-        {isVerificationStep && !isResetStep && (
+        {isVerificationStep && !isResetStep && !isLoginChallengeStep && (
           <div className="mb-6 rounded-xl border border-white/10 bg-surfaceHover/60 p-4">
             <div className="mb-3 flex items-center gap-3">
               <div className="rounded-full border border-white/10 bg-white/5 p-2">
@@ -321,7 +511,7 @@ export function AuthModal() {
           </div>
         )}
 
-        {!isResetStep && (
+        {!isResetStep && !isLoginChallengeStep && (
         <form onSubmit={handleSubmit} className="space-y-5">
           <AnimatePresence mode="wait">
             {!isVerificationStep && mode === "register" && (
@@ -431,7 +621,7 @@ export function AuthModal() {
         </form>
         )}
 
-        {isVerificationStep && !isResetStep && (
+        {isVerificationStep && !isResetStep && !isLoginChallengeStep && (
           <div className="mt-6 flex items-center justify-between gap-3">
             <button
               type="button"
@@ -454,7 +644,7 @@ export function AuthModal() {
           </div>
         )}
 
-        {!isVerificationStep && !isResetStep && mode === "login" && (
+        {!isVerificationStep && !isResetStep && !isLoginChallengeStep && mode === "login" && (
           <div className="mt-6 text-center">
             <button
               type="button"

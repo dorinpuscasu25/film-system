@@ -1,15 +1,21 @@
 <?php
 
+use App\Mail\HolderMonthlyReportMail;
+use App\Mail\ReportingPayoutsDueMail;
 use App\Models\AdCreative;
 use App\Models\AdEvent;
 use App\Models\BackupRun;
 use App\Models\Content;
+use App\Models\ContentCreator;
+use App\Models\PlatformSetting;
+use App\Models\ReportingPeriod;
+use App\Models\ReportingSale;
+use App\Services\AdEventTrackingService;
+use App\Services\AnalyticsBufferService;
 use App\Services\Backups\BackupManager;
 use App\Services\Backups\BackupRestorer;
 use App\Services\Backups\BackupRunner;
 use App\Services\Backups\BackupStepException;
-use App\Services\AdEventTrackingService;
-use App\Services\AnalyticsBufferService;
 use App\Services\BunnyStatsService;
 use App\Services\ContentSearchService;
 use App\Services\FormatCleanupService;
@@ -17,13 +23,16 @@ use App\Services\FundingLedgerBackfill;
 use App\Services\ImdbRatingService;
 use App\Services\MediaUploadService;
 use App\Services\MediaUrlMigrationService;
+use App\Services\Payments\PaymentHealthService;
 use App\Services\Payments\TopUpPaymentGateway;
+use App\Services\Reporting\HolderSettlementService;
 use App\Services\RightsReportingService;
 use App\Services\StorefrontCacheService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Storage;
 
@@ -37,6 +46,66 @@ Artisan::command('reporting:sync', function (RightsReportingService $reporting) 
 
     return self::SUCCESS;
 })->purpose('Capture new purchases into rights reporting and repair any sale left without a contract/fiscal profile');
+
+Artisan::command('reporting:recalculate-open {--dry-run : Only count the sales}', function (RightsReportingService $reporting) {
+    // Recalculates every sale of a month that is not closed with the current engine (one-off after
+    // a change of the calculation rules, e.g. the recovery schema v3). Closed months are frozen.
+    $count = 0;
+    $frozen = 0;
+    ReportingSale::query()->orderBy('id')->chunkById(200, function ($sales) use ($reporting, &$count, &$frozen): void {
+        foreach ($sales as $sale) {
+            if ($reporting->isFrozen($sale)) {
+                $frozen++;
+
+                continue;
+            }
+            $count++;
+            if (! $this->option('dry-run')) {
+                DB::transaction(fn () => $reporting->recalculate($sale));
+            }
+        }
+    });
+    $this->info(($this->option('dry-run') ? 'Ar fi recalculate: ' : 'Recalculate: ')."{$count} vânzări; în luni închise (neatinse): {$frozen}.");
+})->purpose('Recalculate the sales of open months with the current recovery-schema engine');
+
+Artisan::command('reporting:send-monthly-reports {month? : YYYY-MM, default the previous month} {--force : Send again}', function (HolderSettlementService $settlements, ?string $month = null) {
+    // Art. 6.27: every titular gets its monthly report by the 8th of the next month, whatever the amount.
+    $month ??= now()->subMonthNoOverflow()->format('Y-m');
+    $sent = (array) (PlatformSetting::getValue('reporting_monthly_reports_sent', [])[$month] ?? []);
+    $label = Carbon::createFromFormat('Y-m-d', $month.'-01')->locale('ro')->translatedFormat('F Y');
+    $url = rtrim((string) config('backups.admin_url'), '/').'/reporting';
+    $count = 0;
+    ContentCreator::query()->with('user')->where('is_active', true)->get()->each(function (ContentCreator $holder) use ($settlements, $month, &$sent, $label, $url, &$count): void {
+        $email = $holder->user?->email ?: $holder->email;
+        if (! $email || (in_array($holder->id, $sent, true) && ! $this->option('force'))) {
+            return;
+        }
+        Mail::to($email)->send(new HolderMonthlyReportMail($holder->name, $label, $settlements->statement($holder, $month), $url));
+        $sent[] = $holder->id;
+        $count++;
+    });
+    $all = (array) PlatformSetting::getValue('reporting_monthly_reports_sent', []);
+    $all[$month] = array_values(array_unique($sent));
+    PlatformSetting::setValue('reporting_monthly_reports_sent', $all);
+    $this->info("Rapoarte trimise pentru {$month}: {$count}.");
+})->purpose('Email every titular that its monthly report is ready (contract art. 6.27)');
+
+Artisan::command('reporting:payouts-due {month? : YYYY-MM, default the previous month}', function (HolderSettlementService $settlements, ?string $month = null) {
+    // Art. 6.29: payouts by the 20th — tell the team what is due and what is missing.
+    $month ??= now()->subMonthNoOverflow()->format('Y-m');
+    $recipients = config('services.reporting.alert_emails') ?: config('services.payments.alert_emails');
+    if (empty($recipients)) {
+        $this->warn('REPORTING_ALERT_EMAILS / PAYMENTS_ALERT_EMAILS nu sunt setate.');
+
+        return;
+    }
+    $due = $settlements->statements($month)->filter(fn (array $s) => $s['available'] > 0)->values()->all();
+    [$start, $end] = HolderSettlementService::monthBounds($month);
+    $unvalidated = ReportingSale::query()->whereBetween('purchased_at', [$start, $end])->where('calculation_status', '!=', 'calculated')->count();
+    $label = Carbon::createFromFormat('Y-m-d', $month.'-01')->locale('ro')->translatedFormat('F Y');
+    Mail::to($recipients)->send(new ReportingPayoutsDueMail($label, $due, $unvalidated, ReportingPeriod::isClosed($month)));
+    $this->info('Titulari de plătit: '.count($due));
+})->purpose('Alert the team of the payouts due to titulari by the 20th (contract art. 6.29)');
 
 Artisan::command('search:reindex-content', function (ContentSearchService $contentSearch) {
     $indexed = $contentSearch->reindex();
@@ -244,6 +313,13 @@ Artisan::command('ad-events:prune {--days=7}', function () {
     return self::SUCCESS;
 })->purpose('Prune raw ad_events older than N days (default 7)');
 
+Artisan::command('payments:health', function (PaymentHealthService $health) {
+    $alerted = $health->alert();
+    $this->info($alerted > 0 ? "Alerted {$alerted} payment issue(s)." : 'No new payment issues.');
+
+    return self::SUCCESS;
+})->purpose('Alert the team about stuck payments, unknown refunds and failed releases');
+
 Artisan::command('payments:poll-topups {--limit=50}', function (TopUpPaymentGateway $payments) {
     foreach ($payments->pollPendingTopUps((int) $this->option('limit')) as $provider => $stats) {
         $this->info($provider.': '.collect($stats)->map(fn (int $count, string $key): string => "{$key} {$count}")->implode(', ').'.');
@@ -338,10 +414,13 @@ Artisan::command(
 )->purpose('Restore a backup over the live PostgreSQL database (takes a safety backup first)');
 
 Schedule::command('reporting:sync')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('reporting:send-monthly-reports')->monthlyOn(5, '09:00');
+Schedule::command('reporting:payouts-due')->monthlyOn(15, '09:00');
 Schedule::command('analytics:flush-buffers')->everyTenMinutes();
 Schedule::command('analytics:flush-ad-aggregates')->everyTenMinutes();
 Schedule::command('ad-events:prune --days=7')->dailyAt('03:00');
 Schedule::command('payments:poll-topups --limit=50')->everyMinute()->withoutOverlapping();
+Schedule::command('payments:health')->everyTenMinutes()->withoutOverlapping();
 Schedule::command('analytics:recalculate-costs')->hourly();
 Schedule::command('bunny:pull-stats')->dailyAt('01:30');
 Schedule::command('content:cleanup-unused-formats --days=30')->weekly()->sundays()->at('02:00');

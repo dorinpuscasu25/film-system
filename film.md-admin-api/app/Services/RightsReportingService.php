@@ -9,13 +9,24 @@ use App\Models\CreatorContractVersion;
 use App\Models\CreatorFiscalProfile;
 use App\Models\Invitation;
 use App\Models\Offer;
+use App\Models\PaymentTopUp;
+use App\Models\ReportingAdjustment;
+use App\Models\ReportingPeriod;
 use App\Models\ReportingSale;
+use App\Models\ReportingSaleAllocation;
+use App\Models\ReportingSaleFunding;
 use App\Models\ReportingSettingsVersion;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\WalletFundingAllocation;
 use App\Models\WalletFundingLot;
 use App\Models\WalletTransaction;
+use App\Services\Reporting\HolderRemunerationCalculator;
+use App\Services\Reporting\HolderSettlementService;
+use App\Support\FiscalStatus;
+use App\Support\PaymentChannel;
+use Brick\Math\BigDecimal;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -24,16 +35,16 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Carbon\CarbonInterface;
 
 class RightsReportingService
 {
-    /** v2: contract cap. 6 — base from money actually collected (funding lots), store commission and conversion cost deducted, promotional credit excluded. */
-    public const CALCULATION_VERSION = 'v2';
+    /** v3: the client's recovery schema (six fiscal scenarios, decimal arithmetic, validation). v2: contract cap. 6 — base from money actually collected (funding lots), store commission and conversion cost deducted, promotional credit excluded. */
+    public const CALCULATION_VERSION = 'v3';
 
     public function __construct(
         protected ContentScopeService $contentScope,
         protected WalletFundingLedger $fundingLedger,
+        protected HolderRemunerationCalculator $calculator = new HolderRemunerationCalculator,
     ) {}
 
     public function capturePurchase(ContentEntitlement $entitlement, ?WalletTransaction $walletTransaction = null): ReportingSale
@@ -51,8 +62,8 @@ class RightsReportingService
             $countryCode = $this->resolveCountryCode($entitlement);
             $settings = $this->settingsFor($purchasedAt);
             $domesticCountry = strtoupper((string) ($settings?->domestic_country_code ?: 'MD'));
-            $market = $countryCode === $domesticCountry ? 'domestic' : 'export';
-            $vatRate = $market === 'domestic' ? (float) ($settings?->domestic_vat_rate ?? 20) : 0.0;
+            [$regime, $market] = $this->regimeFor($countryCode, $settings);
+            $vatRate = $regime === HolderRemunerationCalculator::REGIME_DOMESTIC ? (float) ($settings?->domestic_vat_rate ?? 20) : 0.0;
             $gross = $this->money((float) $entitlement->price_amount);
             $vatAmount = $vatRate > 0 ? $this->money($gross - ($gross / (1 + $vatRate / 100))) : 0.0;
             $netExVat = $this->money($gross - $vatAmount);
@@ -71,6 +82,8 @@ class RightsReportingService
                 'calculation_version' => self::CALCULATION_VERSION,
                 'country_code' => $countryCode,
                 'market' => $market,
+                'fiscal_regime' => $regime,
+                'delivery_evidence' => $this->deliveryEvidence($entitlement, $countryCode),
                 'sales_channel' => (string) Arr::get($entitlement->meta ?? [], 'sales_channel', 'web'),
                 'payment_method' => (string) Arr::get($walletTransaction?->meta ?? [], 'payment_method', 'wallet'),
                 'payment_processor' => Arr::get($walletTransaction?->meta ?? [], 'payment_processor', 'Filmoteca Wallet'),
@@ -123,7 +136,8 @@ class RightsReportingService
                     continue;
                 }
                 $rows->push(['lot_id' => $allocation->lot_id, 'source' => $allocation->lot->source, 'credits' => (float) $allocation->amount,
-                    'value' => $allocation->lot->valueOf((float) $allocation->amount), 'status' => $allocation->lot->valuation_status]);
+                    'value' => $allocation->lot->valueOf((float) $allocation->amount), 'status' => $allocation->lot->valuation_status,
+                    'channel' => $this->channelOfLot($allocation->lot)]);
             }
 
             $meta = $walletTransaction->meta ?? [];
@@ -157,7 +171,7 @@ class RightsReportingService
             'revenue_gross_amount' => $this->money((float) $rows->sum(fn ($row) => $row['value']['gross'])),
             'channel_commission_amount' => $commission,
             'fx_cost_amount' => $fxCost,
-            'deductions_amount' => $this->money($commission + $fxCost + (float) $sale->refund_amount),
+            'deductions_amount' => $this->money($commission + $fxCost + (float) $sale->other_deductions_amount),
             'valuation_status' => $rows->contains(fn ($row) => $row['status'] === WalletFundingLot::VALUATION_ESTIMATED)
                 ? WalletFundingLot::VALUATION_ESTIMATED : WalletFundingLot::VALUATION_FINAL,
             'payment_method' => $this->paymentMethodLabel($rows),
@@ -178,23 +192,167 @@ class RightsReportingService
 
     protected function paymentMethodLabel(Collection $rows): string
     {
-        $sources = $rows->where('credits', '>', 0)->pluck('source')->unique()->values();
+        $paid = $rows->where('credits', '>', 0);
+        $sources = $paid->pluck('source')->unique()->values();
 
-        return match (true) {
-            $sources->isEmpty() => 'free',
-            $sources->count() > 1 => 'mixed',
-            default => match ($sources->first()) {
-                WalletFundingLot::SOURCE_APPLE => 'app_store',
-                WalletFundingLot::SOURCE_PLATFORM => 'promotional',
-                default => 'card_maib',
-            },
+        if ($sources->isEmpty()) {
+            return 'free';
+        }
+
+        if ($sources->count() > 1) {
+            return 'mixed';
+        }
+
+        return match ($sources->first()) {
+            WalletFundingLot::SOURCE_APPLE => 'app_store',
+            WalletFundingLot::SOURCE_PLATFORM => 'promotional',
+            default => $this->ownMethodLabel($paid->pluck('channel')->unique()->values()),
         };
+    }
+
+    /**
+     * Customer-paid money: which bank channel the top-ups behind it came through. Credit spent
+     * before the funding ledger existed has no lot and was paid by card through MAIB.
+     */
+    protected function ownMethodLabel(Collection $channels): string
+    {
+        $known = $channels->filter()->values();
+
+        if ($known->count() > 1) {
+            return 'mixed_bank';
+        }
+
+        return match ($known->first()) {
+            PaymentTopUp::CHANNEL_CARD => 'card_victoriabank',
+            PaymentTopUp::CHANNEL_APPLE_PAY => 'apple_pay',
+            PaymentTopUp::CHANNEL_GOOGLE_PAY => 'google_pay',
+            PaymentTopUp::CHANNEL_MIA => 'mia',
+            default => 'card_maib',
+        };
+    }
+
+    protected function channelOfLot(WalletFundingLot $lot): ?string
+    {
+        if ($lot->source !== WalletFundingLot::SOURCE_OWN || $lot->source_type !== (new PaymentTopUp)->getMorphClass() || $lot->source_id === null) {
+            return null;
+        }
+
+        $topUp = PaymentTopUp::query()->find($lot->source_id);
+
+        return $topUp !== null ? PaymentChannel::ofTopUp($topUp) : null;
     }
 
     /** Re-runs the contract calculation for a sale (after its fundings were rebuilt or revalued). */
     public function recalculate(ReportingSale $sale): string
     {
+        // A sale of a closed month is frozen (spec §16.15); changes to it go through regularise().
+        if ($this->isFrozen($sale)) {
+            return 'frozen';
+        }
+
         return $this->applyAllocations($sale->fresh(), Carbon::parse($sale->purchased_at), $sale->country_code);
+    }
+
+    public function isFrozen(ReportingSale $sale): bool
+    {
+        return ReportingPeriod::isClosed(ReportingPeriod::monthOf(Carbon::parse($sale->purchased_at)));
+    }
+
+    /**
+     * Books a change to a sale of a closed month as a regularisation in the current open month:
+     * the sale is recalculated with $change applied inside a savepoint that is rolled back, and the
+     * difference to what was reported becomes reporting_adjustments rows (one per titular). The
+     * closed month's figures are left exactly as they were sent.
+     *
+     * @param  callable(ReportingSale): void  $change
+     * @return Collection<int, ReportingAdjustment>
+     */
+    public function regularise(ReportingSale $sale, string $kind, callable $change, ?string $reason = null, ?int $createdBy = null, array $meta = []): Collection
+    {
+        $before = $this->stateOf($sale->fresh('allocations'));
+
+        DB::beginTransaction();
+        try {
+            $copy = $sale->fresh();
+            $change($copy);
+            $this->applyAllocations($copy->fresh(), Carbon::parse($copy->purchased_at), $copy->country_code);
+            $after = $this->stateOf($copy->fresh('allocations'));
+        } finally {
+            DB::rollBack();
+        }
+
+        $month = HolderSettlementService::adjustmentMonth();
+        $holderIds = collect(array_keys($before['holders']))->merge(array_keys($after['holders']))->unique()->values();
+        $rows = collect();
+        foreach ($holderIds->isEmpty() ? collect([null]) : $holderIds as $index => $holderId) {
+            $deltas = [];
+            if ($index === 0) {
+                foreach (ReportingAdjustment::SALE_AMOUNTS as $field) {
+                    $deltas["{$field}_amount"] = $this->money(($after['sale'][$field] ?? 0) - ($before['sale'][$field] ?? 0));
+                }
+            }
+            foreach (ReportingAdjustment::HOLDER_AMOUNTS as $field) {
+                $deltas["{$field}_amount"] = $this->money(($after['holders'][$holderId][$field] ?? 0) - ($before['holders'][$holderId][$field] ?? 0));
+            }
+            if (collect($deltas)->every(fn ($value) => abs((float) $value) < 0.005)) {
+                continue;
+            }
+            $rows->push(ReportingAdjustment::query()->create([
+                'month' => $month, 'kind' => $kind, 'reporting_sale_id' => $sale->id, 'content_creator_id' => $holderId,
+                'content_id' => $sale->content_id, 'content_title' => $sale->content_title,
+                'original_month' => ReportingPeriod::monthOf(Carbon::parse($sale->purchased_at)),
+                ...$deltas, 'reason' => $reason, 'created_by' => $createdBy, 'meta' => $meta ?: null,
+            ]));
+        }
+
+        return $rows;
+    }
+
+    /** @return array{sale: array<string, float>, holders: array<int|string, array<string, float>>} */
+    protected function stateOf(ReportingSale $sale): array
+    {
+        return [
+            'sale' => [
+                'price' => (float) $sale->gross_amount, 'bonus' => (float) $sale->promo_credits, 'refund' => (float) $sale->refund_amount,
+                'monetary_net' => (float) $sale->monetary_net_amount, 'deductions' => (float) $sale->deductions_amount, 'vat_collected' => (float) $sale->vat_amount,
+            ],
+            'holders' => $sale->allocations->mapWithKeys(fn (ReportingSaleAllocation $a) => [(int) $a->content_creator_id => [
+                'vat_excluded' => (float) $a->vat_excluded_amount, 'distribution_base' => (float) $a->distribution_base_amount,
+                'remuneration' => (float) $a->gross_share_amount, 'invoice_vat' => (float) $a->vat_amount,
+                'vat_deductible' => (float) $a->vat_deductible_amount, 'withholding' => (float) $a->withholding_amount,
+                'net' => (float) $a->net_payable_amount, 'aggregator_share' => (float) $a->aggregator_share_amount,
+            ]])->all(),
+        ];
+    }
+
+    /**
+     * A returned purchase: the whole real-money value is deducted as a refund (contract 6.5), so
+     * the distribution base and every holder share drop to zero; the sale stays in the ledger.
+     */
+    public function markReturned(ReportingSale $sale, CarbonInterface $at, ?int $createdBy = null): string
+    {
+        if ($this->isFrozen($sale)) {
+            // The month was already reported: the return is a regularisation of this month (spec §16.15).
+            $this->regularise($sale, ReportingAdjustment::KIND_PURCHASE_RETURN,
+                fn (ReportingSale $copy) => $copy->forceFill(['status' => 'refunded', 'refunded_at' => $at])->save(),
+                'Cumpărare returnată după închiderea lunii', $createdBy);
+            $sale->forceFill([
+                'refunded_at' => $at,
+                'calculation_snapshot' => [...($sale->calculation_snapshot ?? []), 'returned_after_close' => $at->toIso8601String()],
+            ])->save();
+
+            return 'regularised';
+        }
+
+        // R = the money part of the price (P − B); the calculation brings V, BR and every share to 0.
+        $sale->forceFill(['status' => 'refunded', 'refunded_at' => $at])->save();
+
+        return $this->recalculate($sale);
+    }
+
+    public function purchaseTransactionForEntitlement(ContentEntitlement $entitlement): ?WalletTransaction
+    {
+        return $this->purchaseTransactionFor($entitlement);
     }
 
     public function purchaseTransactionForSale(ReportingSale $sale): ?WalletTransaction
@@ -224,65 +382,73 @@ class RightsReportingService
     }
 
     /**
-     * (Re)computes holder allocations for a sale using the contracts/fiscal profiles valid
-     * at its purchase date, and rolls the totals back up onto the sale row. Only ever called
-     * for sales not yet at calculation_status "calculated" — once calculated a sale is frozen
-     * for audit purposes and this is never invoked on it again.
-     */
-    /**
-     * Contract cap. 6, per sale and titular:
-     *   Venit Brut           = money actually paid for the sale (card + App Store, promo excluded)
-     *   Deduceri (6.5)       = store commission + conversion cost (+ refunds)
-     *   Bază de Repartizare  = Venit Brut − Deduceri                      (VAT-registered titular, 6.15; export, 6.19)
-     *                        = Venit Brut − TVA colectată − Deduceri      (non-registered titular, 6.17 / 6.18)
-     *   Remunerația totală   = Bază × cota; for a VAT-registered titular it includes the VAT of its invoice (6.15, 6.20)
-     *   Reținere (6.32)      = 12% (or the profile's rate) of the remuneration before VAT, persons only
-     *   Of the net, the part funded by App Store packs not yet settled is "în curs de decontare" (6.29).
+     * The recovery schema for one sale (HolderRemunerationCalculator; the "Calcul tranzacții" sheet):
+     *   V = P − B − R, D = store commission + conversion cost (+ other admitted), BF = P − R − B,
+     *   TVAc = BF × cota / (1 + cota), BR = V − D − TVA exclusă, RT = BR × CT, TVAt, TVAd, IR, ST, RA.
+     * The contract and the fiscal profile are those in force at the purchase date. A holder whose
+     * fiscal data is incomplete gets no result ("unvalidated") until it is filled in; the sale is then
+     * picked up again by recalculatePending(). Of the net, the part paid with App Store credit not yet
+     * settled by Apple is "în curs de decontare" (6.29).
      */
     protected function applyAllocations(ReportingSale $sale, CarbonInterface $purchasedAt, ?string $countryCode, ?string $domesticCountry = null): string
     {
         $settings = $this->settingsFor($purchasedAt);
-        $domesticCountry ??= strtoupper((string) ($settings?->domestic_country_code ?: 'MD'));
         $sale->loadMissing('fundings');
+        [$regime, $market] = $this->regimeFor($countryCode, $settings);
 
-        $price = (float) $sale->gross_amount;
-        $paidCredits = (float) $sale->own_credits + (float) $sale->apple_credits;
-        $vatOnPaid = $price > 0 ? $this->money((float) $sale->vat_amount * min(1, $paidCredits / $price)) : 0.0;
-        $revenue = (float) $sale->revenue_gross_amount;
-        $deductions = (float) $sale->deductions_amount;
-        $netCollectable = (float) $sale->fundings->sum('net_value');
-        $pendingNet = (float) $sale->fundings
+        $returned = $sale->status === 'refunded';
+        $monetaryCredits = round((float) $sale->own_credits + (float) $sale->apple_credits, 2);
+        $calc = $this->calculator->sale([
+            'price' => (float) $sale->gross_amount,
+            'bonus' => (float) $sale->promo_credits,
+            // A returned purchase gives the money part back; the store commission of credit that went
+            // back into the wallet was never consumed.
+            'refund' => $returned ? $monetaryCredits : 0,
+            'store_commission' => $returned ? 0 : (float) $sale->channel_commission_amount,
+            'fx_cost' => $returned ? 0 : (float) $sale->fx_cost_amount,
+            'other_deductions' => $returned ? 0 : (float) $sale->other_deductions_amount,
+            'regime' => $regime,
+            'vat_rate_percent' => (float) ($settings?->domestic_vat_rate ?? 20),
+            'bonus_in_vat_base' => (bool) ($settings?->bonus_in_vat_base ?? false),
+        ]);
+
+        $pendingCredits = (float) $sale->fundings
             ->where('source', WalletFundingLot::SOURCE_APPLE)
             ->where('valuation_status', WalletFundingLot::VALUATION_ESTIMATED)
-            ->sum('net_value');
-        $pendingRatio = $netCollectable > 0 ? min(1, $pendingNet / $netCollectable) : 0.0;
-        $defaultVatRate = (float) ($settings?->domestic_vat_rate ?? 20);
+            ->sum('credits');
+        $pendingRatio = ! $returned && $monetaryCredits > 0 ? min(1, $pendingCredits / $monetaryCredits) : 0.0;
 
         $sale->allocations()->delete();
 
         $contracts = $this->contractsFor((int) $sale->content_id, $purchasedAt, $countryCode);
         $calculationStatus = $contracts->isEmpty() ? 'missing_contract' : 'calculated';
-        $totals = ['base_share' => 0.0, 'holder_vat' => 0.0, 'gross' => 0.0, 'withholding' => 0.0, 'net' => 0.0];
-        $distributionBase = $this->money(max(0, $revenue - $vatOnPaid - $deductions));
+        $reasons = [];
+        $money = fn (BigDecimal $value): string => HolderRemunerationCalculator::money($value);
+        $zero = BigDecimal::zero();
+        $totals = ['rt' => $zero, 'tvat' => $zero, 'tvad' => $zero, 'ir' => $zero, 'st' => $zero];
+        $distributionBase = null;
 
         foreach ($contracts as $contract) {
             $fiscal = $this->fiscalProfileFor((int) $contract->content_creator_id, $purchasedAt);
-            if ($fiscal === null) {
-                $calculationStatus = 'missing_fiscal_profile';
+            $result = $this->calculator->holder($calc, [
+                'share_percent' => $contract->share_percent,
+                'person_type' => $fiscal?->person_type,
+                'tax_residency' => $fiscal?->tax_residency,
+                'vat_status' => $fiscal?->vat_status,
+                'vat_deductible' => $fiscal?->vat_deductible,
+                'invoice_vat_rate_percent' => $fiscal?->vat_rate,
+                'withholding_rate_percent' => $fiscal?->withholding_enabled ? $fiscal->withholding_rate : 0,
+            ]);
+            $valid = $result['validation'] === HolderRemunerationCalculator::OK;
+            if (! $valid) {
+                $calculationStatus = $fiscal === null ? 'missing_fiscal_profile' : ($calculationStatus === 'missing_fiscal_profile' ? $calculationStatus : 'unvalidated');
+                $reasons[(string) $contract->content_creator_id] = $result['validation'];
             }
-
-            $vatHolder = (bool) $fiscal?->is_vat_registered;
-            $base = $this->money(max(0, $vatHolder ? $revenue - $deductions : $revenue - $vatOnPaid - $deductions));
-            $distributionBase = $base;
-            $shareRatio = (float) $contract->share_percent / 100;
-            $holderTotal = $this->money($base * $shareRatio);
-            $holderVatRate = $vatHolder ? ((float) $fiscal->vat_rate > 0 ? (float) $fiscal->vat_rate : $defaultVatRate) : 0.0;
-            $holderVat = $holderVatRate > 0 ? $this->money($holderTotal * $holderVatRate / (100 + $holderVatRate)) : 0.0;
-            $baseShare = $this->money($holderTotal - $holderVat);
-            $withholdingRate = $fiscal?->withholding_enabled ? (float) $fiscal->withholding_rate : 0.0;
-            $withholding = $this->money($baseShare * $withholdingRate / 100);
-            $netPayable = $this->money($holderTotal - $withholding);
-            $pending = $this->money($netPayable * $pendingRatio);
+            // No final figure for a holder whose data is incomplete (spec §11 TEST 6).
+            $take = fn (string $key): BigDecimal => $valid ? $result[$key] : BigDecimal::zero();
+            $net = $take('net');
+            $pending = HolderRemunerationCalculator::round2($net->multipliedBy(BigDecimal::of((string) round($pendingRatio, 6))));
+            $distributionBase ??= $valid ? $result['distribution_base'] : null;
 
             $sale->allocations()->create([
                 'content_creator_id' => $contract->content_creator_id,
@@ -290,58 +456,107 @@ class RightsReportingService
                 'fiscal_profile_id' => $fiscal?->id,
                 'holder_name' => $contract->creator?->name ?: 'Titular șters',
                 'share_percent' => $contract->share_percent,
-                'base_share_amount' => $baseShare,
-                'vat_amount' => $holderVat,
-                'gross_share_amount' => $holderTotal,
-                'withholding_rate' => $withholdingRate,
-                'withholding_amount' => $withholding,
-                'net_payable_amount' => $netPayable,
-                'available_amount' => $this->money($netPayable - $pending),
-                'pending_settlement_amount' => $pending,
+                'vat_excluded_amount' => $money($take('vat_excluded')),
+                'distribution_base_amount' => $money($take('distribution_base')),
+                'gross_share_amount' => $money($take('remuneration')),
+                'vat_amount' => $money($take('invoice_vat')),
+                'vat_deductible_amount' => $money($take('vat_deductible')),
+                'base_share_amount' => $money($take('remuneration')->minus($take('invoice_vat'))),
+                'withholding_rate' => $fiscal?->withholding_enabled ? $fiscal->withholding_rate : 0,
+                'withholding_amount' => $money($take('withholding')),
+                'net_payable_amount' => $money($net),
+                'aggregator_share_amount' => $money($take('aggregator_share')),
+                'validation_status' => $result['validation'],
+                'available_amount' => $money($net->minus($pending)),
+                'pending_settlement_amount' => $money($pending),
                 'person_type' => $fiscal?->person_type,
-                'is_vat_registered' => $vatHolder,
-                'contract_snapshot' => $contract->only(['id', 'content_creator_id', 'content_id', 'share_percent', 'territories', 'effective_from', 'effective_until', 'contract_reference']),
-                'fiscal_snapshot' => $fiscal?->only(['id', 'person_type', 'tax_residency', 'is_vat_registered', 'vat_rate', 'withholding_enabled', 'withholding_rate', 'tax_identifier', 'iban', 'payment_currency', 'effective_from', 'effective_until']),
+                'tax_residency' => $fiscal?->tax_residency,
+                'is_vat_registered' => $fiscal?->vat_status === FiscalStatus::PAYER,
+                'vat_status' => $fiscal?->vat_status,
+                'vat_deductible' => $fiscal?->vat_deductible,
+                'invoice_vat_rate' => $fiscal?->vat_status === FiscalStatus::PAYER ? $fiscal->vat_rate : 0,
+                'contract_snapshot' => $contract->only(['id', 'content_creator_id', 'content_id', 'share_percent', 'territories', 'exploitation_models', 'effective_from', 'effective_until', 'contract_reference']),
+                'fiscal_snapshot' => $fiscal?->only(['id', 'person_type', 'tax_residency', 'vat_status', 'is_vat_registered', 'vat_rate', 'vat_deductible', 'withholding_enabled', 'withholding_rate', 'tax_identifier', 'iban', 'payment_currency', 'min_payout_amount', 'effective_from', 'effective_until']),
             ]);
 
-            $totals['base_share'] += $baseShare;
-            $totals['holder_vat'] += $holderVat;
-            $totals['gross'] += $holderTotal;
-            $totals['withholding'] += $withholding;
-            $totals['net'] += $netPayable;
+            $totals['rt'] = $totals['rt']->plus($take('remuneration'));
+            $totals['tvat'] = $totals['tvat']->plus($take('invoice_vat'));
+            $totals['tvad'] = $totals['tvad']->plus($take('vat_deductible'));
+            $totals['ir'] = $totals['ir']->plus($take('withholding'));
+            $totals['st'] = $totals['st']->plus($net);
         }
 
-        $platformVat = $this->money(max(0, $vatOnPaid - $totals['holder_vat']));
-        $platformShare = $this->money(max(0, $revenue - $deductions - $vatOnPaid - $totals['base_share']));
+        // The film's base is shared out once: what the holders do not get is the aggregator's part
+        // (with one holder this is RA = BR − RT; several holders — question Î12 — share the same base).
+        $platformShare = $distributionBase !== null ? $distributionBase->minus($totals['rt']) : $zero;
+        $firstExcluded = $sale->allocations()->where('validation_status', HolderRemunerationCalculator::OK)->orderBy('id')->value('vat_excluded_amount');
+        $aggregatorResult = $calc['monetary_net']->minus($calc['deductions'])->minus($totals['rt'])->minus($calc['vat_collected'])->plus($totals['tvad']);
 
         $sale->forceFill([
             'calculation_status' => $calculationStatus,
             'calculation_version' => self::CALCULATION_VERSION,
-            'distribution_base_amount' => $distributionBase,
-            'holders_gross_amount' => $this->money($totals['gross']),
-            'holders_vat_amount' => $this->money($totals['holder_vat']),
-            'withholding_amount' => $this->money($totals['withholding']),
-            'holders_net_amount' => $this->money($totals['net']),
-            'platform_share_amount' => $platformShare,
-            'platform_vat_amount' => $platformVat,
+            'validation_reasons' => $reasons ?: null,
+            'market' => $market,
+            'fiscal_regime' => $regime,
+            'refund_amount' => $money($calc['refund']),
+            'monetary_net_amount' => $money($calc['monetary_net']),
+            'deductions_amount' => $money($calc['deductions']),
+            'vat_rate' => (float) (string) $calc['vat_rate']->multipliedBy(100),
+            'vat_base_amount' => $money($calc['vat_base']),
+            'vat_amount' => $money($calc['vat_collected']),
+            'net_ex_vat_amount' => $money($calc['monetary_net']->minus($calc['vat_collected'])),
+            'distribution_base_amount' => $money($distributionBase ?? $zero),
+            'holders_gross_amount' => $money($totals['rt']),
+            'holders_vat_amount' => $money($totals['tvat']),
+            'holders_vat_deductible_amount' => $money($totals['tvad']),
+            'withholding_amount' => $money($totals['ir']),
+            'holders_net_amount' => $money($totals['st']),
+            'platform_share_amount' => $money($platformShare),
+            'platform_vat_amount' => $money($calc['vat_collected']->minus($totals['tvad'])),
+            'aggregator_result_amount' => $money($aggregatorResult),
+            'settlement_status' => $pendingRatio > 0 ? 'pending' : 'settled',
             'calculation_snapshot' => [
                 ...(($sale->calculation_snapshot['version'] ?? null) !== null && ($sale->calculation_snapshot['version'] ?? null) !== self::CALCULATION_VERSION
                     ? ['previous' => $sale->calculation_snapshot] : []),
                 'version' => self::CALCULATION_VERSION,
-                'formula' => 'revenue = card + App Store money (promo excluded); deductions = store commission + conversion cost; '
-                    .'base = revenue − deductions (VAT titular / export) or revenue − VAT on paid part − deductions (non-VAT titular); '
-                    .'holder total = base × share (incl. holder invoice VAT for VAT titular); withholding = (total − holder VAT) × rate',
-                'domestic_country_code' => $domesticCountry,
-                'vat_rate' => $sale->vat_rate,
-                'vat_on_paid_part' => $vatOnPaid,
-                'promo_credits' => (float) $sale->promo_credits,
+                'formula' => 'Schema de recuperare: V = P − B − R; D = comision magazin + conversie + alte; BF = P − R − B(dacă bonusul nu intră în baza TVA); '
+                    .'TVAc = BF × cota / (1 + cota); TVA exclusă = 0 (PJ plătitor, TVA deductibilă) altfel TVAc; BR = V − D − TVA exclusă; '
+                    .'RT = BR × CT; TVAt = RT × cota factură / (1 + cota); TVAd = TVAt dacă e deductibilă; IR = RT × cota; ST = RT − IR; RA = BR − RT',
+                'settings_version_id' => $settings?->id,
+                'regime' => $regime,
+                'bonus_in_vat_base' => (bool) ($settings?->bonus_in_vat_base ?? false),
+                'unknown_country_regime' => $settings?->unknown_country_regime ?? 'export',
                 'pending_settlement_ratio' => round($pendingRatio, 6),
-                'rounding' => 'half-up, 2 decimals',
-                'reconciled_amount' => $this->money($deductions + $totals['gross'] + $platformShare + $platformVat),
+                'rounding' => '2 zecimale, jumătate în sus, după fiecare înmulțire/împărțire; aritmetică zecimală',
+                // V = D + TVA exclusă + Σ RT + partea agregatorului (checks the waterfall closes)
+                'reconciled_amount' => (float) $money($calc['deductions']->plus(HolderRemunerationCalculator::dec($firstExcluded ?? 0))->plus($totals['rt'])->plus($platformShare)),
             ],
         ])->save();
 
         return $calculationStatus;
+    }
+
+    /**
+     * RM or EXPORT for a delivery country (spec §16.16). A sale with no known country follows the
+     * reporting rule in force (export, domestic or not classified until clarified — question Î9).
+     *
+     * @return array{0: ?string, 1: string} [fiscal regime, market]
+     */
+    public function regimeFor(?string $countryCode, ?ReportingSettingsVersion $settings): array
+    {
+        $domestic = strtoupper((string) ($settings?->domestic_country_code ?: 'MD'));
+        $country = strtoupper((string) $countryCode);
+        if ($country !== '' && $country !== 'XX') {
+            return $country === $domestic
+                ? [HolderRemunerationCalculator::REGIME_DOMESTIC, 'domestic']
+                : [HolderRemunerationCalculator::REGIME_EXPORT, 'export'];
+        }
+
+        return match ($settings?->unknown_country_regime ?? 'export') {
+            'domestic' => [HolderRemunerationCalculator::REGIME_DOMESTIC, 'domestic'],
+            'unvalidated' => [null, 'unknown'],
+            default => [HolderRemunerationCalculator::REGIME_EXPORT, 'export'],
+        };
     }
 
     /**
@@ -356,10 +571,15 @@ class RightsReportingService
         $stillPending = 0;
 
         ReportingSale::query()
-            ->whereIn('calculation_status', ['missing_contract', 'missing_fiscal_profile'])
+            ->whereIn('calculation_status', ['missing_contract', 'missing_fiscal_profile', 'unvalidated'])
             ->orderBy('id')
             ->chunkById(200, function (Collection $sales) use (&$repaired, &$stillPending): void {
                 foreach ($sales as $sale) {
+                    if ($this->isFrozen($sale)) {
+                        $stillPending++;
+
+                        continue;
+                    }
                     DB::transaction(function () use ($sale, &$repaired, &$stillPending): void {
                         $status = $this->applyAllocations($sale, Carbon::parse($sale->purchased_at), $sale->country_code);
                         $status === 'calculated' ? $repaired++ : $stillPending++;
@@ -408,6 +628,7 @@ class RightsReportingService
         $summary = $this->summary($sales, $visibleCreatorIds !== null);
         $byFilm = $sales->groupBy('content_id')->map(function (Collection $rows): array {
             $first = $rows->first();
+
             return [
                 'content_id' => $first?->content_id,
                 'title' => $first?->content_title,
@@ -445,7 +666,7 @@ class RightsReportingService
      */
     public function financeReport(User $user, array $filters): array
     {
-        $sales = $this->filteredSalesQuery($user, $filters)->with('allocations')->orderBy('purchased_at')->get();
+        $sales = $this->filteredSalesQuery($user, $filters)->with(['allocations', 'fundings'])->orderBy('purchased_at')->get();
         $visibleCreatorIds = $this->visibleCreatorIds($user);
 
         if ($visibleCreatorIds !== null) {
@@ -476,6 +697,10 @@ class RightsReportingService
                 'withholding_amount' => $allocationSum($rows, 'withholding_amount'),
                 'net_payable_amount' => $allocationSum($rows, 'net_payable_amount'),
                 'refund_amount' => $this->money($rows->sum('refund_amount')),
+                'returned' => $rows->where('status', 'refunded')->count(),
+                'base_amount' => $this->money($rows->where('status', '!=', 'refunded')->sum('distribution_base_amount')),
+                'share_percents' => $rows->flatMap(fn (ReportingSale $s) => $s->allocations->pluck('share_percent'))
+                    ->map(fn ($percent) => (float) $percent)->unique()->sort()->values(),
                 'holders' => $rows->flatMap(fn (ReportingSale $s) => $s->allocations->pluck('holder_name'))->filter()->unique()->values(),
             ];
         })->sortByDesc('gross_amount')->values();
@@ -509,6 +734,9 @@ class RightsReportingService
                 'refunds' => $sales->where('refund_amount', '>', 0)->count(),
                 'without_holder' => $paid->filter(fn (ReportingSale $s) => $s->allocations->isEmpty())->count(),
             ],
+            'money_flow' => $this->moneyFlow($sales, $visibleCreatorIds !== null),
+            'recovery' => $this->recoveryReport($sales, $visibleCreatorIds, $filters),
+            'by_channel' => $this->byPaymentChannel($sales),
             'by_film' => $byFilm,
             'by_holder' => $byHolder,
             'timeline' => $this->dimension($sales, fn (ReportingSale $s) => $s->purchased_at?->format('Y-m-d') ?? 'N/A'),
@@ -532,9 +760,284 @@ class RightsReportingService
                 'holder_share_amount' => $this->money($sale->allocations->sum('gross_share_amount')),
                 'holders' => $sale->allocations->pluck('holder_name')->filter()->implode(', '),
                 'refund_amount' => $sale->refund_amount,
+                'returned' => $sale->status === 'refunded',
+                'promo_amount' => (float) $sale->promo_credits,
+                'store_fees_amount' => $this->money((float) $sale->channel_commission_amount + (float) $sale->fx_cost_amount),
+                'share_percent' => $sale->allocations->first()?->share_percent !== null ? (float) $sale->allocations->first()->share_percent : null,
                 'calculation_status' => $sale->calculation_status,
             ])->values(),
         ];
+    }
+
+    /**
+     * The holder report on the recovery schema (spec §14): the titular's fiscal data, the 13 steps
+     * from sales to the net due, the films, one row per sale and titular with every input and every
+     * result (the "Calcul tranzacții" sheet), the regularisations and the month's settlement.
+     * Holder amounts are those of the titulari the user may see; unvalidated shares count as 0.
+     *
+     * @param  array<int, int>|null  $visibleCreatorIds
+     * @return array<string, mixed>
+     */
+    protected function recoveryReport(Collection $sales, ?array $visibleCreatorIds, array $filters): array
+    {
+        $holderView = $visibleCreatorIds !== null;
+        $from = Carbon::parse($filters['from'] ?? $sales->min('purchased_at') ?? now())->startOfDay();
+        $to = Carbon::parse($filters['to'] ?? now())->endOfDay();
+        $settings = $this->settingsFor($to);
+        $dec = fn (mixed $v): BigDecimal => HolderRemunerationCalculator::dec($v);
+        $sumSales = fn (string $field, ?callable $filter = null): float => (float) HolderRemunerationCalculator::money(
+            ($filter ? $sales->filter($filter) : $sales)->reduce(fn (BigDecimal $c, ReportingSale $s) => $c->plus($dec($s->{$field})), BigDecimal::zero()));
+        $pairs = $sales->flatMap(fn (ReportingSale $sale) => $sale->allocations->map(fn ($allocation) => [$sale, $allocation]));
+        $sumAlloc = fn (string $field, ?Collection $rows = null): float => (float) HolderRemunerationCalculator::money(
+            ($rows ?? $pairs)->reduce(fn (BigDecimal $c, array $pair) => $c->plus($dec($pair[1]->{$field})), BigDecimal::zero()));
+
+        $holderIds = $holderView ? $visibleCreatorIds : $pairs->pluck('1.content_creator_id')->filter()->unique()->values()->all();
+        if (! empty($filters['content_creator_id'])) {
+            $holderIds = array_values(array_intersect($holderIds, [(int) $filters['content_creator_id']]));
+        }
+        $holders = ContentCreator::query()->whereIn('id', $holderIds)->orderBy('name')->get()->map(function (ContentCreator $holder) use ($to, $holderView): array {
+            $fiscal = $this->fiscalProfileFor($holder->id, $to);
+
+            return [
+                'id' => $holder->id, 'code' => $holder->code, 'name' => $holder->name, 'company_name' => $holder->company_name,
+                'person_type' => $fiscal?->person_type ?? $holder->person_type,
+                'tax_residency' => $fiscal?->tax_residency ?? $holder->tax_residency,
+                'vat_status' => $fiscal?->vat_status, 'vat_deductible' => $fiscal?->vat_deductible,
+                'invoice_vat_rate' => $fiscal?->vat_status === FiscalStatus::PAYER ? (float) $fiscal->vat_rate : 0.0,
+                'withholding_rate' => $fiscal?->withholding_enabled ? (float) $fiscal->withholding_rate : 0.0,
+                'tax_identifier' => $fiscal?->tax_identifier ?? $holder->idno,
+                'iban' => $fiscal?->iban ?? $holder->iban,
+                'min_payout' => app(HolderSettlementService::class)->thresholdFor($holder, $to),
+                'fiscal_effective_from' => $fiscal?->effective_from?->toDateString(),
+                'diagnostics' => $holderView ? [] : $this->diagnostics($holder),
+            ];
+        })->values();
+
+        $viewers = [];
+        $viewerCode = function (?int $buyerId) use (&$viewers): string {
+            $key = $buyerId ?? 0;
+            $viewers[$key] ??= sprintf('S%03d', count($viewers) + 1);
+
+            return $viewers[$key];
+        };
+
+        $rows = $sales->sortBy('purchased_at')->flatMap(function (ReportingSale $sale) use ($viewerCode): Collection {
+            $allocations = $sale->allocations->isNotEmpty() ? $sale->allocations : collect([null]);
+
+            return $allocations->values()->map(fn ($a, int $i) => [
+                'transaction_id' => strtoupper(substr((string) $sale->uuid, 0, 8)),
+                'purchased_at' => $sale->purchased_at?->toIso8601String(),
+                'content_id' => $sale->content_id,
+                'film' => $sale->content_title,
+                'holder_id' => $a?->content_creator_id,
+                'contract_reference' => $a?->contract_snapshot['contract_reference'] ?? null,
+                'person_type' => $a?->person_type,
+                'tax_residency' => $a?->tax_residency,
+                'vat_payer' => $a?->vat_status === null ? null : ($a->vat_status === FiscalStatus::PAYER ? 'DA' : 'NU'),
+                'vat_deductible' => $a === null || $a->vat_status === null ? null : ($a->vat_status === FiscalStatus::PAYER ? ($a->vat_deductible === null ? null : ($a->vat_deductible ? 'DA' : 'NU')) : 'NU'),
+                'regime' => $sale->fiscal_regime,
+                'price' => (float) $sale->gross_amount,
+                'bonus' => (float) $sale->promo_credits,
+                'refund' => (float) $sale->refund_amount,
+                'store_commission' => $sale->status === 'refunded' ? 0.0 : (float) $sale->channel_commission_amount,
+                'fx_cost' => $sale->status === 'refunded' ? 0.0 : (float) $sale->fx_cost_amount,
+                'other_deductions' => $sale->status === 'refunded' ? 0.0 : (float) $sale->other_deductions_amount,
+                'vat_base' => (float) $sale->vat_base_amount,
+                'vat_rate' => (float) $sale->vat_rate / 100,
+                'vat_collected' => (float) $sale->vat_amount,
+                'share' => $a !== null ? (float) $a->share_percent / 100 : null,
+                'invoice_vat_rate' => $a !== null ? (float) $a->invoice_vat_rate / 100 : 0.0,
+                'withholding_rate' => $a !== null ? (float) $a->withholding_rate / 100 : 0.0,
+                'vat_excluded' => (float) ($a?->vat_excluded_amount ?? 0),
+                'distribution_base' => (float) ($a?->distribution_base_amount ?? 0),
+                'remuneration' => (float) ($a?->gross_share_amount ?? 0),
+                'invoice_vat' => (float) ($a?->vat_amount ?? 0),
+                'vat_deductible_amount' => (float) ($a?->vat_deductible_amount ?? 0),
+                'withholding' => (float) ($a?->withholding_amount ?? 0),
+                'net' => (float) ($a?->net_payable_amount ?? 0),
+                'aggregator_share' => (float) ($a?->aggregator_share_amount ?? 0),
+                'aggregator_result' => $i === 0 ? (float) $sale->aggregator_result_amount : 0.0,
+                'validation' => $a?->validation_status ?? 'missing_contract',
+                'validation_label' => $a === null ? 'fără contract' : (HolderRemunerationCalculator::REASON_LABELS[$a->validation_status] ?? null),
+                'channel' => $sale->payment_method,
+                'settlement' => $sale->settlement_status,
+                'status' => $sale->status === 'refunded' ? 'returned' : 'completed',
+                'viewer' => $viewerCode($sale->buyer_user_id ? (int) $sale->buyer_user_id : null),
+                'offer' => $sale->offer_name,
+                'quality' => $sale->quality,
+            ]);
+        })->values();
+
+        $valid = $pairs->filter(fn (array $pair) => $pair[1]->validation_status === HolderRemunerationCalculator::OK);
+        $films = $sales->groupBy('content_id')->map(function (Collection $filmSales) use ($dec, $sumAlloc): array {
+            $first = $filmSales->first();
+            $filmPairs = $filmSales->flatMap(fn (ReportingSale $s) => $s->allocations->map(fn ($a) => [$s, $a]));
+            $sum = fn (string $field, ?callable $filter = null): float => (float) HolderRemunerationCalculator::money(
+                ($filter ? $filmSales->filter($filter) : $filmSales)->reduce(fn (BigDecimal $c, ReportingSale $s) => $c->plus($dec($s->{$field})), BigDecimal::zero()));
+
+            return [
+                'content_id' => $first->content_id,
+                'title' => $first->content_title,
+                'holders' => $filmPairs->pluck('1.holder_name')->filter()->unique()->values(),
+                'share_percents' => $filmPairs->pluck('1.share_percent')->map(fn ($p) => (float) $p)->unique()->sort()->values(),
+                'purchases' => $filmSales->count(),
+                'gross_amount' => $sum('gross_amount'),
+                'domestic_amount' => $sum('gross_amount', fn (ReportingSale $s) => $s->fiscal_regime === HolderRemunerationCalculator::REGIME_DOMESTIC),
+                'export_amount' => $sum('gross_amount', fn (ReportingSale $s) => $s->fiscal_regime === HolderRemunerationCalculator::REGIME_EXPORT),
+                'bonus_amount' => $sum('promo_credits'),
+                'refund_amount' => $sum('refund_amount'),
+                'deductions_amount' => $sum('deductions_amount'),
+                'distribution_base_amount' => $sumAlloc('distribution_base_amount', $filmPairs),
+                'remuneration_amount' => $sumAlloc('gross_share_amount', $filmPairs),
+                'invoice_vat_amount' => $sumAlloc('vat_amount', $filmPairs),
+                'withholding_amount' => $sumAlloc('withholding_amount', $filmPairs),
+                'net_amount' => $sumAlloc('net_payable_amount', $filmPairs),
+                'aggregator_share_amount' => $sumAlloc('aggregator_share_amount', $filmPairs),
+                'unvalidated' => $filmPairs->filter(fn (array $p) => $p[1]->validation_status !== HolderRemunerationCalculator::OK)->count(),
+                'returned' => $filmSales->where('status', 'refunded')->count(),
+            ];
+        })->sortByDesc('gross_amount')->values();
+
+        $adjustments = ReportingAdjustment::query()
+            ->whereBetween('month', [$from->format('Y-m'), $to->format('Y-m')])
+            ->when($holderView, fn ($q) => $q->whereIn('content_creator_id', $visibleCreatorIds))
+            ->orderBy('id')->get();
+        $singleMonth = $from->format('Y-m') === $to->format('Y-m') && $from->day === 1;
+        $settlements = $singleMonth ? app(HolderSettlementService::class)->statements($from->format('Y-m'), $holderIds) : collect();
+
+        return [
+            'parameters' => [
+                'vat_rate' => (float) ($settings?->domestic_vat_rate ?? 20) / 100,
+                'bonus_in_vat_base' => (bool) ($settings?->bonus_in_vat_base ?? false),
+                'unknown_country_regime' => $settings?->unknown_country_regime ?? 'export',
+                'min_payout' => (float) ($settings?->min_payout_amount ?? HolderSettlementService::DEFAULT_MIN_PAYOUT),
+                'calculation_version' => self::CALCULATION_VERSION,
+            ],
+            'holders' => $holders,
+            'waterfall' => [
+                'domestic_amount' => $sumSales('gross_amount', fn (ReportingSale $s) => $s->fiscal_regime === HolderRemunerationCalculator::REGIME_DOMESTIC),
+                'export_amount' => $sumSales('gross_amount', fn (ReportingSale $s) => $s->fiscal_regime === HolderRemunerationCalculator::REGIME_EXPORT),
+                'unclassified_amount' => $sumSales('gross_amount', fn (ReportingSale $s) => $s->fiscal_regime === null),
+                'price' => $sumSales('gross_amount'),
+                'bonus' => $sumSales('promo_credits'),
+                'refund' => $sumSales('refund_amount'),
+                'monetary_net' => $sumSales('monetary_net_amount'),
+                'store_commission' => $sumSales('channel_commission_amount', fn (ReportingSale $s) => $s->status !== 'refunded'),
+                'fx_cost' => $sumSales('fx_cost_amount', fn (ReportingSale $s) => $s->status !== 'refunded'),
+                'other_deductions' => $sumSales('other_deductions_amount', fn (ReportingSale $s) => $s->status !== 'refunded'),
+                'deductions' => $sumSales('deductions_amount'),
+                'vat_collected' => $sumSales('vat_amount'),
+                'vat_excluded' => $sumAlloc('vat_excluded_amount', $valid),
+                'distribution_base' => $sumAlloc('distribution_base_amount', $valid),
+                'remuneration' => $sumAlloc('gross_share_amount', $valid),
+                'invoice_vat' => $sumAlloc('vat_amount', $valid),
+                'vat_deductible' => $sumAlloc('vat_deductible_amount', $valid),
+                'withholding' => $sumAlloc('withholding_amount', $valid),
+                'net' => $sumAlloc('net_payable_amount', $valid),
+                'aggregator_share' => $holderView ? null : $sumSales('platform_share_amount'),
+                'aggregator_result' => $holderView ? null : $sumSales('aggregator_result_amount'),
+                'adjustments_net' => (float) HolderRemunerationCalculator::money($adjustments->reduce(fn (BigDecimal $c, $a) => $c->plus($dec($a->net_amount)), BigDecimal::zero())),
+                'share_percents' => $valid->pluck('1.share_percent')->map(fn ($p) => (float) $p)->unique()->sort()->values(),
+                'unvalidated' => $pairs->count() - $valid->count(),
+                'without_contract' => $sales->filter(fn (ReportingSale $s) => $s->allocations->isEmpty())->count(),
+                'viewers' => count($viewers),
+            ],
+            'films' => $films,
+            'rows' => $rows,
+            'adjustments' => $adjustments->map(fn (ReportingAdjustment $a) => [
+                'month' => $a->month, 'original_month' => $a->original_month, 'kind' => $a->kind, 'film' => $a->content_title,
+                'holder_id' => $a->content_creator_id, 'reason' => $a->reason, 'price' => $a->price_amount, 'refund' => $a->refund_amount,
+                'vat_collected' => $a->vat_collected_amount, 'distribution_base' => $a->distribution_base_amount,
+                'remuneration' => $a->remuneration_amount, 'withholding' => $a->withholding_amount, 'net' => $a->net_amount,
+            ])->values(),
+            'settlements' => $settlements,
+        ];
+    }
+
+    /**
+     * From what viewers paid to what the holder receives, step by step (contract cap. 6):
+     * returned purchases out, promotional credit out (not money), App Store commission and
+     * conversion cost out, VAT on the money actually paid out → distribution base × contract %.
+     * Card / MIA bank fees are not deducted from holders (6.7): the platform carries them.
+     */
+    protected function moneyFlow(Collection $sales, bool $holderView): array
+    {
+        $active = $sales->where('status', '!=', 'refunded');
+        $vatOnPaid = $active->sum(function (ReportingSale $sale): float {
+            $price = (float) $sale->gross_amount;
+            $paid = (float) $sale->own_credits + (float) $sale->apple_credits;
+
+            return $price > 0 ? (float) $sale->vat_amount * min(1, $paid / $price) : 0.0;
+        });
+        $allocations = fn (string $field): float => $this->money((float) $active->sum(fn (ReportingSale $s) => $s->allocations->sum($field)));
+
+        return [
+            'gross_amount' => $this->money($sales->sum('gross_amount')),
+            'returned_amount' => $this->money($sales->where('status', 'refunded')->sum('gross_amount')),
+            'returned_count' => $sales->where('status', 'refunded')->count(),
+            'promo_amount' => $this->money($active->sum('promo_credits')),
+            'paid_amount' => $this->money($active->sum(fn (ReportingSale $s) => (float) $s->own_credits + (float) $s->apple_credits)),
+            'app_store_amount' => $this->money($active->sum('apple_credits')),
+            'bank_amount' => $this->money($active->sum('own_credits')),
+            'store_commission_amount' => $this->money($active->sum('channel_commission_amount')),
+            'fx_cost_amount' => $this->money($active->sum('fx_cost_amount')),
+            'bank_fees_amount' => 0.0,
+            // Shown as the remainder so every step of the flow adds up to the cent (per-sale rounding).
+            'vat_amount' => $this->money(max(0, (float) $active->sum(fn (ReportingSale $s) => (float) $s->own_credits + (float) $s->apple_credits)
+                - (float) $active->sum('channel_commission_amount') - (float) $active->sum('fx_cost_amount')
+                - (float) $active->sum('distribution_base_amount'))),
+            'vat_on_paid_exact' => $this->money($vatOnPaid),
+            'distribution_base_amount' => $this->money($active->sum('distribution_base_amount')),
+            'holder_gross_amount' => $allocations('gross_share_amount'),
+            'withholding_amount' => $allocations('withholding_amount'),
+            'holder_net_amount' => $allocations('net_payable_amount'),
+            'platform_share_amount' => $holderView ? null : $this->money($active->sum('platform_share_amount')),
+        ];
+    }
+
+    /**
+     * How viewers paid for the sales (returned purchases left out): card, Apple Pay, Google Pay,
+     * MIA, App Store packs, promotional credit — with what each channel costs before the split.
+     */
+    protected function byPaymentChannel(Collection $sales): Collection
+    {
+        $fundings = $sales->where('status', '!=', 'refunded')
+            ->flatMap(fn (ReportingSale $sale) => $sale->fundings->map(fn (ReportingSaleFunding $funding) => [$sale->id, $funding]));
+
+        $lots = WalletFundingLot::query()->whereIn('id', $fundings->map(fn (array $pair) => $pair[1]->lot_id)->filter()->unique())->get()->keyBy('id');
+
+        return $fundings
+            ->groupBy(function (array $pair) use ($lots): string {
+                $funding = $pair[1];
+
+                return match ($funding->source) {
+                    WalletFundingLot::SOURCE_PLATFORM => PaymentChannel::BONUS,
+                    WalletFundingLot::SOURCE_APPLE => PaymentChannel::APP_STORE,
+                    default => ($funding->lot_id !== null && $lots->has($funding->lot_id) ? $this->channelOfLot($lots[$funding->lot_id]) : null)
+                        ?? PaymentTopUp::CHANNEL_CARD_LEGACY,
+                };
+            })
+            ->map(function (Collection $pairs, string $channel): array {
+                $fundings = $pairs->map(fn (array $pair) => $pair[1]);
+                $storeFees = (float) $fundings->sum('commission_value') + (float) $fundings->sum('fx_cost_value');
+
+                return [
+                    'channel' => $channel,
+                    'label' => match ($channel) {
+                        PaymentTopUp::CHANNEL_CARD => 'Card bancar (Visa / Mastercard)',
+                        PaymentChannel::BONUS => 'Bonus de bun venit (credit promoțional)',
+                        default => PaymentChannel::label($channel),
+                    },
+                    'purchases' => $pairs->pluck(0)->unique()->count(),
+                    'amount' => $this->money($fundings->sum('credits')),
+                    'store_fees_amount' => $this->money($storeFees),
+                    // Contract 6.7: bank / acquiring fees are carried by the platform, not deducted.
+                    'bank_fees_amount' => 0.0,
+                    'counted_amount' => $this->money($channel === PaymentChannel::BONUS ? 0 : (float) $fundings->sum('gross_value') - $storeFees),
+                ];
+            })
+            ->sortByDesc('amount')
+            ->values();
     }
 
     /** Payouts below this accumulate into the next months (contract 6.34). */
@@ -603,7 +1106,7 @@ class RightsReportingService
         return [$previous, $previous->copy()->endOfMonth()];
     }
 
-    /** @param  Collection<int, array{0: ReportingSale, 1: \App\Models\ReportingSaleAllocation}>  $pairs */
+    /** @param  Collection<int, array{0: ReportingSale, 1: ReportingSaleAllocation}>  $pairs */
     protected function holderStatement(ContentCreator $holder, Collection $pairs): array
     {
         $lines = [];
@@ -739,6 +1242,7 @@ class RightsReportingService
             ->where(fn (Builder $q) => $q->whereNull('effective_until')->orWhereDate('effective_until', '>=', $at))
             ->get()->filter(function (CreatorContractVersion $contract) use ($countryCode): bool {
                 $territories = collect($contract->territories)->map(fn ($value) => strtoupper((string) $value))->filter();
+
                 return $territories->isEmpty() || ($countryCode !== null && $territories->contains(strtoupper($countryCode)));
             })->values();
     }
@@ -765,14 +1269,14 @@ class RightsReportingService
         return $query;
     }
 
-    protected function visibleCreatorIds(User $user): ?array
+    public function visibleCreatorIds(User $user): ?array
     {
         if (! $this->contentScope->isScoped($user)) {
             return null;
         }
 
         return $user->relationLoaded('roles') || $user->exists
-            ? \App\Models\ContentCreator::query()->where('user_id', $user->id)->pluck('id')->map(fn ($id) => (int) $id)->all()
+            ? ContentCreator::query()->where('user_id', $user->id)->pluck('id')->map(fn ($id) => (int) $id)->all()
             : [];
     }
 
@@ -839,16 +1343,42 @@ class RightsReportingService
         ];
     }
 
+    /**
+     * What the delivery classification rests on (spec §16.16): the spectator's declaration at
+     * purchase, the billing country and, when recorded, the country of the purchase IP.
+     *
+     * @return array<string, mixed>
+     */
+    protected function deliveryEvidence(ContentEntitlement $entitlement, ?string $countryCode): array
+    {
+        return array_filter([
+            'declared_location' => $entitlement->access_location,
+            'billing_country' => $entitlement->user?->defaultBillingAddress?->country_code ? strtoupper((string) $entitlement->user->defaultBillingAddress->country_code) : null,
+            'ip_country' => Arr::get($entitlement->meta ?? [], 'ip_country'),
+            'resolved_country' => $countryCode,
+        ], fn ($value) => $value !== null);
+    }
+
     protected function resolveCountryCode(ContentEntitlement $entitlement): ?string
     {
-        if ($entitlement->access_location === ContentEntitlement::ACCESS_LOCATION_MOLDOVA) return 'MD';
+        if ($entitlement->access_location === ContentEntitlement::ACCESS_LOCATION_MOLDOVA) {
+            return 'MD';
+        }
         $billingCountry = $entitlement->user?->defaultBillingAddress?->country_code;
-        if ($billingCountry) return strtoupper((string) $billingCountry);
-        if ($entitlement->access_location === ContentEntitlement::ACCESS_LOCATION_OUTSIDE_MOLDOVA) return 'XX';
+        if ($billingCountry) {
+            return strtoupper((string) $billingCountry);
+        }
+        if ($entitlement->access_location === ContentEntitlement::ACCESS_LOCATION_OUTSIDE_MOLDOVA) {
+            return 'XX';
+        }
+
         return null;
     }
 
-    protected function money(float $value): float { return round($value, 2, PHP_ROUND_HALF_UP); }
+    protected function money(float $value): float
+    {
+        return round($value, 2, PHP_ROUND_HALF_UP);
+    }
 
     public function createContractVersion(array $payload, ?int $createdBy): CreatorContractVersion
     {
@@ -891,6 +1421,8 @@ class RightsReportingService
         $from = Carbon::parse($payload['effective_from'])->startOfDay();
         $until = isset($payload['effective_until']) ? Carbon::parse($payload['effective_until'])->endOfDay() : null;
 
+        $payload = FiscalStatus::normalise($payload);
+
         return DB::transaction(function () use ($payload, $createdBy, $from, $until) {
             $overlapping = CreatorFiscalProfile::query()->where('content_creator_id', $payload['content_creator_id'])->where('status', 'active')
                 ->whereDate('effective_from', '<=', $until ?? Carbon::create(9999, 12, 31))
@@ -905,7 +1437,6 @@ class RightsReportingService
 
             $profile = CreatorFiscalProfile::query()->create([
                 ...$payload, 'tax_residency' => strtoupper($payload['tax_residency']), 'payment_currency' => strtoupper($payload['payment_currency']),
-                'vat_rate' => $payload['is_vat_registered'] ? $payload['vat_rate'] : 0,
                 'withholding_rate' => $payload['withholding_enabled'] ? $payload['withholding_rate'] : 0,
                 'status' => 'active', 'created_by' => $createdBy,
             ]);
@@ -915,7 +1446,11 @@ class RightsReportingService
             if ($this->isCurrentlyActive($profile)) {
                 ContentCreator::query()->whereKey($profile->content_creator_id)->update([
                     'person_type' => $profile->person_type,
-                    'is_vat_payer' => (bool) $profile->is_vat_registered,
+                    'tax_residency' => $profile->tax_residency,
+                    'vat_status' => $profile->vat_status,
+                    'is_vat_payer' => $profile->vat_status === FiscalStatus::PAYER,
+                    'vat_deductible' => $profile->vat_deductible,
+                    'invoice_vat_rate' => $profile->vat_status === FiscalStatus::PAYER ? $profile->vat_rate : null,
                     'idno' => $profile->tax_identifier,
                     'iban' => $profile->iban,
                 ]);
@@ -938,7 +1473,7 @@ class RightsReportingService
 
             $creator = isset($payload['content_creator_id'])
                 ? ContentCreator::query()->findOrFail($payload['content_creator_id'])
-                : new ContentCreator();
+                : new ContentCreator;
 
             $creator->fill([
                 'name' => $payload['name'],
@@ -970,6 +1505,7 @@ class RightsReportingService
                     'effective_until' => $payload['contract']['effective_until'] ?? null,
                     'contract_reference' => $payload['contract']['contract_reference'] ?? null,
                     'notes' => $payload['contract']['notes'] ?? null,
+                    'exploitation_models' => $payload['contract']['exploitation_models'] ?? null,
                 ], $actor->id);
             }
 
@@ -1077,8 +1613,18 @@ class RightsReportingService
         }
 
         $fiscalProfiles = $creator->relationLoaded('fiscalProfiles') ? $creator->fiscalProfiles : $creator->fiscalProfiles()->get();
-        if (! $fiscalProfiles->contains(fn (CreatorFiscalProfile $p) => $this->isCurrentlyActive($p))) {
+        $currentFiscal = $fiscalProfiles->filter(fn (CreatorFiscalProfile $p) => $this->isCurrentlyActive($p))->sortByDesc('effective_from')->first();
+        if ($currentFiscal === null) {
             $issues[] = 'no_fiscal_profile';
+        } else {
+            if ($currentFiscal->vat_status === null) {
+                $issues[] = 'vat_status_missing';
+            } elseif ($currentFiscal->vat_status === FiscalStatus::PAYER && $currentFiscal->vat_deductible === null) {
+                $issues[] = 'vat_deductible_missing';
+            }
+            if (! $currentFiscal->isResident()) {
+                $issues[] = 'non_resident';
+            }
         }
 
         return $issues;

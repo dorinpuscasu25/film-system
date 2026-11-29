@@ -1,6 +1,6 @@
 import { ReactNode, createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { useLocation, useNavigate as useRouterNavigate } from 'react-router-dom';
-import { adminApi, setAccessTokenGetter } from '../lib/api';
+import { adminApi, isLoginChallenge, LoginChallenge, LoginResult, setAccessTokenGetter } from '../lib/api';
 import { AdminUser } from '../types';
 
 const ACCESS_TOKEN_STORAGE_KEY = 'film_admin_access_token';
@@ -202,7 +202,11 @@ interface AdminContextType {
   breadcrumbs?: string[])
   => void;
   toggleSidebar: () => void;
-  login: (email: string, password: string) => Promise<void>;
+  /** Resolves to the next step when the API asks for one, or null once signed in. */
+  login: (email: string, password: string) => Promise<LoginChallenge | null>;
+  verifyLoginCode: (challengeToken: string, code: string) => Promise<LoginChallenge | null>;
+  resendLoginCode: (challengeToken: string) => Promise<LoginChallenge>;
+  changePasswordOnLogin: (challengeToken: string, password: string, passwordConfirmation: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshCurrentUser: () => Promise<void>;
   can: (permission: string) => boolean;
@@ -298,31 +302,52 @@ export function AdminProvider({ children }: {children: ReactNode;}) {
   };
   const firstAvailablePath = () => adminPathForPage(firstAvailablePage(currentUser));
 
-  async function login(email: string, password: string) {
+  function applySession(response: { token: string; user: AdminUser }) {
+    localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, response.token);
+    setAccessToken(response.token);
+    setCurrentUser(response.user);
+    setAuthError(null);
+    const nextPage = firstAvailablePage(response.user);
+    setCurrentPage(nextPage);
+    setBreadcrumbs(defaultBreadcrumb(nextPage));
+    if (routerLocation.pathname === '/' || routerLocation.pathname === '/login') {
+      routerNavigate(adminPathForPage(nextPage), { replace: true });
+    } else {
+      routerNavigate(`${routerLocation.pathname}${routerLocation.search}`, { replace: true });
+    }
+  }
+
+  async function handleLoginResult(run: () => Promise<LoginResult>): Promise<LoginChallenge | null> {
     setIsAuthLoading(true);
     setAuthError(null);
 
     try {
-      const response = await adminApi.login(email, password);
-      localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, response.token);
-      setAccessToken(response.token);
-      setCurrentUser(response.user);
-      const nextPage = firstAvailablePage(response.user);
-      setCurrentPage(nextPage);
-      setBreadcrumbs(defaultBreadcrumb(nextPage));
-      if (routerLocation.pathname === '/' || routerLocation.pathname === '/login') {
-        routerNavigate(adminPathForPage(nextPage), { replace: true });
-      } else {
-        routerNavigate(`${routerLocation.pathname}${routerLocation.search}`, { replace: true });
+      const response = await run();
+      if (isLoginChallenge(response)) {
+        return response;
       }
-    } catch (error) {
-      setAuthError(
-        error instanceof Error ? error.message : 'Autentificarea a eșuat.',
-      );
+      applySession(response);
+      return null;
     } finally {
       setIsAuthLoading(false);
       setIsBooting(false);
     }
+  }
+
+  function login(email: string, password: string) {
+    return handleLoginResult(() => adminApi.login(email, password));
+  }
+
+  function verifyLoginCode(challengeToken: string, code: string) {
+    return handleLoginResult(() => adminApi.verifyLoginCode(challengeToken, code));
+  }
+
+  function resendLoginCode(challengeToken: string) {
+    return adminApi.resendLoginCode(challengeToken);
+  }
+
+  async function changePasswordOnLogin(challengeToken: string, password: string, passwordConfirmation: string) {
+    await handleLoginResult(() => adminApi.changePasswordOnLogin(challengeToken, password, passwordConfirmation));
   }
 
   async function logout() {
@@ -356,6 +381,9 @@ export function AdminProvider({ children }: {children: ReactNode;}) {
         navigate,
         toggleSidebar,
         login,
+        verifyLoginCode,
+        resendLoginCode,
+        changePasswordOnLogin,
         logout,
         refreshCurrentUser,
         can,

@@ -26,7 +26,10 @@ import { Input } from "../components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { useAdmin } from "../hooks/useAdmin";
 import { adminApi } from "../lib/api";
+import { downloadFinanceReportExcel, downloadFinanceReportPdf } from "../lib/financeReport";
+import { FiscalStatusFields, fiscalStatusPayload, fiscalStatusValue, vatStatusLabel, type FiscalStatusValue } from "../components/FiscalStatusFields";
 import { cn } from "../lib/utils";
+import { Settlements } from "./reporting/Settlements";
 
 type Metric = { label: string; purchases: number; amount: number };
 type Allocation = {
@@ -94,15 +97,16 @@ type ReportingData = {
 };
 type Contract = {
   id: number; content_id: number; content_title: string; share_percent: number; territories: string[] | null;
+  exploitation_models: string[] | null;
   effective_from: string; effective_until: string | null; contract_reference: string | null; status: string;
 };
 type FiscalProfile = {
-  id: number; person_type: "PF" | "PJ"; tax_residency: string; is_vat_registered: boolean; vat_rate: number;
-  withholding_enabled: boolean; withholding_rate: number; tax_identifier: string | null; iban: string | null;
-  payment_currency: string; effective_from: string; effective_until: string | null; status: string;
+  id: number; person_type: "PF" | "PJ"; tax_residency: string; vat_status: string | null; is_vat_registered: boolean; vat_rate: number;
+  vat_deductible: boolean | null; withholding_enabled: boolean; withholding_rate: number; tax_identifier: string | null; iban: string | null;
+  payment_currency: string; min_payout_amount: number | null; effective_from: string; effective_until: string | null; status: string;
 };
 type CreatorProfile = {
-  id: number; name: string; company_name: string | null; email: string | null; is_active: boolean;
+  id: number; code: string | null; name: string; company_name: string | null; email: string | null; is_active: boolean;
   user: { id: number; name: string; email: string } | null; diagnostics: string[];
   contents: Array<{ id: number; title: string }>; contracts: Contract[]; fiscal_profiles: FiscalProfile[];
 };
@@ -110,7 +114,11 @@ type ProfilesData = {
   creators: CreatorProfile[];
   contents: Array<{ id: number; title: string }>;
   users: Array<{ id: number; name: string; email: string }>;
-  settings: Array<{ id: number; domestic_country_code: string; domestic_vat_rate: number; effective_from: string; effective_until: string | null; is_active: boolean }>;
+  wallet_spend_order: "bonus_first" | "money_first";
+  settings: Array<{
+    id: number; domestic_country_code: string; domestic_vat_rate: number; min_payout_amount: number; bonus_in_vat_base: boolean;
+    unknown_country_regime: "export" | "domestic" | "unvalidated"; effective_from: string; effective_until: string | null; is_active: boolean;
+  }>;
 };
 
 const DIAGNOSTIC_LABELS: Record<string, string> = {
@@ -120,9 +128,16 @@ const DIAGNOSTIC_LABELS: Record<string, string> = {
   missing_role_access: "Userul legat nu are acces la raportare (rol/permisiuni lipsă)",
   no_active_contract: "Nu are niciun contract activ",
   no_fiscal_profile: "Nu are profil fiscal activ",
+  vat_status_missing: "Statutul TVA nu e completat — vânzările lui nu se calculează și nu se plătesc",
+  vat_deductible_missing: "Plătitor TVA: lipsește „TVA deductibilă pentru Filmoteca” (DA / NU)",
+  non_resident: "Titular nerezident — calculul așteaptă regimul fiscal validat de contabilitate",
 };
+const EXPLOITATION_MODELS: Array<{ code: string; label: string }> = [
+  { code: "TVOD", label: "Închiriere (TVOD)" }, { code: "EST", label: "Cumpărare (EST)" },
+  { code: "SVOD", label: "Abonament (SVOD)" }, { code: "AVOD", label: "Cu reclame (AVOD)" },
+];
 
-type Tab = "overview" | "transactions" | "profiles";
+type Tab = "overview" | "transactions" | "settlements" | "profiles";
 type Dialog = "contract" | "fiscal" | "settings" | "onboard" | null;
 const selectClass = "h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring";
 
@@ -151,7 +166,7 @@ export function Reporting() {
   const [selectedCreator, setSelectedCreator] = React.useState<number | null>(null);
   const [expandedSale, setExpandedSale] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
-  const [exporting, setExporting] = React.useState<"pdf" | "excel" | null>(null);
+  const [exporting, setExporting] = React.useState<"pdf" | "excel" | "holder" | null>(null);
 
   const load = React.useCallback(async () => {
     setLoading(true); setError(null);
@@ -169,11 +184,21 @@ export function Reporting() {
   React.useEffect(() => { void load(); }, [load]);
   React.useEffect(() => { if (tab === "profiles") void loadProfiles(); }, [loadProfiles, tab]);
 
-  const createExport = async (format: "pdf" | "excel") => {
+  const createExport = async (format: "pdf" | "excel" | "holder") => {
     setExporting(format); setError(null);
     try {
-      const scope = format === "pdf" ? "reporting-holder" : "reporting-accounting";
-      const response = await adminApi.createExportJob({ format, scope, filters });
+      // The formatted report (money flow, payment channels, contract %) — the holder only sees
+      // their own films and share. The admin's Excel stays the full accounting ledger.
+      if (format !== "excel" || data?.scope.is_holder) {
+        const report = await adminApi.getFinanceReport({
+          from: filters.from,
+          to: filters.to,
+          ...(filters.content_id ? { content_id: Number(filters.content_id) } : {}),
+        });
+        await (format === "pdf" ? downloadFinanceReportPdf(report) : downloadFinanceReportExcel(report));
+        return;
+      }
+      const response = await adminApi.createExportJob({ format, scope: "reporting-accounting", filters });
       if (response.job.status !== "completed") throw new Error(response.job.error_message ?? "Exportul nu a putut fi finalizat.");
       await adminApi.downloadExportJob(response.job.id, response.job.file_name ?? response.job.meta?.file_name);
     } catch (requestError) { setError(requestError instanceof Error ? requestError.message : "Exportul a eșuat."); }
@@ -209,6 +234,12 @@ export function Reporting() {
             Raport PDF
           </Button>
           {canManage ? (
+            <Button variant="outline" onClick={() => void createExport("holder")} disabled={exporting !== null} title="Raportul titularilor cu formulele schemei de recuperare">
+              {exporting === "holder" ? <LoaderCircleIcon className="h-4 w-4 animate-spin" /> : <FileSpreadsheetIcon className="h-4 w-4" />}
+              Excel titulari (formule)
+            </Button>
+          ) : null}
+          {canManage ? (
             <Button onClick={() => void createExport("excel")} disabled={exporting !== null}>
               {exporting === "excel" ? <LoaderCircleIcon className="h-4 w-4 animate-spin" /> : <FileSpreadsheetIcon className="h-4 w-4" />}
               Excel pentru contabilitate
@@ -240,12 +271,14 @@ export function Reporting() {
       <Tabs tabs={[
         { id: "overview", label: "Prezentare", icon: CircleDollarSignIcon },
         { id: "transactions", label: holderView ? "Cumpărări" : "Registru vânzări", icon: ReceiptTextIcon },
+        { id: "settlements", label: holderView ? "Plăți" : "Decontări", icon: LandmarkIcon },
         ...(canManage ? [{ id: "profiles", label: "Contracte & fiscal", icon: ScaleIcon }] : []),
       ]} activeTab={tab} onChange={(value) => setTab(value as Tab)} />
 
       {loading ? <LoadingState /> : null}
       {!loading && data && tab === "overview" ? <Overview data={data} holderView={holderView} currency={currency} /> : null}
       {!loading && data && tab === "transactions" ? <Transactions data={data} expanded={expandedSale} onExpand={setExpandedSale} currency={currency} holderView={holderView} /> : null}
+      {tab === "settlements" ? <Settlements canManage={canManage} onError={setError} /> : null}
       {!loading && tab === "profiles" && canManage ? (
         <Profiles
           data={profiles}
@@ -332,7 +365,7 @@ function Profiles({ data, onOpen }: { data: ProfilesData | null; onOpen: (type: 
   const settings = data?.settings[0];
   return <div className="space-y-6">
     <Card><CardContent className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between"><div className="flex items-start gap-3"><span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Settings2Icon className="h-5 w-5" /></span><div><p className="font-semibold">Reguli fiscale ale platformei</p><p className="mt-1 text-sm text-muted-foreground">Piață locală: {settings?.domestic_country_code ?? "MD"} · TVA inclus: {settings?.domestic_vat_rate ?? 20}% · valabil din {settings?.effective_from?.slice(0, 10) ?? "—"} · registrul se actualizează automat la fiecare câteva minute</p></div></div><div className="flex flex-wrap gap-2"><Button onClick={() => onOpen("onboard")}><UsersIcon className="h-4 w-4" />Titular nou</Button><Button variant="outline" onClick={() => onOpen("settings")}><PlusIcon className="h-4 w-4" />Versiune nouă</Button></div></CardContent></Card>
-    <div className="grid gap-4 xl:grid-cols-2">{data?.creators.map((creator) => { const fiscal = currentVersion(creator.fiscal_profiles); const activeContracts = creator.contracts.filter((contract) => currentVersion([contract]) != null); return <Card key={creator.id}><CardHeader><div className="flex items-start justify-between gap-4"><div><CardTitle className="flex items-center gap-2"><UsersIcon className="h-4 w-4 text-muted-foreground" />{creator.name}</CardTitle><CardDescription>{creator.company_name ?? creator.email ?? "Fără date de contact"}{creator.user ? ` · cont: ${creator.user.email}` : ""}</CardDescription></div><DiagnosticsBadge diagnostics={creator.diagnostics} /></div></CardHeader><CardContent className="space-y-4">{creator.diagnostics.length > 0 ? <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><ul className="list-disc space-y-0.5 pl-4">{creator.diagnostics.map((issue) => <li key={issue}>{DIAGNOSTIC_LABELS[issue] ?? issue}</li>)}</ul></div> : null}<div className="grid gap-3 sm:grid-cols-2"><ProfileBlock icon={ScaleIcon} title="Cotă titular" value={activeContracts.length ? `${activeContracts.length} filme active` : "Lipsește cota"} detail={activeContracts.slice(0, 2).map((item) => `${item.content_title} · ${item.share_percent}%`).join("; ") || "Nu ai setat încă procentul lui pe niciun film."} /><ProfileBlock icon={LandmarkIcon} title="Fiscal" value={fiscal ? `${fiscal.person_type} · ${fiscal.is_vat_registered ? "TVA" : "NTVA"}` : "Lipsește profilul"} detail={fiscal ? `${fiscal.tax_residency} · reținere ${fiscal.withholding_enabled ? `${fiscal.withholding_rate}%` : "nu"} · ${fiscal.payment_currency}` : "Calculul net nu poate fi finalizat."} /></div><div className="flex flex-wrap gap-2 border-t pt-4"><Button size="sm" variant="outline" onClick={() => onOpen("contract", creator.id)}><PlusIcon className="h-3.5 w-3.5" />Cotă / contract</Button><Button size="sm" variant="outline" onClick={() => onOpen("fiscal", creator.id)}><PlusIcon className="h-3.5 w-3.5" />Profil fiscal</Button></div></CardContent></Card>; })}{data?.creators.length === 0 ? <Card className="xl:col-span-2"><CardContent className="py-16 text-center text-sm text-muted-foreground">Niciun titular încă. Apasă „Titular nou” ca să configurezi primul.</CardContent></Card> : null}</div>
+    <div className="grid gap-4 xl:grid-cols-2">{data?.creators.map((creator) => { const fiscal = currentVersion(creator.fiscal_profiles); const activeContracts = creator.contracts.filter((contract) => currentVersion([contract]) != null); return <Card key={creator.id}><CardHeader><div className="flex items-start justify-between gap-4"><div><CardTitle className="flex items-center gap-2"><UsersIcon className="h-4 w-4 text-muted-foreground" />{creator.name}{creator.code ? <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">{creator.code}</span> : null}</CardTitle><CardDescription>{creator.company_name ?? creator.email ?? "Fără date de contact"}{creator.user ? ` · cont: ${creator.user.email}` : ""}</CardDescription></div><DiagnosticsBadge diagnostics={creator.diagnostics} /></div></CardHeader><CardContent className="space-y-4">{creator.diagnostics.length > 0 ? <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><ul className="list-disc space-y-0.5 pl-4">{creator.diagnostics.map((issue) => <li key={issue}>{DIAGNOSTIC_LABELS[issue] ?? issue}</li>)}</ul></div> : null}<div className="grid gap-3 sm:grid-cols-2"><ProfileBlock icon={ScaleIcon} title="Cotă titular" value={activeContracts.length ? `${activeContracts.length} filme active` : "Lipsește cota"} detail={activeContracts.slice(0, 2).map((item) => `${item.content_title} · ${item.share_percent}%`).join("; ") || "Nu ai setat încă procentul lui pe niciun film."} /><ProfileBlock icon={LandmarkIcon} title="Fiscal" value={fiscal ? `${fiscal.person_type} · ${vatStatusLabel(fiscal.vat_status, fiscal.vat_deductible)}` : "Lipsește profilul"} detail={fiscal ? `${fiscal.tax_residency} · reținere ${fiscal.withholding_enabled ? `${fiscal.withholding_rate}%` : "nu"} · ${fiscal.payment_currency}` : "Calculul net nu poate fi finalizat."} /></div><div className="flex flex-wrap gap-2 border-t pt-4"><Button size="sm" variant="outline" onClick={() => onOpen("contract", creator.id)}><PlusIcon className="h-3.5 w-3.5" />Cotă / contract</Button><Button size="sm" variant="outline" onClick={() => onOpen("fiscal", creator.id)}><PlusIcon className="h-3.5 w-3.5" />Profil fiscal</Button></div></CardContent></Card>; })}{data?.creators.length === 0 ? <Card className="xl:col-span-2"><CardContent className="py-16 text-center text-sm text-muted-foreground">Niciun titular încă. Apasă „Titular nou” ca să configurezi primul.</CardContent></Card> : null}</div>
   </div>;
 }
 function DiagnosticsBadge({ diagnostics }: { diagnostics: string[] }) {
@@ -354,13 +387,23 @@ function ConfigurationDialog({ type, creatorId, profiles, saving, onClose, onSav
     const fiscal = creator ? currentVersion(creator.fiscal_profiles) : null;
     const settings = profiles?.settings[0];
     setForm(type === "contract"
-      ? { content_creator_id: creatorId ?? "", content_id: "", share_percent: 50, territories: "", effective_from: isoDate(new Date()), effective_until: "", contract_reference: "", notes: "" }
+      ? { content_creator_id: creatorId ?? "", content_id: "", share_percent: 50, territories: "", exploitation_models: [], effective_from: isoDate(new Date()), effective_until: "", contract_reference: "", notes: "" }
       : type === "fiscal"
-        ? { content_creator_id: creatorId ?? "", person_type: fiscal?.person_type ?? "PF", tax_residency: fiscal?.tax_residency ?? "MD", is_vat_registered: fiscal?.is_vat_registered ?? false, vat_rate: fiscal?.vat_rate ?? 20, withholding_enabled: fiscal?.withholding_enabled ?? true, withholding_rate: fiscal?.withholding_rate ?? 12, tax_identifier: fiscal?.tax_identifier ?? "", iban: fiscal?.iban ?? "", payment_currency: fiscal?.payment_currency ?? "MDL", effective_from: isoDate(new Date()), effective_until: "" }
-        : { domestic_country_code: settings?.domestic_country_code ?? "MD", domestic_vat_rate: settings?.domestic_vat_rate ?? 20, effective_from: isoDate(new Date()) });
+        ? { content_creator_id: creatorId ?? "", fiscalStatus: fiscalStatusValue(fiscal), withholding_enabled: fiscal?.withholding_enabled ?? false, withholding_rate: fiscal?.withholding_enabled ? fiscal.withholding_rate : "", tax_identifier: fiscal?.tax_identifier ?? "", iban: fiscal?.iban ?? "", payment_currency: fiscal?.payment_currency ?? "MDL", min_payout_amount: fiscal?.min_payout_amount ?? "", effective_from: isoDate(new Date()), effective_until: "" }
+        : { domestic_country_code: settings?.domestic_country_code ?? "MD", domestic_vat_rate: settings?.domestic_vat_rate ?? 20, min_payout_amount: settings?.min_payout_amount ?? 1000, bonus_in_vat_base: settings?.bonus_in_vat_base ?? false, unknown_country_regime: settings?.unknown_country_regime ?? "export", wallet_spend_order: profiles?.wallet_spend_order ?? "bonus_first", effective_from: isoDate(new Date()) });
   }, [creatorId, profiles, type]);
   const title = type === "contract" ? "Cotă nouă pentru titular" : type === "fiscal" ? "Profil fiscal nou" : "Regulă fiscală nouă";
-  const submit = async () => { const payload: Record<string, unknown> = { ...form }; if (type === "contract") payload.territories = String(form.territories || "").split(",").map((v) => v.trim().toUpperCase()).filter(Boolean); Object.keys(payload).forEach((key) => { if (payload[key] === "") payload[key] = null; }); await onSave(payload); };
+  const submit = async () => {
+    const payload: Record<string, unknown> = { ...form };
+    if (type === "contract") payload.territories = String(form.territories || "").split(",").map((v) => v.trim().toUpperCase()).filter(Boolean);
+    if (type === "fiscal") {
+      delete payload.fiscalStatus;
+      Object.assign(payload, fiscalStatusPayload(form.fiscalStatus as FiscalStatusValue));
+      if (!form.withholding_enabled) payload.withholding_rate = 0;
+    }
+    Object.keys(payload).forEach((key) => { if (payload[key] === "") payload[key] = null; });
+    await onSave(payload);
+  };
   return <Modal isOpen={type !== null} onClose={onClose} title={title} footer={<><Button variant="outline" onClick={onClose} disabled={saving}>Anulează</Button><Button onClick={() => void submit()} disabled={saving}>{saving ? <LoaderCircleIcon className="h-4 w-4 animate-spin" /> : <CheckCircle2Icon className="h-4 w-4" />}Salvează versiunea</Button></>}>
     <div className="space-y-4">
       <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs leading-5 text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
@@ -369,9 +412,9 @@ function ConfigurationDialog({ type, creatorId, profiles, saving, onClose, onSav
           : "Versiunile sunt append-only: versiunea curentă se încheie automat cu o zi înainte, iar tranzacțiile deja calculate nu se modifică."}
       </div>
       {type !== "settings" ? <Field label="Titular"><select className={cn(selectClass, "w-full")} value={form.content_creator_id ?? ""} onChange={(e) => setForm({ ...form, content_creator_id: Number(e.target.value) })}><option value="">Selectează titularul</option>{profiles?.creators.map((creator) => <option key={creator.id} value={creator.id}>{creator.name}</option>)}</select></Field> : null}
-      {type === "contract" ? <><Field label="Film"><select className={cn(selectClass, "w-full")} value={form.content_id ?? ""} onChange={(e) => setForm({ ...form, content_id: Number(e.target.value) })}><option value="">Selectează filmul</option>{profiles?.contents.map((content) => <option key={content.id} value={content.id}>{content.title}</option>)}</select></Field><div className="grid grid-cols-2 gap-4"><Field label="Cota titularului (%)"><Input type="number" min="0.01" max="100" step="0.01" value={form.share_percent ?? ""} onChange={(e) => setForm({ ...form, share_percent: Number(e.target.value) })} /></Field><Field label="Teritorii (coduri ISO)"><Input placeholder="MD, RO, DE — gol = toate" value={form.territories ?? ""} onChange={(e) => setForm({ ...form, territories: e.target.value })} /></Field></div><Field label="Referință contract (opțional)"><Input placeholder="ex: Contract nr. 12/2026" value={form.contract_reference ?? ""} onChange={(e) => setForm({ ...form, contract_reference: e.target.value })} /></Field></> : null}
-      {type === "fiscal" ? <><div className="grid grid-cols-2 gap-4"><Field label="Tip persoană"><select className={cn(selectClass, "w-full")} value={form.person_type ?? "PF"} onChange={(e) => setForm({ ...form, person_type: e.target.value })}><option>PF</option><option>PJ</option></select></Field><Field label="Rezidență fiscală"><Input maxLength={2} value={form.tax_residency ?? "MD"} onChange={(e) => setForm({ ...form, tax_residency: e.target.value.toUpperCase() })} /></Field></div><div className="grid grid-cols-2 gap-4"><ToggleField label="Plătitor TVA" checked={!!form.is_vat_registered} onChange={(value) => setForm({ ...form, is_vat_registered: value })} /><Field label="Cota TVA (%)"><Input type="number" min="0" max="100" step="0.01" disabled={!form.is_vat_registered} value={form.vat_rate ?? 0} onChange={(e) => setForm({ ...form, vat_rate: Number(e.target.value) })} /></Field><ToggleField label="Reținere la sursă" checked={!!form.withholding_enabled} onChange={(value) => setForm({ ...form, withholding_enabled: value })} /><Field label="Procent reținere (%)"><Input type="number" min="0" max="100" step="0.01" disabled={!form.withholding_enabled} value={form.withholding_rate ?? 0} onChange={(e) => setForm({ ...form, withholding_rate: Number(e.target.value) })} /></Field></div><Field label="IDNO / IDNP"><Input value={form.tax_identifier ?? ""} onChange={(e) => setForm({ ...form, tax_identifier: e.target.value })} /></Field><Field label="IBAN"><Input className="font-mono" value={form.iban ?? ""} onChange={(e) => setForm({ ...form, iban: e.target.value.toUpperCase() })} /></Field><Field label="Moneda de plată"><Input maxLength={3} value={form.payment_currency ?? "MDL"} onChange={(e) => setForm({ ...form, payment_currency: e.target.value.toUpperCase() })} /></Field></> : null}
-      {type === "settings" ? <div className="grid grid-cols-2 gap-4"><Field label="Țara pieței locale"><Input maxLength={2} value={form.domestic_country_code ?? "MD"} onChange={(e) => setForm({ ...form, domestic_country_code: e.target.value.toUpperCase() })} /></Field><Field label="TVA inclus (%)"><Input type="number" min="0" max="100" step="0.01" value={form.domestic_vat_rate ?? 20} onChange={(e) => setForm({ ...form, domestic_vat_rate: Number(e.target.value) })} /></Field></div> : null}
+      {type === "contract" ? <><Field label="Film"><select className={cn(selectClass, "w-full")} value={form.content_id ?? ""} onChange={(e) => setForm({ ...form, content_id: Number(e.target.value) })}><option value="">Selectează filmul</option>{profiles?.contents.map((content) => <option key={content.id} value={content.id}>{content.title}</option>)}</select></Field><div className="grid grid-cols-2 gap-4"><Field label="Cota titularului (%)"><Input type="number" min="0.01" max="100" step="0.01" value={form.share_percent ?? ""} onChange={(e) => setForm({ ...form, share_percent: Number(e.target.value) })} /></Field><Field label="Teritorii (coduri ISO)"><Input placeholder="MD, RO, DE — gol = toate" value={form.territories ?? ""} onChange={(e) => setForm({ ...form, territories: e.target.value })} /></Field></div><Field label="Referință contract (opțional)"><Input placeholder="ex: Contract nr. 12/2026" value={form.contract_reference ?? ""} onChange={(e) => setForm({ ...form, contract_reference: e.target.value })} /></Field><ExploitationModelsField value={form.exploitation_models ?? []} onChange={(value) => setForm({ ...form, exploitation_models: value })} /></> : null}
+      {type === "fiscal" && form.fiscalStatus ? <><FiscalStatusFields value={form.fiscalStatus} onChange={(value) => setForm({ ...form, fiscalStatus: value })} /><WithholdingFields enabled={!!form.withholding_enabled} rate={form.withholding_rate ?? ""} personType={form.fiscalStatus.person_type} onChange={(enabled, rate) => setForm({ ...form, withholding_enabled: enabled, withholding_rate: rate })} /><Field label="IDNO / IDNP"><Input value={form.tax_identifier ?? ""} onChange={(e) => setForm({ ...form, tax_identifier: e.target.value })} /></Field><Field label="IBAN"><Input className="font-mono" value={form.iban ?? ""} onChange={(e) => setForm({ ...form, iban: e.target.value.toUpperCase() })} /></Field><div className="grid grid-cols-2 gap-4"><Field label="Moneda de plată"><Input maxLength={3} value={form.payment_currency ?? "MDL"} onChange={(e) => setForm({ ...form, payment_currency: e.target.value.toUpperCase() })} /></Field><Field label="Prag minim de plată (MDL)"><Input type="number" min="0" step="1" placeholder="gol = pragul general (1.000)" value={form.min_payout_amount ?? ""} onChange={(e) => setForm({ ...form, min_payout_amount: e.target.value })} /></Field></div></> : null}
+      {type === "settings" ? <><div className="grid grid-cols-2 gap-4"><Field label="Țara pieței locale"><Input maxLength={2} value={form.domestic_country_code ?? "MD"} onChange={(e) => setForm({ ...form, domestic_country_code: e.target.value.toUpperCase() })} /></Field><Field label="TVA inclus (%)"><Input type="number" min="0" max="100" step="0.01" value={form.domestic_vat_rate ?? 20} onChange={(e) => setForm({ ...form, domestic_vat_rate: Number(e.target.value) })} /></Field><Field label="Prag minim de plată implicit (MDL)"><Input type="number" min="0" step="1" value={form.min_payout_amount ?? 1000} onChange={(e) => setForm({ ...form, min_payout_amount: Number(e.target.value) })} /></Field><Field label="Țară de livrare necunoscută"><select className={cn(selectClass, "w-full")} value={form.unknown_country_regime ?? "export"} onChange={(e) => setForm({ ...form, unknown_country_regime: e.target.value })}><option value="export">Export (TVA 0%)</option><option value="domestic">Vânzare în RM (TVA inclusă)</option><option value="unvalidated">Nevalidat până la clarificare</option></select></Field></div><Field label="Ordinea de consum a creditelor la cumpărare"><select className={cn(selectClass, "w-full")} value={form.wallet_spend_order ?? "bonus_first"} onChange={(e) => setForm({ ...form, wallet_spend_order: e.target.value })}><option value="bonus_first">Întâi bonusul, apoi banii (ca până acum)</option><option value="money_first">Întâi banii, apoi bonusul</option></select></Field><ToggleField label="Bonusul promoțional intră în baza TVA" checked={!!form.bonus_in_vat_base} onChange={(value) => setForm({ ...form, bonus_in_vat_base: value })} /><p className="text-xs leading-5 text-muted-foreground">Ultimele două reguli așteaptă confirmarea contabilității (§17 A și întrebarea despre țara necunoscută). Schimbarea lor se aplică vânzărilor de la data aleasă.</p></> : null}
       <div className="grid grid-cols-2 gap-4"><Field label="Valabil de la"><Input type="date" value={form.effective_from ?? ""} onChange={(e) => setForm({ ...form, effective_from: e.target.value })} /></Field>{type !== "settings" ? <Field label="Valabil până la (opțional)"><Input type="date" value={form.effective_until ?? ""} onChange={(e) => setForm({ ...form, effective_until: e.target.value })} /></Field> : null}</div>
     </div>
   </Modal>;
@@ -381,9 +424,9 @@ function OnboardHolderDialog({ open, profiles, saving, onClose, onSave }: { open
   const [form, setForm] = React.useState({
     name: "", company_name: "", email: "", user_id: "", invite_email: "", invite_name: "",
     content_ids: [] as number[], share_percent: 50, territories: "", contract_reference: "",
-    person_type: "PF" as "PF" | "PJ", tax_residency: "MD", is_vat_registered: false, vat_rate: 20,
-    withholding_enabled: true, withholding_rate: 12, tax_identifier: "", iban: "", payment_currency: "MDL",
-    effective_from: isoDate(new Date()),
+    fiscalStatus: fiscalStatusValue(null), exploitation_models: [] as string[],
+    withholding_enabled: false, withholding_rate: "" as string | number, tax_identifier: "", iban: "", payment_currency: "MDL",
+    min_payout_amount: "", effective_from: isoDate(new Date()),
   });
 
   React.useEffect(() => {
@@ -392,9 +435,9 @@ function OnboardHolderDialog({ open, profiles, saving, onClose, onSave }: { open
     setForm({
       name: "", company_name: "", email: "", user_id: "", invite_email: "", invite_name: "",
       content_ids: [], share_percent: 50, territories: "", contract_reference: "",
-      person_type: "PF", tax_residency: "MD", is_vat_registered: false, vat_rate: 20,
-      withholding_enabled: true, withholding_rate: 12, tax_identifier: "", iban: "", payment_currency: "MDL",
-      effective_from: isoDate(new Date()),
+      fiscalStatus: fiscalStatusValue(null), exploitation_models: [],
+      withholding_enabled: false, withholding_rate: "", tax_identifier: "", iban: "", payment_currency: "MDL",
+      min_payout_amount: "", effective_from: isoDate(new Date()),
     });
   }, [open]);
 
@@ -412,11 +455,12 @@ function OnboardHolderDialog({ open, profiles, saving, onClose, onSave }: { open
         territories: form.territories.split(",").map((v) => v.trim().toUpperCase()).filter(Boolean),
         effective_from: form.effective_from,
         contract_reference: form.contract_reference || null,
+        exploitation_models: form.exploitation_models,
       },
       fiscal: {
-        person_type: form.person_type, tax_residency: form.tax_residency.toUpperCase(),
-        is_vat_registered: form.is_vat_registered, vat_rate: form.vat_rate,
-        withholding_enabled: form.withholding_enabled, withholding_rate: form.withholding_rate,
+        ...fiscalStatusPayload(form.fiscalStatus),
+        withholding_enabled: form.withholding_enabled, withholding_rate: form.withholding_enabled ? Number(form.withholding_rate || 0) : 0,
+        min_payout_amount: form.min_payout_amount === "" ? null : Number(form.min_payout_amount),
         tax_identifier: form.tax_identifier || null, iban: form.iban || null,
         payment_currency: form.payment_currency.toUpperCase(), effective_from: form.effective_from,
       },
@@ -426,7 +470,7 @@ function OnboardHolderDialog({ open, profiles, saving, onClose, onSave }: { open
     await onSave(payload);
   };
 
-  const canSubmit = form.name.trim() !== "" && form.content_ids.length > 0
+  const canSubmit = form.name.trim() !== "" && form.content_ids.length > 0 && form.fiscalStatus.person_type !== ""
     && (userMode === "existing" ? form.user_id !== "" : form.invite_email.trim() !== "");
 
   return <Modal isOpen={open} onClose={onClose} title="Titular nou" footer={<><Button variant="outline" onClick={onClose} disabled={saving}>Anulează</Button><Button onClick={() => void submit()} disabled={saving || !canSubmit}>{saving ? <LoaderCircleIcon className="h-4 w-4 animate-spin" /> : <CheckCircle2Icon className="h-4 w-4" />}Creează titularul</Button></>}>
@@ -477,26 +521,27 @@ function OnboardHolderDialog({ open, profiles, saving, onClose, onSave }: { open
       </div>
       <Field label="Referință contract (opțional)"><Input value={form.contract_reference} onChange={(e) => setForm({ ...form, contract_reference: e.target.value })} /></Field>
 
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="Tip persoană"><select className={cn(selectClass, "w-full")} value={form.person_type} onChange={(e) => setForm({ ...form, person_type: e.target.value as "PF" | "PJ" })}><option>PF</option><option>PJ</option></select></Field>
-        <Field label="Rezidență fiscală"><Input maxLength={2} value={form.tax_residency} onChange={(e) => setForm({ ...form, tax_residency: e.target.value.toUpperCase() })} /></Field>
-      </div>
-      <div className="grid grid-cols-2 gap-4">
-        <ToggleField label="Plătitor TVA" checked={form.is_vat_registered} onChange={(value) => setForm({ ...form, is_vat_registered: value })} />
-        <Field label="Cota TVA (%)"><Input type="number" min="0" max="100" step="0.01" disabled={!form.is_vat_registered} value={form.vat_rate} onChange={(e) => setForm({ ...form, vat_rate: Number(e.target.value) })} /></Field>
-        <ToggleField label="Reținere la sursă" checked={form.withholding_enabled} onChange={(value) => setForm({ ...form, withholding_enabled: value })} />
-        <Field label="Procent reținere (%)"><Input type="number" min="0" max="100" step="0.01" disabled={!form.withholding_enabled} value={form.withholding_rate} onChange={(e) => setForm({ ...form, withholding_rate: Number(e.target.value) })} /></Field>
-      </div>
+      <ExploitationModelsField value={form.exploitation_models} onChange={(value) => setForm({ ...form, exploitation_models: value })} />
+      <FiscalStatusFields value={form.fiscalStatus} onChange={(value) => setForm({ ...form, fiscalStatus: value })} />
+      <WithholdingFields enabled={form.withholding_enabled} rate={form.withholding_rate} personType={form.fiscalStatus.person_type} onChange={(enabled, rate) => setForm({ ...form, withholding_enabled: enabled, withholding_rate: rate })} />
       <div className="grid grid-cols-2 gap-4">
         <Field label="IDNO / IDNP"><Input value={form.tax_identifier} onChange={(e) => setForm({ ...form, tax_identifier: e.target.value })} /></Field>
         <Field label="IBAN"><Input className="font-mono" value={form.iban} onChange={(e) => setForm({ ...form, iban: e.target.value.toUpperCase() })} /></Field>
       </div>
       <div className="grid grid-cols-2 gap-4">
         <Field label="Moneda de plată"><Input maxLength={3} value={form.payment_currency} onChange={(e) => setForm({ ...form, payment_currency: e.target.value.toUpperCase() })} /></Field>
-        <Field label="Valabil de la"><Input type="date" value={form.effective_from} onChange={(e) => setForm({ ...form, effective_from: e.target.value })} /></Field>
+        <Field label="Prag minim de plată (MDL)"><Input type="number" min="0" step="1" placeholder="gol = 1.000" value={form.min_payout_amount} onChange={(e) => setForm({ ...form, min_payout_amount: e.target.value })} /></Field>
       </div>
+      <Field label="Valabil de la"><Input type="date" value={form.effective_from} onChange={(e) => setForm({ ...form, effective_from: e.target.value })} /></Field>
     </div>
   </Modal>;
 }
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="block space-y-1.5"><span className="text-xs font-medium text-muted-foreground">{label}</span>{children}</label>; }
 function ToggleField({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) { return <label className="flex h-16 cursor-pointer items-center justify-between rounded-lg border px-3"><span className="text-sm">{label}</span><button type="button" onClick={() => onChange(!checked)} className={cn("relative h-6 w-11 rounded-full transition-colors", checked ? "bg-primary" : "bg-muted-foreground/30")}><span className={cn("absolute top-1 h-4 w-4 rounded-full bg-white transition-all", checked ? "left-6" : "left-1")} /></button></label>; }
+
+function ExploitationModelsField({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
+  return <div className="space-y-1.5"><span className="text-xs font-medium text-muted-foreground">Modele de exploatare autorizate în contract</span><div className="flex flex-wrap gap-2">{EXPLOITATION_MODELS.map((model) => { const on = value.includes(model.code); return <button key={model.code} type="button" onClick={() => onChange(on ? value.filter((code) => code !== model.code) : [...value, model.code])} className={cn("rounded-full border px-3 py-1 text-xs", on ? "border-primary bg-primary/10 text-primary" : "text-muted-foreground")}>{model.label}</button>; })}</div></div>;
+}
+function WithholdingFields({ enabled, rate, personType, onChange }: { enabled: boolean; rate: string | number; personType: string; onChange: (enabled: boolean, rate: string | number) => void }) {
+  return <div className="grid grid-cols-2 gap-4"><ToggleField label="Impozit reținut la sursă" checked={enabled} onChange={(value) => onChange(value, value ? rate : "")} /><Field label="Cota impozitului reținut (%)"><Input type="number" min="0" max="100" step="0.01" disabled={!enabled} placeholder={personType === "PF" ? "PF rezidentă: de regulă 12" : ""} value={rate} onChange={(e) => onChange(enabled, e.target.value)} /></Field></div>;
+}

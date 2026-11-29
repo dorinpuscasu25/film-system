@@ -89,9 +89,14 @@ class BackupSettings
         return filled(config('backups.encryption_passphrase'));
     }
 
+    /**
+     * Backups are always encrypted once BACKUP_ENCRYPTION_PASSPHRASE is set:
+     * a database dump holds every customer's personal data, so the admin
+     * toggle can no longer switch encryption off.
+     */
     public function encryptionActive(): bool
     {
-        return $this->all()['encryption']['enabled'] && $this->encryptionAvailable();
+        return $this->encryptionAvailable();
     }
 
     public function isDue(?Carbon $at = null): bool
@@ -203,5 +208,36 @@ class BackupSettings
     protected function clamp(mixed $value, int $min, int $max): int
     {
         return max($min, min($max, (int) $value));
+    }
+
+    /**
+     * Rejects rclone options that run programs or read files on the server.
+     *
+     * The config is pasted in the admin and rclone runs as the app user, so an
+     * option such as sftp's `ssh = <command>` or `password_command` would turn
+     * "edit backup settings" into remote code execution.
+     */
+    public static function unsafeRcloneConfigReason(string $config): ?string
+    {
+        foreach (preg_split('/\R/', $config) ?: [] as $line) {
+            $line = trim($line);
+
+            if ($line === '' || str_starts_with($line, '#') || str_starts_with($line, ';') || str_starts_with($line, '[')) {
+                continue;
+            }
+
+            [$key, $value] = array_map('trim', array_pad(explode('=', $line, 2), 2, ''));
+            $key = strtolower(str_replace('-', '_', $key));
+
+            if ($key === 'ssh' || str_contains($key, 'command') || str_ends_with($key, '_file') || str_ends_with($key, '_path')) {
+                return "Opțiunea rclone „{$key}” nu este permisă: poate rula comenzi sau citi fișiere de pe server.";
+            }
+
+            if ($key === 'type' && in_array(strtolower($value), ['local', 'alias', 'union', 'combine', 'memory'], true)) {
+                return "Tipul de remote rclone „{$value}” nu este permis.";
+            }
+        }
+
+        return null;
     }
 }

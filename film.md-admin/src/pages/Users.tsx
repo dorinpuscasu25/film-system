@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { BadgeCheckIcon, EditIcon, MailIcon, PlusIcon, WalletIcon } from "lucide-react";
+import { BadgeCheckIcon, EditIcon, MailIcon, PlusIcon, TrashIcon, WalletIcon } from "lucide-react";
 import { DataTable } from "../components/shared/DataTable";
 import { Badge } from "../components/shared/Badge";
 import { Modal } from "../components/shared/Modal";
@@ -59,7 +59,8 @@ function formatMoney(amount: number, currency = "MDL") {
 }
 
 export function Users() {
-  const { can } = useAdmin();
+  const { can, currentUser } = useAdmin();
+  const [deletingUserId, setDeletingUserId] = useState<number | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invitations, setInvitations] = useState<AdminInvitation[]>([]);
   const [roles, setRoles] = useState<AdminRole[]>([]);
@@ -276,6 +277,20 @@ export function Users() {
                 <EditIcon className="h-4 w-4" />
               </Button>
             ) : null}
+            {can("users.delete") && currentUser?.id !== user.id ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={deletingUserId === user.id}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void handleDeleteUser(user);
+                }}
+                title="Șterge utilizatorul"
+              >
+                <TrashIcon className="h-4 w-4 text-red-500" />
+              </Button>
+            ) : null}
           </div>
         ) : null,
     },
@@ -331,6 +346,35 @@ export function Users() {
       setError(submitError instanceof Error ? submitError.message : "Nu am putut actualiza utilizatorul.");
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function handleDeleteUser(user: AdminUser) {
+    const typed = window.prompt(
+      `Ștergi definitiv contul ${user.email}?\n\n` +
+        "Datele personale, profilurile, sesiunile și accesul se șterg imediat, iar soldul rămas se anulează. " +
+        "Tranzacțiile și plățile rămân anonimizate pentru contabilitate. Acțiunea nu poate fi anulată.\n\n" +
+        "Scrie adresa de email pentru confirmare:",
+    );
+    if (typed === null) return;
+    if (typed.trim().toLowerCase() !== user.email.toLowerCase()) {
+      setError("Adresa introdusă nu coincide. Contul nu a fost șters.");
+      return;
+    }
+
+    setDeletingUserId(user.id);
+    setError(null);
+    setSuccessMessage(null);
+    setInviteResultUrl(null);
+
+    try {
+      await adminApi.deleteUser(user.id);
+      setUsers((current) => current.filter((item) => item.id !== user.id));
+      setSuccessMessage(`Contul ${user.email} a fost șters.`);
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Nu am putut șterge utilizatorul.");
+    } finally {
+      setDeletingUserId(null);
     }
   }
 

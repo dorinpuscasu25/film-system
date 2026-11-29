@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\FiscalStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,16 +12,21 @@ use Illuminate\Support\Facades\DB;
 
 #[Fillable([
     'user_id',
+    'code',
     'name',
     'email',
     'company_name',
     'person_type',
+    'tax_residency',
     'idno',
     'legal_address',
     'iban',
     'bank_name',
     'bank_swift',
     'is_vat_payer',
+    'vat_status',
+    'vat_deductible',
+    'invoice_vat_rate',
     'vat_code',
     'contact_person',
     'phone',
@@ -36,6 +42,23 @@ use Illuminate\Support\Facades\DB;
 class ContentCreator extends Model
 {
     public const PERSON_TYPES = ['PF', 'PJ'];
+
+    protected static function booted(): void
+    {
+        // vat_status is the source of truth; is_vat_payer follows it for the screens that still read it.
+        static::saving(function (ContentCreator $holder): void {
+            if ($holder->vat_status === null && $holder->isDirty('is_vat_payer') && $holder->is_vat_payer) {
+                $holder->vat_status = FiscalStatus::PAYER;
+            }
+            $holder->is_vat_payer = $holder->vat_status === FiscalStatus::PAYER;
+        });
+        // A readable titular ID for reports (T0001), from the row id.
+        static::created(function (ContentCreator $holder): void {
+            if ($holder->code === null) {
+                $holder->forceFill(['code' => sprintf('T%04d', $holder->id)])->saveQuietly();
+            }
+        });
+    }
 
     /** Gives a title this holder (or none), replacing whichever holder it had. */
     public static function assignTitle(int $contentId, ?int $holderId): void
@@ -120,6 +143,8 @@ class ContentCreator extends Model
             'platform_fee_percent' => 'float',
             'is_active' => 'boolean',
             'is_vat_payer' => 'boolean',
+            'vat_deductible' => 'boolean',
+            'invoice_vat_rate' => 'float',
             'meta' => 'array',
         ];
     }

@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\PaymentRefund;
+use App\Models\PlatformSetting;
 use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
@@ -137,6 +139,59 @@ class WalletService
             'apple' => $funding['apple_amount'],
             'own' => $funding['own_amount'],
         ]);
+
+        return $transaction;
+    }
+
+    /**
+     * Gives a purchase back: the credits return to the very buckets (promo / App Store / own) and
+     * funding lots the purchase consumed, so their real-money valuation is kept. No new lot.
+     */
+    public function returnPurchase(
+        Wallet $wallet,
+        WalletTransaction $purchase,
+        ?string $description = null,
+        array $meta = [],
+        ?Model $reference = null,
+    ): WalletTransaction {
+        $purchaseMeta = $purchase->meta ?? [];
+        $total = round(abs((float) $purchase->amount), 2);
+        $hasSplit = array_key_exists('own_amount', $purchaseMeta) || array_key_exists('platform_amount', $purchaseMeta) || array_key_exists('apple_amount', $purchaseMeta);
+        $amounts = [
+            'platform' => $hasSplit ? round((float) ($purchaseMeta['platform_amount'] ?? 0), 2) : 0.0,
+            'apple' => $hasSplit ? round((float) ($purchaseMeta['apple_amount'] ?? 0), 2) : 0.0,
+            'own' => $hasSplit ? round((float) ($purchaseMeta['own_amount'] ?? 0), 2) : $total,
+        ];
+
+        $balances = $this->fundingBalances($wallet);
+        $newBalance = round((float) $wallet->balance_amount + $total, 2);
+        $wallet->forceFill([
+            'balance_amount' => $newBalance,
+            'meta' => [
+                ...($wallet->meta ?? []),
+                'platform_credit_balance' => round($balances['platform_credit_balance'] + $amounts['platform'], 2),
+                'apple_credit_balance' => round($balances['apple_credit_balance'] + $amounts['apple'], 2),
+                'own_credit_balance' => round($balances['own_credit_balance'] + $amounts['own'], 2),
+            ],
+        ])->save();
+
+        $transaction = $this->recordTransaction(
+            $wallet,
+            WalletTransaction::TYPE_REFUND,
+            $total,
+            $description,
+            [
+                ...$meta,
+                'purchase_transaction_id' => $purchase->id,
+                'platform_amount' => $amounts['platform'],
+                'apple_amount' => $amounts['apple'],
+                'own_amount' => $amounts['own'],
+                'funding_source' => $this->fundingSourceLabel($amounts['platform'], $amounts['apple'], $amounts['own']),
+            ],
+            $reference,
+            $newBalance,
+        );
+        $this->fundingLedger->release($purchase);
 
         return $transaction;
     }
@@ -279,7 +334,7 @@ class WalletService
     /** The top-up or pack a refund/clawback refers to (a card refund references its PaymentRefund). */
     private function fundingReference(?Model $reference): ?Model
     {
-        if ($reference instanceof \App\Models\PaymentRefund) {
+        if ($reference instanceof PaymentRefund) {
             return $reference->topUp ?? null;
         }
 
@@ -310,28 +365,46 @@ class WalletService
     }
 
     /**
-     * Consumption order: platform (free bonus) first, then Apple-sourced, then own (web top-up)
-     * last — spend the credit with the fewest strings attached before the credit that's most
-     * useful to keep around (own-sourced is what refunds pull from).
+     * Consumption order (question Î3 of the holder report, setting "wallet_spend_order"):
+     *  - bonus_first (default, as until now): platform bonus, then Apple-sourced, then own (web top-up);
+     *  - money_first: Apple-sourced, then own, then the bonus — the holder's film is paid with money first.
+     * Own-sourced credit stays last among money, as it is what refunds pull from.
      *
      * @return array{platform_amount: float, apple_amount: float, own_amount: float, platform_credit_balance_after: float, apple_credit_balance_after: float, own_credit_balance_after: float}
      */
     protected function allocateDebitFunding(Wallet $wallet, float $amount): array
     {
         $balances = $this->fundingBalances($wallet);
-        $platformAmount = min($amount, $balances['platform_credit_balance']);
-        $remaining = round($amount - $platformAmount, 2);
-        $appleAmount = min($remaining, $balances['apple_credit_balance']);
-        $ownAmount = round($remaining - $appleAmount, 2);
+        $keys = ['platform' => 'platform_credit_balance', 'apple' => 'apple_credit_balance', 'own' => 'own_credit_balance'];
+        $taken = ['platform' => 0.0, 'apple' => 0.0, 'own' => 0.0];
+        $remaining = round($amount, 2);
+
+        foreach (self::spendOrder() as $source) {
+            $take = min($remaining, max(0, $balances[$keys[$source]]));
+            $taken[$source] = round($take, 2);
+            $remaining = round($remaining - $take, 2);
+        }
+        // Own credit absorbs whatever is left, as before (the debit was already checked against the balance).
+        if ($remaining > 0) {
+            $taken['own'] = round($taken['own'] + $remaining, 2);
+        }
 
         return [
-            'platform_amount' => round($platformAmount, 2),
-            'apple_amount' => round($appleAmount, 2),
-            'own_amount' => round($ownAmount, 2),
-            'platform_credit_balance_after' => round($balances['platform_credit_balance'] - $platformAmount, 2),
-            'apple_credit_balance_after' => round($balances['apple_credit_balance'] - $appleAmount, 2),
-            'own_credit_balance_after' => round(max(0, $balances['own_credit_balance'] - $ownAmount), 2),
+            'platform_amount' => $taken['platform'],
+            'apple_amount' => $taken['apple'],
+            'own_amount' => $taken['own'],
+            'platform_credit_balance_after' => round($balances['platform_credit_balance'] - $taken['platform'], 2),
+            'apple_credit_balance_after' => round($balances['apple_credit_balance'] - $taken['apple'], 2),
+            'own_credit_balance_after' => round(max(0, $balances['own_credit_balance'] - $taken['own']), 2),
         ];
+    }
+
+    /** @return array<int, string> sources in the order a purchase consumes them */
+    public static function spendOrder(): array
+    {
+        return PlatformSetting::getValue('wallet_spend_order', 'bonus_first') === 'money_first'
+            ? ['apple', 'own', 'platform']
+            : ['platform', 'apple', 'own'];
     }
 
     /**

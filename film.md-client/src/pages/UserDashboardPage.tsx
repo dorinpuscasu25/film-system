@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { walletTransactionTitle } from '../lib/paymentChannel';
 import { motion } from "framer-motion";
 import { FilmIcon, HeartIcon, HistoryIcon, PlayIcon, WalletIcon } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -491,13 +492,7 @@ export function UserDashboardPage() {
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
                               <p className="font-medium text-white">
-                                {transaction.description || (
-                                  transaction.type === "welcome_bonus"
-                                    ? t("dashboard.welcome_credit")
-                                    : transaction.type === "topup" || transaction.type === "top_up"
-                                      ? t("dashboard.wallet_topup")
-                                      : t("dashboard.purchase")
-                                )}
+                                {walletTransactionTitle(t, transaction)}
                               </p>
                               {transactionStatusLabel(transaction.status) ? (
                                 <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${transactionStatusClass(transaction.status)}`}>

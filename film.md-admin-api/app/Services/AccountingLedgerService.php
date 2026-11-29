@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Models\AppleIapTransaction;
 use App\Models\PaymentRefund;
 use App\Models\PaymentTopUp;
+use App\Support\PaymentChannel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -23,10 +25,12 @@ class AccountingLedgerService
     {
         $direction = (string) Arr::get($filters, 'direction', 'all');
         $status = (string) Arr::get($filters, 'status', 'accounted');
+        $channel = trim((string) Arr::get($filters, 'channel', ''));
+        $bankChannels = $channel !== PaymentChannel::APP_STORE;
 
         $items = collect();
 
-        if ($direction !== 'outflow' && $status !== PaymentRefund::STATUS_SUCCEEDED) {
+        if ($bankChannels && $direction !== 'outflow' && $status !== PaymentRefund::STATUS_SUCCEEDED) {
             $items = $items->merge(
                 $this->topUpQuery($filters)
                     ->get()
@@ -34,7 +38,7 @@ class AccountingLedgerService
             );
         }
 
-        if ($direction !== 'inflow' && ! in_array($status, [
+        if ($bankChannels && $direction !== 'inflow' && ! in_array($status, [
             PaymentTopUp::STATUS_PAID,
             PaymentTopUp::STATUS_REFUNDED,
             PaymentTopUp::STATUS_PENDING,
@@ -47,6 +51,10 @@ class AccountingLedgerService
                     ->get()
                     ->map(fn (PaymentRefund $refund): array => $this->refundRow($refund)),
             );
+        }
+
+        if (($channel === '' || $channel === PaymentChannel::APP_STORE) && $this->appStoreApplies($filters, $status)) {
+            $items = $items->merge($this->appStoreRows($filters, $direction));
         }
 
         $items = $items
@@ -72,6 +80,7 @@ class AccountingLedgerService
 
         $this->applyDateFilters($query, $filters, 'COALESCE(credited_at, created_at)');
         $this->applyTopUpBillingFilters($query, $filters);
+        $this->applyChannelFilter($query, $filters);
         $this->applyTopUpStatusFilter($query, (string) Arr::get($filters, 'status', 'accounted'));
         $this->applyTopUpSearch($query, trim((string) Arr::get($filters, 'search', '')));
 
@@ -90,6 +99,10 @@ class AccountingLedgerService
 
         $this->applyDateFilters($query, $filters, 'COALESCE(processed_at, created_at)');
         $this->applyRefundBillingFilters($query, $filters);
+        $channel = trim((string) Arr::get($filters, 'channel', ''));
+        if ($channel !== '') {
+            $query->whereHas('topUp', fn (Builder $topUpQuery) => $this->applyChannelFilter($topUpQuery, $filters));
+        }
         $this->applyRefundStatusFilter($query, (string) Arr::get($filters, 'status', 'accounted'));
         $this->applyRefundSearch($query, trim((string) Arr::get($filters, 'search', '')));
 
@@ -181,6 +194,134 @@ class AccountingLedgerService
                 $topUpQuery->where('billing_address->country_code', '!=', 'MD');
             }
         });
+    }
+
+    /** @param  array<string, mixed>  $filters */
+    protected function applyChannelFilter(Builder $query, array $filters): void
+    {
+        $channel = trim((string) Arr::get($filters, 'channel', ''));
+        if ($channel === '') {
+            return;
+        }
+
+        // Rows saved before the channel column existed are recognised by their provider.
+        $query->where(function (Builder $nested) use ($channel): void {
+            $nested->where('channel', $channel);
+
+            $legacyProvider = match ($channel) {
+                PaymentTopUp::CHANNEL_CARD_LEGACY => PaymentTopUp::PROVIDER_PAY_FILMOTECA,
+                PaymentTopUp::CHANNEL_MIA => PaymentTopUp::PROVIDER_MIA,
+                PaymentTopUp::CHANNEL_CARD => PaymentTopUp::PROVIDER_CYBERSOURCE,
+                default => null,
+            };
+
+            if ($legacyProvider !== null) {
+                $nested->orWhere(fn (Builder $old) => $old->whereNull('channel')->where('provider', $legacyProvider));
+            }
+        });
+    }
+
+    /**
+     * App Store packs have no billing address; they are left out when the ledger is filtered by
+     * country / region / market, and when a bank-only status is asked for.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    protected function appStoreApplies(array $filters, string $status): bool
+    {
+        if (trim((string) Arr::get($filters, 'country_code', '')) !== ''
+            || trim((string) Arr::get($filters, 'administrative_area', '')) !== ''
+            || ! in_array((string) Arr::get($filters, 'market', 'all'), ['all', ''], true)) {
+            return false;
+        }
+
+        return in_array($status, ['accounted', 'all', PaymentTopUp::STATUS_PAID, PaymentTopUp::STATUS_REFUNDED, PaymentRefund::STATUS_SUCCEEDED], true);
+    }
+
+    /**
+     * App Store credit packs: an inflow when credited, an outflow when Apple refunded it.
+     * Amounts are the credits (1 credit = 1 MDL); what the customer paid Apple is in paid_amount.
+     * Only Production purchases are real money.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return Collection<int, array<string, mixed>>
+     */
+    protected function appStoreRows(array $filters, string $direction): Collection
+    {
+        $search = trim((string) Arr::get($filters, 'search', ''));
+        $from = $this->dateFilter($filters, 'from', true);
+        $to = $this->dateFilter($filters, 'to', false);
+
+        $transactions = AppleIapTransaction::query()
+            ->with('user')
+            ->whereIn('status', [AppleIapTransaction::STATUS_CREDITED, AppleIapTransaction::STATUS_REFUNDED])
+            ->whereNotNull('credited_at')
+            ->when($search !== '', function (Builder $query) use ($search): void {
+                $query->where(function (Builder $nested) use ($search): void {
+                    $nested->where('transaction_id', 'like', "%{$search}%")
+                        ->orWhereHas('user', fn (Builder $user) => $user->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%"));
+                });
+            })
+            ->get();
+
+        $inRange = fn ($at): bool => $at !== null && ($from === null || $at->gte($from)) && ($to === null || $at->lte($to));
+        $rows = collect();
+
+        foreach ($transactions as $transaction) {
+            $isReal = strcasecmp((string) $transaction->environment, 'Production') === 0;
+            $base = [
+                'source_type' => 'app_store',
+                'currency' => 'MDL',
+                'amount' => round((float) $transaction->credits_granted, 2),
+                'paid_amount' => $transaction->apple_price !== null ? round($transaction->apple_price / 1000, 2) : null,
+                'paid_currency' => $transaction->apple_currency,
+                'environment' => $transaction->environment,
+                'provider' => 'app_store',
+                'channel' => PaymentChannel::APP_STORE,
+                'channel_label' => PaymentChannel::label(PaymentChannel::APP_STORE),
+                'card_brand' => null,
+                'card_last4' => null,
+                'provider_order_id' => $transaction->transaction_id,
+                'provider_checkout_id' => $transaction->original_transaction_id,
+                'provider_rrn' => null,
+                'user' => ['id' => $transaction->user?->id, 'name' => $transaction->user?->name, 'email' => $transaction->user?->email],
+                'billing' => $this->emptyBilling(),
+            ];
+
+            if ($direction !== 'outflow' && $inRange($transaction->credited_at)) {
+                $rows->push([
+                    ...$base,
+                    'id' => 'appstore-'.$transaction->transaction_id,
+                    'source_id' => $transaction->transaction_id,
+                    'direction' => 'inflow',
+                    'direction_label' => 'Intrare',
+                    'status' => 'paid',
+                    'is_accounted' => $isReal,
+                    'signed_amount' => $isReal ? $base['amount'] : 0.0,
+                    'processed_at' => $transaction->credited_at?->toIso8601String(),
+                    'description' => 'Pachet credite App Store ('.$transaction->product_id.')',
+                ]);
+            }
+
+            if ($direction !== 'inflow' && $transaction->refunded_at !== null && $inRange($transaction->refunded_at)) {
+                $rows->push([
+                    ...$base,
+                    'id' => 'appstore-refund-'.$transaction->transaction_id,
+                    'source_id' => $transaction->transaction_id,
+                    'direction' => 'outflow',
+                    'direction_label' => 'Ieșire',
+                    'status' => PaymentRefund::STATUS_SUCCEEDED,
+                    'kind' => 'app_store_refund',
+                    'kind_label' => 'Rambursare Apple',
+                    'is_accounted' => $isReal,
+                    'signed_amount' => $isReal ? -$base['amount'] : 0.0,
+                    'processed_at' => $transaction->refunded_at?->toIso8601String(),
+                    'description' => $transaction->refund_reason ?: 'Rambursat de Apple',
+                ]);
+            }
+        }
+
+        return $rows;
     }
 
     protected function applyTopUpStatusFilter(Builder $query, string $status): void
@@ -278,6 +419,11 @@ class AccountingLedgerService
             'currency' => $topUp->currency,
             'processed_at' => ($topUp->credited_at ?? $topUp->created_at)?->toIso8601String(),
             'description' => $topUp->description ?: 'Suplinire cont Filmoteca.md',
+            'provider' => $topUp->provider,
+            'channel' => PaymentChannel::ofTopUp($topUp),
+            'channel_label' => PaymentChannel::label(PaymentChannel::ofTopUp($topUp), $topUp->card_brand, $topUp->card_last4),
+            'card_brand' => $topUp->card_brand,
+            'card_last4' => $topUp->card_last4,
             'provider_order_id' => $topUp->provider_order_id,
             'provider_checkout_id' => $topUp->provider_checkout_id,
             'provider_rrn' => $topUp->provider_rrn,
@@ -311,6 +457,18 @@ class AccountingLedgerService
             'currency' => $refund->currency,
             'processed_at' => ($refund->processed_at ?? $refund->created_at)?->toIso8601String(),
             'description' => $refund->reason,
+            'kind' => $refund->kind ?? PaymentRefund::KIND_REFUND,
+            'kind_label' => match ($refund->kind) {
+                PaymentRefund::KIND_MANUAL => 'Rambursare manuală',
+                PaymentRefund::KIND_CHARGEBACK => 'Chargeback',
+                default => 'Rambursare',
+            },
+            'external_reference' => $refund->external_reference,
+            'provider' => $refund->provider,
+            'channel' => $refund->topUp ? PaymentChannel::ofTopUp($refund->topUp) : null,
+            'channel_label' => $refund->topUp ? PaymentChannel::label(PaymentChannel::ofTopUp($refund->topUp), $refund->topUp->card_brand, $refund->topUp->card_last4) : null,
+            'card_brand' => $refund->topUp?->card_brand,
+            'card_last4' => $refund->topUp?->card_last4,
             'provider_order_id' => $refund->provider_order_id,
             'provider_checkout_id' => $refund->provider_checkout_id,
             'provider_rrn' => $refund->provider_rrn,
@@ -373,7 +531,27 @@ class AccountingLedgerService
         $grossInflow = (float) $accounted->where('direction', 'inflow')->sum('amount');
         $refunds = (float) $accounted->where('direction', 'outflow')->sum('amount');
 
+        $byChannel = $accounted
+            ->groupBy(fn (array $row): string => (string) ($row['channel'] ?? 'unknown'))
+            ->map(function (Collection $rows, string $channel): array {
+                $in = (float) $rows->where('direction', 'inflow')->sum('amount');
+                $out = (float) $rows->where('direction', 'outflow')->sum('amount');
+
+                return [
+                    'channel' => $channel,
+                    'label' => PaymentChannel::label($channel),
+                    'inflow' => round($in, 2),
+                    'outflow' => round($out, 2),
+                    'net' => round($in - $out, 2),
+                    'transactions' => $rows->count(),
+                ];
+            })
+            ->sortByDesc('inflow')
+            ->values()
+            ->all();
+
         return [
+            'by_channel' => $byChannel,
             'gross_inflow' => round($grossInflow, 2),
             'refunds' => round($refunds, 2),
             'net_inflow' => round($grossInflow - $refunds, 2),
@@ -414,6 +592,10 @@ class AccountingLedgerService
             ->all();
 
         return [
+            'channels' => collect([
+                PaymentTopUp::CHANNEL_CARD, PaymentTopUp::CHANNEL_APPLE_PAY, PaymentTopUp::CHANNEL_GOOGLE_PAY,
+                PaymentTopUp::CHANNEL_MIA, PaymentTopUp::CHANNEL_CARD_LEGACY, PaymentChannel::APP_STORE,
+            ])->map(fn (string $channel): array => ['value' => $channel, 'label' => PaymentChannel::label($channel)])->all(),
             'countries' => $countries,
             'regions' => $regions,
             'statuses' => [

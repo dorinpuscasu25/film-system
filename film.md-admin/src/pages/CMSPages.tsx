@@ -47,8 +47,13 @@ export function CMSPages() {
       return;
     }
 
-    await adminApi.deletePage(page.id);
-    setPages((current) => current.filter((item) => item.id !== page.id));
+    setError(null);
+    try {
+      await adminApi.deletePage(page.id);
+      setPages((current) => current.filter((item) => item.id !== page.id));
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Nu am putut șterge pagina.");
+    }
   };
 
   return (

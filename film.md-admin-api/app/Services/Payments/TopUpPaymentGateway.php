@@ -9,6 +9,7 @@ use App\Models\Wallet;
 use App\Services\PayFilmotecaPaymentService;
 use App\Services\Payments\CyberSource\CyberSourcePaymentService;
 use App\Services\Payments\Mia\MiaPaymentService;
+use App\Support\PaymentChannel;
 
 /**
  * Routes each top-up to the provider that created it, so controllers and the poller do
@@ -87,6 +88,10 @@ class TopUpPaymentGateway
             'provider' => $topUp->provider,
             'payment_method' => $topUp->payment_method,
             'provider_reference' => $topUp->provider_reference,
+            'channel' => PaymentChannel::ofTopUp($topUp),
+            'channel_label' => PaymentChannel::label(PaymentChannel::ofTopUp($topUp), $topUp->card_brand, $topUp->card_last4),
+            'card_brand' => $topUp->card_brand,
+            'card_last4' => $topUp->card_last4,
             'qr' => $this->mia->qrData($topUp),
             'card_session' => $this->cyberSource->sessionData($topUp),
         ];
@@ -103,6 +108,11 @@ class TopUpPaymentGateway
                 ->whereIn('status', [PaymentRefund::STATUS_SUCCEEDED, PaymentRefund::STATUS_REQUESTED])
                 ->exists(),
             'minimum_amount' => $topUp->provider === PaymentTopUp::PROVIDER_PAY_FILMOTECA ? 20.0 : 0.01,
+            // pay.filmoteca.md no longer answers: its refunds are made at the bank and recorded here.
+            'api_refund_available' => $topUp->provider !== PaymentTopUp::PROVIDER_PAY_FILMOTECA
+                || (bool) config('services.payments.legacy_refund_api', false),
+            // What can still be recorded as a manual refund / chargeback for this payment.
+            'not_yet_returned' => round((float) $topUp->amount - $this->settlement->refundedAmount($topUp), 2),
         ];
     }
 

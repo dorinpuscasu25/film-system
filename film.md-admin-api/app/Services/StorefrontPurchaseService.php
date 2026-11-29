@@ -2,13 +2,13 @@
 
 namespace App\Services;
 
-use Carbon\CarbonInterface;
 use App\Models\Content;
 use App\Models\ContentEntitlement;
 use App\Models\Offer;
 use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -17,13 +17,12 @@ class StorefrontPurchaseService
     public function __construct(
         protected WalletService $wallets,
         protected RightsReportingService $reporting,
-    ) {
-    }
+    ) {}
 
     /**
      * @return array{wallet: Wallet, transaction: WalletTransaction|null, entitlement: ContentEntitlement, already_owned: bool}
      */
-    public function purchase(User $user, Offer $offer, ?string $accessLocation = null, string $salesChannel = 'web'): array
+    public function purchase(User $user, Offer $offer, ?string $accessLocation = null, string $salesChannel = 'web', ?string $ipCountry = null): array
     {
         $accessLocation = in_array($accessLocation, ContentEntitlement::ACCESS_LOCATIONS, true)
             ? $accessLocation
@@ -46,7 +45,7 @@ class StorefrontPurchaseService
 
         $this->wallets->ensureWallet($user);
 
-        return DB::transaction(function () use ($user, $offer, $content, $accessLocation, $salesChannel): array {
+        return DB::transaction(function () use ($user, $offer, $content, $accessLocation, $salesChannel, $ipCountry): array {
             $wallet = $this->wallets->lockWallet($user);
             $lockedOffer = Offer::query()
                 ->with('content')
@@ -135,6 +134,8 @@ class StorefrontPurchaseService
                     'offer_name' => $lockedOffer->name,
                     'playback_url' => $lockedOffer->playback_url,
                     'sales_channel' => $salesChannel,
+                    // Supporting evidence for the RM / export classification (spec §16.16).
+                    'ip_country' => $ipCountry !== null ? strtoupper($ipCountry) : null,
                 ],
             ]);
 

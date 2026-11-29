@@ -46,6 +46,8 @@ import {
   RightsHolder,
   TaxonomyIndexResponse,
   TaxonomyPayload,
+  ManualRefundPayload,
+  PaymentTopUpItem,
 } from "../types";
 
 const configuredApiUrl = import.meta.env.VITE_API_URL;
@@ -271,6 +273,27 @@ export interface BackupsResponse {
   meta: { current_page: number; last_page: number; total: number };
 }
 
+export interface LoginChallenge {
+  next_step: "email_code" | "change_password";
+  two_factor_required: boolean;
+  password_change_required: boolean;
+  challenge_token: string;
+  email: string;
+  expires_at: string | null;
+  message: string;
+}
+
+export interface LoginSession {
+  token: string;
+  user: AdminUser;
+}
+
+export type LoginResult = LoginSession | LoginChallenge;
+
+export function isLoginChallenge(result: LoginResult): result is LoginChallenge {
+  return "challenge_token" in result && !("token" in result);
+}
+
 export interface ApiRequestError extends Error {
   status?: number;
   errors?: Record<string, string[]>;
@@ -324,9 +347,30 @@ async function request<T>(
 
 export const adminApi = {
   login(email: string, password: string) {
-    return request<{ token: string; user: AdminUser }>("POST", "/auth/login", {
+    return request<LoginResult>("POST", "/auth/login", {
       withAuth: false,
       data: { email, password, app: "admin" },
+    });
+  },
+
+  verifyLoginCode(challengeToken: string, code: string) {
+    return request<LoginResult>("POST", "/auth/login/verify", {
+      withAuth: false,
+      data: { challenge_token: challengeToken, code },
+    });
+  },
+
+  resendLoginCode(challengeToken: string) {
+    return request<LoginChallenge>("POST", "/auth/login/resend", {
+      withAuth: false,
+      data: { challenge_token: challengeToken },
+    });
+  },
+
+  changePasswordOnLogin(challengeToken: string, password: string, passwordConfirmation: string) {
+    return request<LoginSession>("POST", "/auth/login/password", {
+      withAuth: false,
+      data: { challenge_token: challengeToken, password, password_confirmation: passwordConfirmation },
     });
   },
 
@@ -334,6 +378,13 @@ export const adminApi = {
     return request<{ message: string }>("POST", "/auth/forgot-password", {
       withAuth: false,
       data: { email },
+    });
+  },
+
+  resetPassword(email: string, code: string, password: string, passwordConfirmation: string) {
+    return request<{ message: string }>("POST", "/auth/reset-password", {
+      withAuth: false,
+      data: { email, code, password, password_confirmation: passwordConfirmation },
     });
   },
 
@@ -403,6 +454,30 @@ export const adminApi = {
     return request<FinanceReportResponse>("GET", `/admin/finance/report?${searchParams.toString()}`);
   },
 
+  getReportingSettlements<T = unknown>(month: string) {
+    return request<T>("GET", `/admin/reporting/settlements?month=${encodeURIComponent(month)}`);
+  },
+  closeReportingPeriod(month: string) {
+    return request<{ period: { id: number; month: string; status: string; closed_at: string } }>("POST", `/admin/reporting/periods/${month}/close`);
+  },
+  createHolderPayout(payload: Record<string, unknown>) {
+    return request<{ payout: { id: number } }>("POST", "/admin/reporting/payouts", { data: payload });
+  },
+  updateHolderPayout(id: number, payload: Record<string, unknown>) {
+    return request<{ payout: { id: number } }>("PATCH", `/admin/reporting/payouts/${id}`, { data: payload });
+  },
+  deleteHolderPayout(id: number) {
+    return request<void>("DELETE", `/admin/reporting/payouts/${id}`);
+  },
+  getAppleSettlements<T = unknown>() {
+    return request<T>("GET", "/admin/reporting/apple-settlements");
+  },
+  importAppleSettlement(form: FormData) {
+    return request<{ import: { id: number; matched_lots: number; revalued_sales: number; regularised_sales: number } }>("POST", "/admin/reporting/apple-settlements", { data: form });
+  },
+  getUnvalidatedSales<T = unknown>() {
+    return request<T>("GET", "/admin/reporting/unvalidated");
+  },
   getRightsReportingProfiles<T = unknown>() {
     return request<T>("GET", "/admin/reporting/profiles");
   },
@@ -459,6 +534,22 @@ export const adminApi = {
     return request<PaymentRefundResponse>("POST", `/admin/payments/top-ups/${topUpId}/refunds`, {
       data: payload,
     });
+  },
+
+  recordManualRefund(topUpId: string, payload: ManualRefundPayload) {
+    return request<PaymentRefundResponse>("POST", `/admin/payments/top-ups/${topUpId}/manual-refunds`, {
+      data: payload,
+    });
+  },
+
+  returnPurchase(transactionId: number, reason: string) {
+    return request<{ returned: boolean }>("POST", `/admin/wallet-transactions/${transactionId}/return`, {
+      data: { reason },
+    });
+  },
+
+  recheckPaymentTopUp(topUpId: string) {
+    return request<{ top_up: PaymentTopUpItem }>("POST", `/admin/payments/top-ups/${topUpId}/recheck`);
   },
 
   async downloadExportJob(jobId: number, fallbackFileName?: string | null) {
@@ -572,6 +663,10 @@ export const adminApi = {
 
   updatePage(pageId: number, payload: CmsPagePayload) {
     return request<{ page: CmsPage }>("PATCH", `/admin/pages/${pageId}`, { data: payload });
+  },
+
+  deleteUser(userId: number, reason?: string) {
+    return request<void>("DELETE", `/admin/users/${userId}`, { data: reason ? { reason } : {} });
   },
 
   deletePage(pageId: number) {
@@ -1287,7 +1382,41 @@ export interface FinanceReportResponse {
     withholding_amount: number;
     net_payable_amount: number;
     refund_amount: number;
+    returned?: number;
+    base_amount?: number;
+    share_percents?: number[];
     holders: string[];
+  }>;
+  /** From what viewers paid to what holders receive (returned, promo, store fees, VAT out). */
+  money_flow?: {
+    gross_amount: number;
+    returned_amount: number;
+    returned_count: number;
+    promo_amount: number;
+    paid_amount: number;
+    app_store_amount: number;
+    bank_amount: number;
+    store_commission_amount: number;
+    fx_cost_amount: number;
+    bank_fees_amount: number;
+    vat_amount: number;
+    distribution_base_amount: number;
+    holder_gross_amount: number;
+    withholding_amount: number;
+    holder_net_amount: number;
+    platform_share_amount: number | null;
+  };
+  /** The recovery schema behind the holder report (spec §14): every step, every row, the settlement. */
+  recovery?: RecoveryReport;
+  /** How viewers paid: card, Apple Pay, Google Pay, MIA, App Store, bonus. */
+  by_channel?: Array<{
+    channel: string;
+    label: string;
+    purchases: number;
+    amount: number;
+    store_fees_amount: number;
+    bank_fees_amount: number;
+    counted_amount: number;
   }>;
   by_holder: Array<{
     name: string | null;
@@ -1322,6 +1451,10 @@ export interface FinanceReportResponse {
     holder_share_amount: number;
     holders: string;
     refund_amount: number;
+    returned?: boolean;
+    promo_amount?: number;
+    store_fees_amount?: number;
+    share_percent?: number | null;
     calculation_status: string;
   }>;
   top_ups: {
@@ -1330,6 +1463,7 @@ export interface FinanceReportResponse {
     payers: number;
     refunded_count: number;
     refunded_amount: number;
+    net_amount?: number;
     currency: string;
   } | null;
   costs: {
@@ -1349,4 +1483,49 @@ export interface FinanceReportResponse {
       profit_usd: number;
     }>;
   };
+}
+
+export interface RecoveryHolder {
+  id: number; code: string | null; name: string; company_name: string | null;
+  person_type: "PF" | "PJ" | null; tax_residency: string | null;
+  vat_status: "payer" | "non_payer" | "not_applicable" | null; vat_deductible: boolean | null;
+  invoice_vat_rate: number; withholding_rate: number; tax_identifier: string | null; iban: string | null;
+  min_payout: number; fiscal_effective_from: string | null; diagnostics: string[];
+}
+export interface RecoveryRow {
+  transaction_id: string; purchased_at: string | null; content_id: number | null; film: string | null;
+  holder_id: number | null; contract_reference: string | null; person_type: string | null; tax_residency: string | null;
+  vat_payer: "DA" | "NU" | null; vat_deductible: "DA" | "NU" | null; regime: "RM" | "EXPORT" | null;
+  price: number; bonus: number; refund: number; store_commission: number; fx_cost: number; other_deductions: number;
+  vat_base: number; vat_rate: number; vat_collected: number; share: number | null; invoice_vat_rate: number; withholding_rate: number;
+  vat_excluded: number; distribution_base: number; remuneration: number; invoice_vat: number; vat_deductible_amount: number;
+  withholding: number; net: number; aggregator_share: number; aggregator_result: number;
+  validation: string; validation_label: string | null; channel: string | null; settlement: "settled" | "pending";
+  status: "completed" | "returned"; viewer: string; offer: string | null; quality: string | null;
+}
+export interface RecoveryStatement {
+  holder: { id: number; code: string | null; name: string }; month: string;
+  previous_balance: number; current_net: number; current_adjustments: number; paid_in_month: number; total: number;
+  pending_settlement: number; exigible: number; min_payout: number; contract_ended: boolean; unvalidated_sales: number;
+  available: number; carried_over: number; below_minimum: boolean; fiscal_document_received: boolean;
+}
+export interface RecoveryReport {
+  parameters: { vat_rate: number; bonus_in_vat_base: boolean; unknown_country_regime: string; min_payout: number; calculation_version: string };
+  holders: RecoveryHolder[];
+  waterfall: {
+    domestic_amount: number; export_amount: number; unclassified_amount: number; price: number; bonus: number; refund: number;
+    monetary_net: number; store_commission: number; fx_cost: number; other_deductions: number; deductions: number;
+    vat_collected: number; vat_excluded: number; distribution_base: number; remuneration: number; invoice_vat: number;
+    vat_deductible: number; withholding: number; net: number; aggregator_share: number | null; aggregator_result: number | null;
+    adjustments_net: number; share_percents: number[]; unvalidated: number; without_contract: number; viewers: number;
+  };
+  films: Array<{
+    content_id: number; title: string; holders: string[]; share_percents: number[]; purchases: number; gross_amount: number;
+    domestic_amount: number; export_amount: number; bonus_amount: number; refund_amount: number; deductions_amount: number;
+    distribution_base_amount: number; remuneration_amount: number; invoice_vat_amount: number; withholding_amount: number;
+    net_amount: number; aggregator_share_amount: number; unvalidated: number; returned: number;
+  }>;
+  rows: RecoveryRow[];
+  adjustments: Array<{ month: string; original_month: string | null; kind: string; film: string | null; holder_id: number | null; reason: string | null; price: number; refund: number; vat_collected: number; distribution_base: number; remuneration: number; withholding: number; net: number }>;
+  settlements: RecoveryStatement[];
 }

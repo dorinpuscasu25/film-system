@@ -16,4 +16,12 @@ return [
         'expires' => '{1} Codul expiră într-un minut.|[2,*] Codul expiră în :minutes minute.',
         'ignore' => 'Dacă nu ai solicitat resetarea parolei, poți ignora mesajul — parola rămâne neschimbată.',
     ],
+    'login_code' => [
+        'subject' => 'Codul tău de autentificare filmoteca.md',
+        'heading' => 'Confirmă autentificarea',
+        'intro' => 'Salut, :name! Cineva (sperăm că tu) a introdus parola corectă pentru contul tău. Introdu codul de mai jos pentru a finaliza autentificarea.',
+        'details' => 'Cerere de la IP :ip, :time.',
+        'expires' => '{1} Codul expiră într-un minut.|[2,*] Codul expiră în :minutes minute.',
+        'ignore' => 'Dacă nu ai încercat tu să te autentifici, parola ta este cunoscută de altcineva: schimb-o imediat folosind „Ai uitat parola?”.',
+    ],
 ];

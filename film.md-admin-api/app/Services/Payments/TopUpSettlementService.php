@@ -4,11 +4,14 @@ namespace App\Services\Payments;
 
 use App\Models\PaymentRefund;
 use App\Models\PaymentTopUp;
+use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
 use App\Services\WalletService;
+use App\Support\PaymentChannel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -62,6 +65,7 @@ class TopUpSettlementService
                 ->firstOrFail();
 
             $providerLabel = self::providerLabel($lockedTopUp->provider);
+            $channel = PaymentChannel::ofTopUp($lockedTopUp);
 
             $credit = $this->wallets->credit(
                 $wallet,
@@ -72,6 +76,10 @@ class TopUpSettlementService
                     'payment_top_up_id' => $lockedTopUp->uuid,
                     'provider' => $providerLabel,
                     'payment_method' => $lockedTopUp->payment_method,
+                    'channel' => $channel,
+                    'channel_label' => PaymentChannel::label($channel, $lockedTopUp->card_brand, $lockedTopUp->card_last4),
+                    'card_brand' => $lockedTopUp->card_brand,
+                    'card_last4' => $lockedTopUp->card_last4,
                     'provider_reference' => $lockedTopUp->provider_reference,
                     'provider_order_id' => $lockedTopUp->provider_order_id,
                     'provider_checkout_id' => $lockedTopUp->provider_checkout_id,
@@ -162,6 +170,10 @@ class TopUpSettlementService
                     'provider_checkout_id' => $lockedRefund->provider_checkout_id,
                     'provider_rrn' => $lockedRefund->provider_rrn,
                     'refund_reason' => $lockedRefund->reason,
+                    'refund_kind' => $lockedRefund->kind,
+                    'channel' => PaymentChannel::ofTopUp($lockedTopUp),
+                    'card_brand' => $lockedTopUp->card_brand,
+                    'card_last4' => $lockedTopUp->card_last4,
                 ],
                 $lockedRefund,
             );
@@ -187,6 +199,125 @@ class TopUpSettlementService
                 'wallet_transaction_id' => $transaction->id,
                 'amount' => $lockedRefund->amount,
                 'currency' => $lockedRefund->currency,
+            ]);
+
+            return $lockedRefund->fresh();
+        });
+    }
+
+    /**
+     * Records money that left outside our API calls:
+     *  - manual_refund: the refund was made directly at the bank / processor (e.g. pay.filmoteca.md,
+     *    which no longer answers). Same limits as a normal refund: only unspent customer credit.
+     *  - chargeback: the customer's bank took the money back. It is recorded in full (it already
+     *    left), and the wallet loses as much customer-paid credit as it still has.
+     */
+    public function recordManualRefund(
+        PaymentTopUp $topUp,
+        float $amount,
+        string $reason,
+        string $kind,
+        ?string $externalReference = null,
+        ?User $admin = null,
+    ): PaymentRefund {
+        $amount = round(abs($amount), 2);
+        $reason = trim($reason);
+
+        if (! in_array($kind, [PaymentRefund::KIND_MANUAL, PaymentRefund::KIND_CHARGEBACK], true)) {
+            throw ValidationException::withMessages(['kind' => ['Tip de înregistrare necunoscut.']]);
+        }
+
+        if (! in_array($topUp->status, [PaymentTopUp::STATUS_PAID, PaymentTopUp::STATUS_REFUNDED], true) || $topUp->credited_at === null) {
+            throw ValidationException::withMessages(['top_up' => ['Doar plățile achitate pot avea rambursări.']]);
+        }
+
+        if ($amount <= 0) {
+            throw ValidationException::withMessages(['amount' => ['Suma trebuie să fie pozitivă.']]);
+        }
+
+        if ($reason === '' || mb_strlen($reason) > 500) {
+            throw ValidationException::withMessages(['reason' => ['Motivul este obligatoriu (cel mult 500 de caractere).']]);
+        }
+
+        $notYetReturned = round((float) $topUp->amount - $this->refundedAmount($topUp), 2);
+        if ($amount > $notYetReturned) {
+            throw ValidationException::withMessages([
+                'amount' => [sprintf('Din această plată au rămas nereturnați %.2f %s.', $notYetReturned, $topUp->currency)],
+            ]);
+        }
+
+        $refund = PaymentRefund::query()->create([
+            'uuid' => (string) Str::uuid(),
+            'payment_top_up_id' => $topUp->id,
+            'user_id' => $topUp->user_id,
+            'wallet_id' => $topUp->wallet_id,
+            'provider' => $topUp->provider,
+            'kind' => $kind,
+            'external_reference' => $externalReference !== null && trim($externalReference) !== '' ? trim($externalReference) : null,
+            'requested_by_admin_id' => $admin?->id,
+            'provider_order_id' => $topUp->provider_order_id,
+            'provider_checkout_id' => (string) ($topUp->provider_checkout_id ?? ''),
+            'provider_rrn' => (string) ($topUp->provider_rrn ?? ''),
+            'amount' => $amount,
+            'currency' => $topUp->currency,
+            'reason' => $reason,
+            'status' => PaymentRefund::STATUS_REQUESTED,
+            'raw_request' => ['recorded_manually' => true, 'kind' => $kind],
+        ]);
+
+        if ($kind === PaymentRefund::KIND_MANUAL) {
+            return $this->settleRefund($refund, ['recorded_manually' => true], 'manual', 'Manual refund recorded by admin');
+        }
+
+        return DB::transaction(function () use ($refund): PaymentRefund {
+            $lockedRefund = PaymentRefund::query()->whereKey($refund->id)->lockForUpdate()->firstOrFail();
+            $lockedTopUp = PaymentTopUp::query()->whereKey($lockedRefund->payment_top_up_id)->lockForUpdate()->firstOrFail();
+            $wallet = Wallet::query()->whereKey($lockedRefund->wallet_id)->lockForUpdate()->firstOrFail();
+
+            // The money is gone either way; take back what the customer has not spent yet.
+            $walletDebit = min((float) $lockedRefund->amount, $this->ownCreditBalance($wallet));
+            $transaction = null;
+
+            if ($walletDebit > 0) {
+                $transaction = $this->wallets->debitOwnCredit(
+                    $wallet,
+                    $walletDebit,
+                    WalletTransaction::TYPE_REFUND,
+                    'Chargeback',
+                    [
+                        'payment_refund_id' => $lockedRefund->uuid,
+                        'payment_top_up_id' => $lockedTopUp->uuid,
+                        'provider' => self::providerLabel($lockedTopUp->provider),
+                        'kind' => PaymentRefund::KIND_CHARGEBACK,
+                        'refund_reason' => $lockedRefund->reason,
+                        'channel' => PaymentChannel::ofTopUp($lockedTopUp),
+                        'card_brand' => $lockedTopUp->card_brand,
+                        'card_last4' => $lockedTopUp->card_last4,
+                    ],
+                    $lockedRefund,
+                );
+            }
+
+            $lockedRefund->forceFill([
+                'wallet_transaction_id' => $transaction?->id,
+                'status' => PaymentRefund::STATUS_SUCCEEDED,
+                'provider_status' => 'chargeback',
+                'raw_response' => [
+                    'wallet_debited' => round($walletDebit, 2),
+                    'not_recovered' => round((float) $lockedRefund->amount - $walletDebit, 2),
+                ],
+                'processed_at' => now(),
+            ])->save();
+
+            if ($this->refundedAmount($lockedTopUp->fresh()) >= round((float) $lockedTopUp->amount, 2)) {
+                $lockedTopUp->forceFill(['status' => PaymentTopUp::STATUS_REFUNDED])->save();
+            }
+
+            Log::channel('payments')->warning('Chargeback recorded', [
+                'payment_refund_uuid' => $lockedRefund->uuid,
+                'top_up_uuid' => $lockedTopUp->uuid,
+                'amount' => $lockedRefund->amount,
+                'wallet_debited' => round($walletDebit, 2),
             ]);
 
             return $lockedRefund->fresh();

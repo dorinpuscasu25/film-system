@@ -29,6 +29,8 @@ use App\Http\Controllers\Api\Admin\PaymentTopUpController;
 use App\Http\Controllers\Api\Admin\PlatformSettingsController;
 use App\Http\Controllers\Api\Admin\PlaybackOpsController;
 use App\Http\Controllers\Api\Admin\PricePlanController;
+use App\Http\Controllers\Api\Admin\PurchaseReturnController;
+use App\Http\Controllers\Api\Admin\ReportingSettlementController;
 use App\Http\Controllers\Api\Admin\RightsReportingController;
 use App\Http\Controllers\Api\Admin\RoleController;
 use App\Http\Controllers\Api\Admin\StorefrontCacheController;
@@ -66,23 +68,27 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
     Route::prefix('auth')->group(function (): void {
-        Route::post('register', [AuthController::class, 'register']);
-        Route::post('register/verify', [AuthController::class, 'verifyRegistration']);
-        Route::post('register/resend', [AuthController::class, 'resendRegistrationCode']);
+        Route::post('register', [AuthController::class, 'register'])->middleware('throttle:auth-register');
+        Route::post('register/verify', [AuthController::class, 'verifyRegistration'])->middleware('throttle:auth-code');
+        Route::post('register/resend', [AuthController::class, 'resendRegistrationCode'])->middleware('throttle:auth-code');
         Route::get('register/confirm/{token}', [AuthController::class, 'confirmRegistrationLink'])
             ->where('token', '[A-Fa-f0-9]{64}')
             ->middleware('throttle:30,1')
             ->name('auth.register.confirm');
-        Route::post('login', [AuthController::class, 'login']);
-        Route::post('forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:10,1');
-        Route::post('reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:10,1');
+        Route::post('login', [AuthController::class, 'login'])->middleware('throttle:auth-login');
+        // Two-step login: emailed code, then (if required) a new password.
+        Route::post('login/verify', [AuthController::class, 'verifyLogin'])->middleware('throttle:auth-challenge');
+        Route::post('login/resend', [AuthController::class, 'resendLoginCode'])->middleware('throttle:auth-challenge');
+        Route::post('login/password', [AuthController::class, 'changePasswordOnLogin'])->middleware('throttle:auth-challenge');
+        Route::post('forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:auth-code');
+        Route::post('reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:auth-code');
 
         // Device pairing (TV "log in with a code", RFC 8628)
         Route::post('device/code', [DeviceAuthController::class, 'requestCode'])->middleware('throttle:30,1');
         Route::post('device/token', [DeviceAuthController::class, 'pollToken'])->middleware('throttle:240,1');
     });
 
-    Route::prefix('invites')->group(function (): void {
+    Route::prefix('invites')->middleware('throttle:auth-invite')->group(function (): void {
         Route::get('{token}', [InvitationController::class, 'show']);
         Route::post('{token}/accept', [InvitationController::class, 'accept']);
     });
@@ -148,7 +154,7 @@ Route::prefix('v1')->group(function (): void {
 
         Route::prefix('settings')->group(function (): void {
             Route::put('profile', [SettingsController::class, 'updateProfile']);
-            Route::put('password', [SettingsController::class, 'updatePassword']);
+            Route::put('password', [SettingsController::class, 'updatePassword'])->middleware('throttle:10,1');
             // App Store Review Guideline 5.1.1(v) — in-app account deletion.
             Route::delete('account', [SettingsController::class, 'destroyAccount'])->middleware('throttle:5,1');
         });
@@ -215,8 +221,20 @@ Route::prefix('v1')->group(function (): void {
             Route::post('reporting/fiscal-profiles', [RightsReportingController::class, 'storeFiscalProfile'])->middleware('permission:reporting.manage_profiles');
             Route::post('reporting/settings', [RightsReportingController::class, 'storeSettings'])->middleware('permission:reporting.manage_profiles');
             Route::post('reporting/capture-missing', [RightsReportingController::class, 'captureMissing'])->middleware('permission:reporting.manage_profiles');
+            Route::get('reporting/settlements', [ReportingSettlementController::class, 'index'])->middleware('permission:content.view_financials');
+            Route::get('reporting/periods', [ReportingSettlementController::class, 'periods'])->middleware('permission:content.view_financials');
+            Route::post('reporting/periods/{month}/close', [ReportingSettlementController::class, 'close'])->middleware('permission:reporting.manage_profiles');
+            Route::post('reporting/payouts', [ReportingSettlementController::class, 'storePayout'])->middleware('permission:reporting.manage_profiles');
+            Route::patch('reporting/payouts/{payout}', [ReportingSettlementController::class, 'updatePayout'])->middleware('permission:reporting.manage_profiles');
+            Route::delete('reporting/payouts/{payout}', [ReportingSettlementController::class, 'destroyPayout'])->middleware('permission:reporting.manage_profiles');
+            Route::get('reporting/unvalidated', [ReportingSettlementController::class, 'unvalidated'])->middleware('permission:content.view_financials');
+            Route::get('reporting/apple-settlements', [ReportingSettlementController::class, 'appleImports'])->middleware('permission:reporting.manage_profiles');
+            Route::post('reporting/apple-settlements', [ReportingSettlementController::class, 'storeAppleImport'])->middleware('permission:reporting.manage_profiles');
             Route::get('payments/top-ups', [PaymentTopUpController::class, 'index'])->middleware('permission:commerce.view_billing');
             Route::post('payments/top-ups/{topUp}/refunds', [PaymentTopUpController::class, 'refund'])->middleware('permission:commerce.process_refunds');
+            Route::post('payments/top-ups/{topUp}/manual-refunds', [PaymentTopUpController::class, 'manualRefund'])->middleware('permission:commerce.process_refunds');
+            Route::post('wallet-transactions/{transaction}/return', PurchaseReturnController::class)->middleware('permission:commerce.process_refunds');
+            Route::post('payments/top-ups/{topUp}/recheck', [PaymentTopUpController::class, 'recheck'])->middleware(['permission:commerce.view_billing', 'throttle:30,1']);
             Route::get('cost-settings', [CostSettingsController::class, 'index'])->middleware('permission:commerce.view_billing');
             Route::post('cost-settings', [CostSettingsController::class, 'store'])->middleware('permission:commerce.manage_costs');
             Route::get('finance/report', [FinanceReportController::class, 'show'])->middleware('permission:content.view_financials');
@@ -304,6 +322,7 @@ Route::prefix('v1')->group(function (): void {
             Route::patch('users/{user}/verify-email', [UserController::class, 'verifyEmail'])->middleware('permission:users.edit');
             Route::patch('users/{user}/wallet', [UserController::class, 'adjustWallet'])->middleware('permission:users.edit');
             Route::patch('users/{user}', [UserController::class, 'update'])->middleware('permission:users.edit');
+            Route::delete('users/{user}', [UserController::class, 'destroy'])->middleware(['permission:users.delete', 'throttle:20,1']);
 
             Route::get('roles', [RoleController::class, 'index'])->middleware('permission:settings.manage_roles');
             Route::post('roles', [RoleController::class, 'store'])->middleware('permission:settings.manage_roles');

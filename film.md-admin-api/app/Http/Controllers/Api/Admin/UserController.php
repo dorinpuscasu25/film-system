@@ -34,6 +34,7 @@ class UserController extends ApiController
     {
         $users = User::query()
             ->with('roles.permissions', 'contentAccesses.content', 'wallet')
+            ->where('status', '!=', \App\Services\AccountDeletionService::STATUS_DELETED)
             ->latest()
             ->get();
 
@@ -90,6 +91,7 @@ class UserController extends ApiController
         $roles = Role::query()
             ->whereIn('id', $roleIds)
             ->get();
+        $this->assertCanGrantRoles($request->user(), $roles);
         $assignedContentIds = collect($validated['assigned_content_ids'] ?? [])
             ->map(fn (mixed $contentId): int => (int) $contentId)
             ->unique()
@@ -153,6 +155,12 @@ class UserController extends ApiController
             'is_test_account' => ['nullable', 'boolean'],
         ]);
 
+        $actor = $request->user();
+        $this->assertCanManageUser($actor, $user);
+        $this->assertCanGrantRoles($actor, Role::query()->whereIn('id', $validated['role_ids'])->get());
+
+        $emailChanged = strtolower($validated['email']) !== strtolower((string) $user->email);
+
         DB::transaction(function () use ($validated, $user): void {
             $user->fill([
                 'name' => $validated['name'],
@@ -165,6 +173,11 @@ class UserController extends ApiController
             $user->syncRoleIds($validated['role_ids']);
             $user->syncAssignedContentIds($validated['assigned_content_ids'] ?? []);
         });
+
+        // A changed address or a suspension must end every open session.
+        if ($emailChanged || $validated['status'] === 'suspended') {
+            $user->apiTokens()->delete();
+        }
 
         $this->auditLog->record(
             'user.updated',
@@ -182,6 +195,46 @@ class UserController extends ApiController
         return response()->json([
             'user' => $this->userData($user->fresh()),
         ]);
+    }
+
+    /**
+     * Deletes an account from the admin panel.
+     *
+     * Same anonymisation as self-service deletion: personal data and access are
+     * wiped, while wallet transactions, purchases and payments stay for the
+     * accounting records (they reference the user row).
+     */
+    public function destroy(Request $request, User $user, \App\Services\AccountDeletionService $deletions): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $actor = $request->user();
+
+        if ($actor->is($user)) {
+            return response()->json([
+                'message' => 'You cannot delete your own account from the admin panel.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        if ($user->status === \App\Services\AccountDeletionService::STATUS_DELETED) {
+            return response()->json([], Response::HTTP_NO_CONTENT);
+        }
+
+        $this->assertCanManageUser($actor, $user);
+
+        $email = $user->email;
+        $result = $deletions->delete($user, $validated['reason'] ?? 'Deleted by an administrator', $request);
+
+        $this->auditLog->record('user.deleted', 'user', $user->id, [
+            'email' => $email,
+            'forfeited_balance' => $result['forfeited_balance'],
+            'currency' => $result['currency'],
+            'reason' => $validated['reason'] ?? null,
+        ], $actor, $request);
+
+        return response()->json([], Response::HTTP_NO_CONTENT);
     }
 
     public function verifyEmail(Request $request, User $user): JsonResponse
@@ -367,5 +420,78 @@ class UserController extends ApiController
             : (string) env('CLIENT_FRONTEND_URL', 'http://localhost:5173');
 
         return rtrim($frontendUrl, '/').'/accept-invite?token='.$plainTextToken;
+    }
+
+    /**
+     * Nobody can hand out access they do not hold themselves: a user with
+     * "users.edit" but not full admin rights must not be able to make anyone
+     * (including themselves) an Admin.
+     *
+     * @param  \Illuminate\Support\Collection<int, Role>  $roles
+     */
+    private function assertCanGrantRoles(User $actor, \Illuminate\Support\Collection $roles): void
+    {
+        // Role managers can rewrite any role anyway, so they may grant any role.
+        if ($actor->hasPermission('settings.manage_roles')) {
+            return;
+        }
+
+        $actorPermissions = [...$actor->permissionCodes(), ...$this->baselinePermissions()];
+        $roles->loadMissing('permissions');
+
+        foreach ($roles as $role) {
+            $required = $role->permissions->pluck('code')->all();
+
+            if ($role->admin_panel_access) {
+                $required[] = 'admin.access';
+            }
+
+            if (array_diff($required, $actorPermissions) !== []) {
+                abort(response()->json([
+                    'message' => "You cannot assign the role \"{$role->name}\": it grants permissions you do not have.",
+                ], Response::HTTP_FORBIDDEN));
+            }
+        }
+    }
+
+    /**
+     * Editing a more privileged account (e.g. changing the Admin's email and
+     * then resetting its password) would be a privilege escalation.
+     */
+    private function assertCanManageUser(User $actor, User $target): void
+    {
+        if ($actor->is($target)) {
+            return;
+        }
+
+        if ($actor->hasPermission('settings.manage_roles')) {
+            return;
+        }
+
+        $actorPermissions = [...$actor->permissionCodes(), ...$this->baselinePermissions()];
+
+        if (array_diff($target->permissionCodes(), $actorPermissions) !== []) {
+            abort(response()->json([
+                'message' => 'You cannot edit an account that has permissions you do not have.',
+            ], Response::HTTP_FORBIDDEN));
+        }
+    }
+
+    /**
+     * Permissions every registered viewer gets by default; granting them is
+     * never an escalation.
+     *
+     * @return array<int, string>
+     */
+    private function baselinePermissions(): array
+    {
+        return Role::query()
+            ->where('is_default', true)
+            ->with('permissions')
+            ->get()
+            ->flatMap(fn (Role $role) => $role->permissions->pluck('code'))
+            ->unique()
+            ->values()
+            ->all();
     }
 }

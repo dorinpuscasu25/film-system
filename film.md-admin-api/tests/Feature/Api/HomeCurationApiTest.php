@@ -7,12 +7,14 @@ use App\Models\HomePageSection;
 use App\Models\PersonalAccessToken;
 use App\Models\Taxonomy;
 use App\Models\User;
+use App\Services\HomePageService;
 use App\Services\StorefrontCacheService;
 use Database\Seeders\AccessControlSeeder;
 use Database\Seeders\ContentSeeder;
 use Database\Seeders\HomePageSectionSeeder;
 use Database\Seeders\TaxonomySeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Tests\TestCase;
 
 class HomeCurationApiTest extends TestCase
@@ -152,5 +154,21 @@ class HomeCurationApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('sections.0.title', 'Comedy')
             ->assertJsonPath('sections.0.source_mode', HomePageSection::SOURCE_DYNAMIC);
+    }
+
+    public function test_a_long_lived_service_does_not_serve_a_stale_catalogue_to_later_requests(): void
+    {
+        // Under Octane the controller and its HomePageService outlive the request: the second
+        // request must see a film published after the first one.
+        $service = app(HomePageService::class);
+        $draft = Content::query()->where('status', Content::STATUS_PUBLISHED)->firstOrFail();
+        $draft->forceFill(['status' => Content::STATUS_DRAFT])->save();
+
+        $this->app->instance('request', Request::create('/api/v1/public/home'));
+        $this->assertFalse($service->publishedContentForHome()->contains('id', $draft->id));
+
+        $draft->forceFill(['status' => Content::STATUS_PUBLISHED])->save();
+        $this->app->instance('request', Request::create('/api/v1/public/home'));
+        $this->assertTrue($service->publishedContentForHome()->contains('id', $draft->id));
     }
 }

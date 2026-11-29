@@ -303,8 +303,8 @@ function HealthAlerts({ data }: { data: BackupsResponse }) {
   if (settings.components.redis && !tools.redis_cli.available) {
     problems.push("Backup-ul Redis este activ, dar redis-cli nu este instalat.");
   }
-  if (settings.encryption.enabled && !data.encryption_available) {
-    problems.push("Criptarea este activată, dar BACKUP_ENCRYPTION_PASSPHRASE lipsește din .env. Backup-urile se fac necriptate.");
+  if (!data.encryption_available) {
+    problems.push("BACKUP_ENCRYPTION_PASSPHRASE lipsește din .env: backup-urile se fac necriptate, iar descărcarea lor este blocată.");
   }
   if (!settings.remote.enabled) {
     problems.push("Nu există copie off-site: dacă serverul se pierde, se pierd și backup-urile. Configurează rclone în Setări.");
@@ -1190,18 +1190,21 @@ function SettingsTab({ data, onSaved }: { data: BackupsResponse; onSaved: (respo
             parola și în afara serverului: fără ea backup-urile criptate nu pot fi restaurate.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <ToggleRow
-            label="Criptează backup-urile"
-            description={
-              data.encryption_available
-                ? "Recomandat când folosești o copie off-site."
-                : "Indisponibil: setează BACKUP_ENCRYPTION_PASSPHRASE în .env și repornește containerele."
-            }
-            checked={form.encryption.enabled}
-            disabled={!data.encryption_available && !form.encryption.enabled}
-            onChange={(checked) => patch("encryption", { enabled: checked })}
-          />
+        <CardContent className="space-y-3">
+          {data.encryption_available ? (
+            <p className="text-sm text-emerald-700">
+              Activă permanent. Backup-urile noi se salvează criptate, iar orice descărcare (inclusiv backup-urile vechi) primește un fișier
+              <span className="font-mono"> .enc</span>: baza de date nu poate fi descărcată necriptată.
+            </p>
+          ) : (
+            <p className="text-sm text-destructive">
+              Lipsește BACKUP_ENCRYPTION_PASSPHRASE din .env: backup-urile se salvează necriptate și descărcarea lor este blocată.
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">Decriptare pe calculatorul tău:</p>
+          <CodeBlock>{`openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \\
+  -in database-film_md.dump.enc -out database-film_md.dump`}</CodeBlock>
+          <p className="text-xs text-muted-foreground">openssl îți cere parola (cea din BACKUP_ENCRYPTION_PASSPHRASE).</p>
         </CardContent>
       </Card>
 

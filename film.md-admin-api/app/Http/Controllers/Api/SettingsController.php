@@ -52,7 +52,18 @@ class SettingsController extends ApiController
         ]);
 
         $user = $request->user();
-        $user->forceFill(['password' => $validated['password']])->save();
+        $user->changePassword($validated['password']);
+
+        // Sign out every other device: if the old password leaked, sessions
+        // opened with it must not survive the change.
+        $currentToken = $request->attributes->get('currentAccessToken');
+        $user->apiTokens()
+            ->when($currentToken !== null, fn ($query) => $query->whereKeyNot($currentToken->getKey()))
+            ->delete();
+
+        app(\App\Services\AuditLogService::class)->record('auth.password_changed', 'user', $user->id, [
+            'reason' => 'settings',
+        ], $user, $request);
 
         return response()->json([
             'message' => 'Password updated successfully.',

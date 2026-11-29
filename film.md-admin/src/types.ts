@@ -140,6 +140,9 @@ export interface DashboardTransaction {
   own_amount: number;
   platform_percent: number;
   funding_source: string | null;
+  channel_label?: string | null;
+  returnable?: boolean;
+  is_purchase_return?: boolean;
   access_location: "moldova" | "outside_moldova" | null;
   access_location_label: string;
   processed_at: string | null;
@@ -495,6 +498,8 @@ export interface PaymentRefundItem {
   currency: string;
   reason: string;
   status: "requested" | "succeeded" | "failed";
+  kind?: "refund" | "manual_refund" | "chargeback" | string;
+  external_reference?: string | null;
   provider_status: string | null;
   provider_order_id: string | null;
   provider_checkout_id: string;
@@ -511,6 +516,10 @@ export interface PaymentTopUpItem {
   provider?: "pay_filmoteca" | "mia" | string;
   payment_method?: "card" | "mia" | string;
   provider_reference?: string | null;
+  channel?: string | null;
+  channel_label?: string | null;
+  card_brand?: string | null;
+  card_last4?: string | null;
   provider_status: string | null;
   provider_order_id: string | null;
   provider_checkout_id: string | null;
@@ -520,6 +529,8 @@ export interface PaymentTopUpItem {
     single_refund_only: boolean;
     locked: boolean;
     minimum_amount: number;
+    api_refund_available?: boolean;
+    not_yet_returned?: number;
   };
   billing_address: {
     full_name?: string | null;
@@ -557,6 +568,7 @@ export interface AccountingFilters {
   direction?: "all" | "inflow" | "outflow";
   status?: string;
   search?: string;
+  channel?: string;
   page?: number;
   per_page?: number;
 }
@@ -564,7 +576,7 @@ export interface AccountingFilters {
 export interface AccountingTransactionItem {
   id: string;
   source_id: string;
-  source_type: "top_up" | "refund";
+  source_type: "top_up" | "refund" | "app_store";
   direction: "inflow" | "outflow";
   direction_label: string;
   status: string;
@@ -574,6 +586,16 @@ export interface AccountingTransactionItem {
   currency: string;
   processed_at: string | null;
   description: string | null;
+  provider?: string | null;
+  channel?: string | null;
+  channel_label?: string | null;
+  card_brand?: string | null;
+  card_last4?: string | null;
+  kind?: string | null;
+  kind_label?: string | null;
+  external_reference?: string | null;
+  paid_amount?: number | null;
+  paid_currency?: string | null;
   provider_order_id: string | null;
   provider_checkout_id: string | null;
   provider_rrn: string | null;
@@ -605,8 +627,10 @@ export interface AccountingTransactionsResponse {
     domestic_transactions: number;
     international_transactions: number;
     currency: string;
+    by_channel?: Array<{ channel: string; label: string; inflow: number; outflow: number; net: number; transactions: number }>;
   };
   options: {
+    channels?: AnalyticsFilterOption[];
     countries: AnalyticsFilterOption[];
     regions: AnalyticsFilterOption[];
     statuses: AnalyticsFilterOption[];
@@ -623,6 +647,13 @@ export interface AccountingTransactionsResponse {
 export interface PaymentRefundPayload {
   amount: number;
   reason: string;
+}
+
+export interface ManualRefundPayload {
+  kind: "manual_refund" | "chargeback";
+  amount: number;
+  reason: string;
+  external_reference?: string;
 }
 
 export interface PaymentRefundResponse {
@@ -1265,6 +1296,7 @@ export interface RightsHolderOption {
 /** A titular (rights holder, stored as a content creator). One per title. */
 export interface RightsHolder {
   id: number;
+  code: string | null;
   name: string;
   email: string | null;
   company_name: string | null;
@@ -1275,6 +1307,10 @@ export interface RightsHolder {
   bank_name: string | null;
   bank_swift: string | null;
   is_vat_payer: boolean;
+  tax_residency: string | null;
+  vat_status: "payer" | "non_payer" | "not_applicable" | null;
+  vat_deductible: boolean | null;
+  invoice_vat_rate: number | null;
   vat_code: string | null;
   contact_person: string | null;
   phone: string | null;

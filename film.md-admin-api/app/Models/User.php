@@ -200,6 +200,34 @@ class User extends Authenticatable
         $this->unsetRelation('assignedContents');
     }
 
+    /**
+     * Sets a new password chosen by the account owner and clears any forced
+     * password-change flag. The flag is never mass assignable on purpose.
+     */
+    public function changePassword(string $password): void
+    {
+        $this->forceFill([
+            'password' => $password,
+            'must_change_password' => false,
+            'password_changed_at' => now(),
+        ])->save();
+    }
+
+    /**
+     * Whether a login must be confirmed with a code sent by email.
+     *
+     * AUTH_EMAIL_2FA: "all" (default) for every account, "staff" for accounts
+     * with admin panel access only, "off" to disable.
+     */
+    public function requiresEmailTwoFactor(): bool
+    {
+        return match ((string) config('auth.email_two_factor', 'all')) {
+            'off' => false,
+            'staff' => $this->hasAdminPanelAccess(),
+            default => true,
+        };
+    }
+
     protected function displayName(): Attribute
     {
         return Attribute::get(fn (): string => trim((string) $this->name) ?: (string) $this->email);
@@ -219,6 +247,8 @@ class User extends Authenticatable
             'last_seen_at' => 'datetime',
             'deleted_at' => 'datetime',
             'is_test_account' => 'boolean',
+            'must_change_password' => 'boolean',
+            'password_changed_at' => 'datetime',
         ];
     }
 }

@@ -90,11 +90,20 @@ class BackupApiTest extends TestCase
         $this->assertNotContains('secret-password', $pgDump);
         $this->assertStringNotContainsString('secret-password', $run->log);
 
+        // Without a passphrase in .env nothing can be downloaded.
+        $this->postJson("/api/v1/admin/backups/{$run->id}/download-link", ['file' => 'database-film_md.dump'], $this->auth())
+            ->assertStatus(409);
+
+        // With one, a plaintext dump only ever leaves the server encrypted.
+        config(['backups.encryption_passphrase' => 'correct horse battery staple']);
         $url = $this->postJson("/api/v1/admin/backups/{$run->id}/download-link", ['file' => 'database-film_md.dump'], $this->auth())
             ->assertOk()
             ->json('url');
 
-        $this->get($url)->assertOk()->assertDownload('database-film_md.dump');
+        $this->get($url)->assertOk()->assertDownload('database-film_md.dump.enc');
+        $openssl = collect($this->commands)->last(fn (array $command): bool => $command[0] === 'openssl');
+        $this->assertContains('enc', $openssl);
+        $this->assertNotContains('correct horse battery staple', $openssl);
         $this->get('/api/v1/backups/download?run='.$run->id.'&file=database-film_md.dump')->assertForbidden();
         $this->postJson("/api/v1/admin/backups/{$run->id}/download-link", ['file' => '../../.env'], $this->auth())->assertNotFound();
     }
@@ -304,11 +313,15 @@ class BackupApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('pre_migration.0.name', 'pre-migration-20260926T010000Z.dump');
 
+        $this->postJson('/api/v1/admin/backups/pre-migration/download-link', ['file' => 'pre-migration-20260926T010000Z.dump'], $this->auth())
+            ->assertStatus(409);
+
+        config(['backups.encryption_passphrase' => 'correct horse battery staple']);
         $url = $this->postJson('/api/v1/admin/backups/pre-migration/download-link', ['file' => 'pre-migration-20260926T010000Z.dump'], $this->auth())
             ->assertOk()
             ->json('url');
 
-        $this->get($url)->assertOk()->assertDownload('pre-migration-20260926T010000Z.dump');
+        $this->get($url)->assertOk()->assertDownload('pre-migration-20260926T010000Z.dump.enc');
     }
 
     /**

@@ -94,6 +94,26 @@ class WalletFundingLedger
         return $allocations;
     }
 
+    /**
+     * Undoes a debit's consumption (a returned purchase): each lot gets back what that debit took.
+     */
+    public function release(WalletTransaction $debit): void
+    {
+        WalletFundingAllocation::query()
+            ->with('lot')
+            ->where('debit_transaction_id', $debit->id)
+            ->get()
+            ->each(function (WalletFundingAllocation $allocation): void {
+                $lot = $allocation->lot;
+                if ($lot !== null) {
+                    $lot->forceFill([
+                        'remaining_amount' => round(min((float) $lot->amount, (float) $lot->remaining_amount + (float) $allocation->amount), 2),
+                    ])->save();
+                }
+                $allocation->delete();
+            });
+    }
+
     /** @return array<string, mixed> valuation columns for a new lot */
     public function valuation(string $source, float $amount, ?Model $reference, CarbonInterface $at): array
     {

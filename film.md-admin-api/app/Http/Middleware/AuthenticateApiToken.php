@@ -36,6 +36,16 @@ class AuthenticateApiToken
             ], Response::HTTP_FORBIDDEN);
         }
 
+        // Defence in depth: tokens are revoked when an account is flagged, but a
+        // flagged account must never reach anything except logout until it
+        // picks a new password through the login flow.
+        if ($user->must_change_password && ! $request->is('api/v1/auth/logout')) {
+            return new JsonResponse([
+                'message' => 'You must choose a new password. Sign in again to continue.',
+                'code' => 'password_change_required',
+            ], Response::HTTP_UNAUTHORIZED);
+        }
+
         $request->attributes->set('currentAccessToken', $accessToken);
         $request->setUserResolver(fn () => $user);
         Auth::setUser($user);

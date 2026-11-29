@@ -10,15 +10,16 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\AccountDeletionService;
 use App\Services\AccountProfileService;
+use App\Services\AuditLogService;
 use App\Services\EmailAddressNormalizer;
 use App\Services\EmailVerificationService;
+use App\Services\LoginChallengeService;
 use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -32,7 +33,15 @@ class AuthController extends ApiController
         protected EmailVerificationService $emailVerification,
         protected AccountProfileService $profiles,
         protected WalletService $wallets,
+        protected LoginChallengeService $challenges,
+        protected AuditLogService $audit,
     ) {}
+
+    /**
+     * Bcrypt hash of a random string, checked when the email is unknown so a
+     * failed login takes the same time whether or not the account exists.
+     */
+    private const DUMMY_PASSWORD_HASH = '$2y$12$VmeCmeIAyBgiY4hP8rge7uIMWGCU16F8UJ304kKlVj2.61GHZ14s6';
 
     public function register(Request $request): JsonResponse
     {
@@ -88,11 +97,10 @@ class AuthController extends ApiController
             'code' => ['required', 'digits:6'],
         ]);
 
-        $user = DB::transaction(function () use ($validated): User {
-            $user = $this->emailVerification->consumeRegistrationCode($validated['email'], $validated['code']);
-
-            return $this->completeRegistration($user);
-        });
+        // Outside a transaction on purpose: a wrong code must keep its attempt
+        // count even though the request fails.
+        $user = $this->emailVerification->consumeRegistrationCode($validated['email'], $validated['code']);
+        $user = $this->completeRegistration($user);
 
         [, $plainTextToken] = PersonalAccessToken::issue($user, 'client-register');
 
@@ -151,8 +159,8 @@ class AuthController extends ApiController
         $this->normalizeRequestEmail($request);
 
         $validated = $request->validate([
-            'email' => ['required', 'email'],
-            'password' => ['required', 'string'],
+            'email' => ['required', 'string', 'email', 'max:255'],
+            'password' => ['required', 'string', 'max:1024'],
             'app' => ['nullable', 'in:admin,client'],
         ]);
 
@@ -160,7 +168,16 @@ class AuthController extends ApiController
             ->where('email', strtolower($validated['email']))
             ->first();
 
-        if ($user === null || ! Hash::check($validated['password'], $user->password)) {
+        $passwordMatches = Hash::check($validated['password'], $user?->password ?? self::DUMMY_PASSWORD_HASH);
+
+        if ($user === null || ! $passwordMatches) {
+            if ($user !== null) {
+                $this->audit->record('auth.login_failed', 'user', $user->id, [
+                    'app' => $validated['app'] ?? 'client',
+                    'user_agent' => substr((string) $request->userAgent(), 0, 250),
+                ], $user, $request);
+            }
+
             return response()->json([
                 'message' => 'Invalid email or password.',
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -180,7 +197,7 @@ class AuthController extends ApiController
 
         // Deleted accounts keep an anonymised row for accounting; the original
         // email is released, so this is only reachable via the placeholder address.
-        if ($user->status === AccountDeletionService::STATUS_DELETED) {
+        if ($user->status !== 'active') {
             return response()->json([
                 'message' => 'Invalid email or password.',
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -194,17 +211,62 @@ class AuthController extends ApiController
             ], Response::HTTP_FORBIDDEN);
         }
 
-        $user->forceFill(['last_seen_at' => now()])->saveQuietly();
-        $this->wallets->ensureWallet($user);
-        $this->profiles->ensureDefaultProfile($user);
-        $user->loadMissing('roles.permissions', 'wallet', 'profiles.favorites');
+        $challenge = $this->challenges->start($user, $app, $request);
 
-        [, $plainTextToken] = PersonalAccessToken::issue($user, "{$app}-login");
+        if ($challenge !== null) {
+            return response()->json($challenge, Response::HTTP_ACCEPTED);
+        }
 
-        return response()->json([
-            'token' => $plainTextToken,
-            'user' => $this->userData($user),
+        return $this->completeLogin($user, $app, $request);
+    }
+
+    /**
+     * Second step: the 6-digit code from the sign-in email.
+     */
+    public function verifyLogin(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'challenge_token' => ['required', 'string', 'size:64'],
+            'code' => ['required', 'string', 'digits:6'],
         ]);
+
+        $result = $this->challenges->verifyCode($validated['challenge_token'], $validated['code'], $request);
+
+        if ($result['next_step'] === LoginChallengeService::STEP_CHANGE_PASSWORD) {
+            return response()->json(
+                $this->challenges->payload($result['challenge'], $validated['challenge_token'], $result['user']),
+                Response::HTTP_ACCEPTED,
+            );
+        }
+
+        return $this->completeLogin($result['user'], $this->challenges->appFor($result['challenge']), $request);
+    }
+
+    public function resendLoginCode(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'challenge_token' => ['required', 'string', 'size:64'],
+        ]);
+
+        return response()->json(
+            $this->challenges->resend($validated['challenge_token'], $request),
+            Response::HTTP_ACCEPTED,
+        );
+    }
+
+    /**
+     * Last step for accounts that must pick a new password before entering.
+     */
+    public function changePasswordOnLogin(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'challenge_token' => ['required', 'string', 'size:64'],
+            'password' => $this->passwordRules(),
+        ]);
+
+        $challenge = $this->challenges->changePassword($validated['challenge_token'], $validated['password'], $request);
+
+        return $this->completeLogin($challenge->user->fresh(), $this->challenges->appFor($challenge), $request);
     }
 
     public function forgotPassword(Request $request): JsonResponse
@@ -218,14 +280,9 @@ class AuthController extends ApiController
         $email = strtolower($validated['email']);
         $user = User::query()->where('email', $email)->first();
 
-        if ($user !== null && $user->hasAdminPanelAccess()) {
-            // Admins reset through the Fortify web flow.
-            Password::broker()->sendResetLink([
-                'email' => $email,
-            ]);
-        } elseif ($user !== null && $user->status === 'active') {
-            // Storefront customers get a 6-digit code, so the same flow works
-            // in the browser and in the mobile apps.
+        // Everyone, staff included, resets with a 6-digit code: the same flow
+        // works in the browser, in the admin panel and in the mobile apps.
+        if ($user !== null && $user->status === 'active') {
             $this->emailVerification->issuePasswordResetCode($user);
         }
 
@@ -243,15 +300,19 @@ class AuthController extends ApiController
 
         $validated = $request->validate([
             'email' => ['required', 'email'],
-            'code' => ['required', 'string', 'size:6'],
+            'code' => ['required', 'string', 'digits:6'],
             'password' => $this->passwordRules(),
         ]);
 
-        $this->emailVerification->consumePasswordResetCode(
+        $user = $this->emailVerification->consumePasswordResetCode(
             $validated['email'],
             $validated['code'],
             $validated['password'],
         );
+
+        $this->audit->record('auth.password_changed', 'user', $user->id, [
+            'reason' => 'reset_code',
+        ], $user, $request);
 
         return response()->json([
             'message' => 'Parola a fost schimbată. Autentifică-te cu parola nouă.',
@@ -280,6 +341,26 @@ class AuthController extends ApiController
         }
 
         return response()->json(status: Response::HTTP_NO_CONTENT);
+    }
+
+    private function completeLogin(User $user, string $app, Request $request): JsonResponse
+    {
+        $user->forceFill(['last_seen_at' => now()])->saveQuietly();
+        $this->wallets->ensureWallet($user);
+        $this->profiles->ensureDefaultProfile($user);
+        $user->loadMissing('roles.permissions', 'wallet', 'profiles.favorites');
+
+        [, $plainTextToken] = PersonalAccessToken::issue($user, "{$app}-login");
+
+        $this->audit->record('auth.login', 'user', $user->id, [
+            'app' => $app,
+            'user_agent' => substr((string) $request->userAgent(), 0, 250),
+        ], $user, $request);
+
+        return response()->json([
+            'token' => $plainTextToken,
+            'user' => $this->userData($user),
+        ]);
     }
 
     private function normalizeRequestEmail(Request $request): void

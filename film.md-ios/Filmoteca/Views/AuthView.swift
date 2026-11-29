@@ -15,10 +15,10 @@ struct AuthView: View {
             ScrollView {
                 VStack(spacing: 24) {
                     FilmotecaWordmark().padding(.top, 22)
-                    VStack(spacing: 8) { Text(viewModel.pendingEmail == nil ? (viewModel.mode == 0 ? app.tr("Bine ai revenit") : app.tr("Creează un cont")) : app.tr("Confirmă emailul")).font(.largeTitle.bold()); Text(subtitle).foregroundStyle(FilmotecaTheme.muted).multilineTextAlignment(.center) }
-                    if viewModel.pendingEmail != nil { verificationForm } else { credentialsForm }
+                    VStack(spacing: 8) { Text(title).font(.largeTitle.bold()); Text(subtitle).foregroundStyle(FilmotecaTheme.muted).multilineTextAlignment(.center) }
+                    if let challenge = viewModel.loginChallenge { loginChallengeForm(challenge) } else if viewModel.pendingEmail != nil { verificationForm } else { credentialsForm }
                     if let error = viewModel.state.errorMessage { Text(error).font(.footnote).foregroundStyle(.red).padding(12).frame(maxWidth: .infinity).background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
-                    if viewModel.pendingEmail == nil {
+                    if viewModel.pendingEmail == nil && viewModel.loginChallenge == nil {
                         Button(viewModel.mode == 0 ? app.tr("Nu ai cont? Înregistrează-te") : app.tr("Ai deja cont? Autentifică-te")) { withAnimation { viewModel.mode = viewModel.mode == 0 ? 1 : 0; viewModel.state = .idle } }.foregroundStyle(.white.opacity(0.8))
                     }
                     Text(app.tr("Prin continuare accepți Termenii și Politica de confidențialitate FILMOTECA.md.")).font(.caption2).foregroundStyle(.tertiary).multilineTextAlignment(.center)
@@ -32,7 +32,41 @@ struct AuthView: View {
         }
     }
 
-    private var subtitle: String { viewModel.pendingEmail != nil ? app.tr("Am trimis un cod din 6 cifre la {0}.", viewModel.pendingEmail ?? "") : app.tr("Filmele tale, pe orice ecran, cu progres sincronizat.") }
+    private var title: String {
+        if let challenge = viewModel.loginChallenge { return challenge.needsNewPassword ? app.tr("Alege o parolă nouă") : app.tr("Confirmă autentificarea") }
+        if viewModel.pendingEmail != nil { return app.tr("Confirmă emailul") }
+        return viewModel.mode == 0 ? app.tr("Bine ai revenit") : app.tr("Creează un cont")
+    }
+
+    @ViewBuilder
+    private func loginChallengeForm(_ challenge: LoginChallenge) -> some View {
+        VStack(spacing: 16) {
+            if challenge.needsNewPassword {
+                PasswordField(
+                    placeholder: app.t("password_new"),
+                    text: Binding(get: { viewModel.newPassword }, set: { viewModel.newPassword = $0 }),
+                    contentType: .newPassword,
+                    showLabel: app.tr("Arată parola"),
+                    hideLabel: app.tr("Ascunde parola")
+                )
+                Text(app.t("password_min_length")).font(.caption).foregroundStyle(viewModel.canSubmitNewPassword ? .green : FilmotecaTheme.muted).frame(maxWidth: .infinity, alignment: .leading)
+                Button { Task { if let response = await viewModel.submitNewPassword() { await app.authenticate(response) } } } label: { Group { if viewModel.state.isLoading { ProgressView().tint(.white) } else { Text(app.tr("Salvează parola și intră")) } }.frame(maxWidth: .infinity) }.buttonStyle(GlassButtonStyle(prominent: true)).disabled(viewModel.state.isLoading || !viewModel.canSubmitNewPassword)
+            } else {
+                TextField("000000", text: Binding(get: { viewModel.loginCode }, set: { viewModel.loginCode = $0 })).keyboardType(.numberPad).textContentType(.oneTimeCode).multilineTextAlignment(.center).font(.system(size: 30, weight: .bold, design: .monospaced)).tracking(8).padding().background(FilmotecaTheme.surface, in: RoundedRectangle(cornerRadius: 14)).onChange(of: viewModel.loginCode) { _, _ in viewModel.sanitizeLoginCode() }
+                Button { Task { if let response = await viewModel.verifyLoginCode() { await app.authenticate(response) } } } label: { Group { if viewModel.state.isLoading { ProgressView().tint(.white) } else { Text(app.tr("Confirmă codul")) } }.frame(maxWidth: .infinity) }.buttonStyle(GlassButtonStyle(prominent: true)).disabled(viewModel.state.isLoading || !viewModel.canVerifyLogin)
+                Button(app.tr("Retrimite codul")) { Task { await viewModel.resendLoginCode() } }.foregroundStyle(.white.opacity(0.75))
+            }
+            Button(app.tr("Înapoi la autentificare")) { viewModel.cancelLoginChallenge() }.font(.footnote).foregroundStyle(.white.opacity(0.6))
+        }
+    }
+
+    private var subtitle: String {
+        if let challenge = viewModel.loginChallenge {
+            return challenge.needsNewPassword
+                ? app.tr("Din motive de securitate trebuie să îți alegi o parolă nouă.")
+                : app.tr("Am trimis un cod din 6 cifre la {0}.", challenge.email)
+        }
+        return viewModel.pendingEmail != nil ? app.tr("Am trimis un cod din 6 cifre la {0}.", viewModel.pendingEmail ?? "") : app.tr("Filmele tale, pe orice ecran, cu progres sincronizat.") }
 
     private var credentialsForm: some View {
         VStack(spacing: 14) {

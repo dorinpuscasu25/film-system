@@ -55,6 +55,7 @@ class PayFilmotecaPaymentService implements TopUpPaymentProvider
             'subscriber_id' => $subscriberId,
             'amount' => $amount,
             'currency' => $currency,
+            'channel' => PaymentTopUp::CHANNEL_CARD_LEGACY,
             'status' => PaymentTopUp::STATUS_PENDING,
             'description' => $description,
             'billing_address' => $payload['billing_address'] ?? null,

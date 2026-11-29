@@ -136,6 +136,12 @@ enum Translations {
         "Continuă": ("Продолжить", "Continue"),
         "Confirmă contul": ("Подтвердить аккаунт", "Confirm account"),
         "Retrimite codul": ("Отправить код ещё раз", "Resend code"),
+        "Confirmă autentificarea": ("Подтвердите вход", "Confirm your sign-in"),
+        "Confirmă codul": ("Подтвердить код", "Confirm code"),
+        "Alege o parolă nouă": ("Выберите новый пароль", "Choose a new password"),
+        "Din motive de securitate trebuie să îți alegi o parolă nouă.": ("В целях безопасности нужно выбрать новый пароль.", "For security reasons you need to choose a new password."),
+        "Salvează parola și intră": ("Сохранить пароль и войти", "Save password and sign in"),
+        "Înapoi la autentificare": ("Назад ко входу", "Back to sign in"),
 
         // Content detail
         "Distribuție": ("В ролях", "Cast"),
