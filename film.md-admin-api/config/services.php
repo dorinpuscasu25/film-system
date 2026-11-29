@@ -17,6 +17,8 @@ return [
     'frontend' => [
         // Public storefront SPA — used to build device-pairing verification links.
         'client_url' => env('CLIENT_FRONTEND_URL', 'http://localhost:5173'),
+        // Admin SPA — invitation and notification links.
+        'admin_url' => env('ADMIN_FRONTEND_URL', 'http://localhost:5174'),
     ],
 
     'cloudflare' => [

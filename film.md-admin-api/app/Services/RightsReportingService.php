@@ -1564,7 +1564,7 @@ class RightsReportingService
             'expires_at' => now()->addHours(72),
         ]);
 
-        $acceptUrl = rtrim((string) env('ADMIN_FRONTEND_URL', 'http://localhost:5174'), '/').'/accept-invite?token='.$plainTextToken;
+        $acceptUrl = rtrim((string) config('services.frontend.admin_url'), '/').'/accept-invite?token='.$plainTextToken;
 
         Mail::to($invitation->email)->send(new UserInvitationMail(
             appName: config('app.name'),

@@ -416,8 +416,8 @@ class UserController extends ApiController
     protected function buildAcceptUrl(string $plainTextToken, bool $adminAccess): string
     {
         $frontendUrl = $adminAccess
-            ? (string) env('ADMIN_FRONTEND_URL', 'http://localhost:5174')
-            : (string) env('CLIENT_FRONTEND_URL', 'http://localhost:5173');
+            ? (string) config('services.frontend.admin_url')
+            : (string) config('services.frontend.client_url');
 
         return rtrim($frontendUrl, '/').'/accept-invite?token='.$plainTextToken;
     }
