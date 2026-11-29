@@ -81,6 +81,17 @@ class ReportingSettlementTest extends TestCase
         $this->assertSame(850.0, $october['previous_balance']);
         $this->assertSame(200.0, $october['current_net']);
         $this->assertSame(1050.0, $october['available']);
+        // Nothing paid yet: the whole balance is still carried; 0 once the 1.050 is paid.
+        $this->assertSame(1050.0, $october['remaining_to_pay']);
+        $this->assertSame(1050.0, $october['carried_over']);
+        $this->assertSame(0.0, $october['carried_over_after_payment']);
+
+        // The payout is made by the 20th of the next month: the carried balance follows the money actually paid.
+        HolderPayout::query()->create(['content_creator_id' => $this->holder->id, 'month' => '2026-10', 'amount' => 1050, 'paid_at' => '2026-11-18']);
+        Carbon::setTestNow('2026-11-19 10:00:00');
+        $october = $settlements->statement($this->holder, '2026-10');
+        $this->assertSame(1050.0, $october['paid_for_month']);
+        $this->assertSame(0.0, $october['remaining_to_pay']);
         $this->assertSame(0.0, $october['carried_over']);
     }
 

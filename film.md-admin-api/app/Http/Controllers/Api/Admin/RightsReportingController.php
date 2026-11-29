@@ -70,7 +70,7 @@ class RightsReportingController extends ApiController
             'contents' => Content::query()->orderBy('original_title')->get(['id', 'original_title'])->map(fn ($content) => ['id' => $content->id, 'title' => $content->original_title]),
             'wallet_spend_order' => PlatformSetting::getValue('wallet_spend_order', 'bonus_first'),
             'users' => User::query()->where('status', 'active')->orderBy('name')->get(['id', 'name', 'email'])->values(),
-            'settings' => ReportingSettingsVersion::query()->latest('effective_from')->get()->map(fn ($settings) => $settings->only(['id', 'domestic_country_code', 'domestic_vat_rate', 'min_payout_amount', 'bonus_in_vat_base', 'unknown_country_regime', 'effective_from', 'effective_until', 'is_active']))->values(),
+            'settings' => ReportingSettingsVersion::query()->latest('effective_from')->get()->map(fn ($settings) => $settings->only(['id', 'domestic_country_code', 'domestic_vat_rate', 'min_payout_amount', 'bonus_in_vat_base', 'store_remits_vat', 'unknown_country_regime', 'foreign_country_regime', 'effective_from', 'effective_until', 'is_active']))->values(),
         ]);
     }
 
@@ -166,6 +166,8 @@ class RightsReportingController extends ApiController
             'domestic_country_code' => ['required', 'string', 'size:2'], 'domestic_vat_rate' => ['required', 'numeric', 'min:0', 'max:100'],
             'min_payout_amount' => ['sometimes', 'numeric', 'min:0'], 'bonus_in_vat_base' => ['sometimes', 'boolean'],
             'unknown_country_regime' => ['sometimes', 'in:export,domestic,unvalidated'],
+            'foreign_country_regime' => ['sometimes', 'in:export,domestic,unvalidated'],
+            'store_remits_vat' => ['sometimes', 'boolean'],
             'wallet_spend_order' => ['sometimes', 'in:bonus_first,money_first'],
             'effective_from' => ['required', 'date'],
         ]);

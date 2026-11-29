@@ -38,8 +38,8 @@ use Illuminate\Validation\ValidationException;
 
 class RightsReportingService
 {
-    /** v3: the client's recovery schema (six fiscal scenarios, decimal arithmetic, validation). v2: contract cap. 6 — base from money actually collected (funding lots), store commission and conversion cost deducted, promotional credit excluded. */
-    public const CALCULATION_VERSION = 'v3';
+    /** v4: one rule for every titular — BR = V − D − TVAc for all, RT without VAT, the titular's invoice VAT added on top (client review of the v3 DEMO). v3: the client's recovery schema (six fiscal scenarios, decimal arithmetic, validation). v2: contract cap. 6 — base from money actually collected (funding lots), store commission and conversion cost deducted, promotional credit excluded. */
+    public const CALCULATION_VERSION = 'v4';
 
     public function __construct(
         protected ContentScopeService $contentScope,
@@ -91,7 +91,7 @@ class RightsReportingService
                 'content_title' => $entitlement->content?->original_title ?: 'Film șters',
                 'offer_name' => $entitlement->offer?->name ?: Arr::get($entitlement->meta ?? [], 'offer_name'),
                 'quality' => $entitlement->quality,
-                'rental_days' => $entitlement->offer?->rental_days,
+                'rental_days' => $this->rentalDaysOf($entitlement),
                 'gross_amount' => $gross,
                 'vat_rate' => $vatRate,
                 'vat_amount' => $vatAmount,
@@ -105,7 +105,7 @@ class RightsReportingService
                     'offer_name' => $entitlement->offer?->name,
                     'offer_type' => $entitlement->access_type,
                     'quality' => $entitlement->quality,
-                    'rental_days' => $entitlement->offer?->rental_days,
+                    'rental_days' => $this->rentalDaysOf($entitlement),
                     'access_location' => $entitlement->access_location,
                     'wallet_funding' => $walletTransaction?->meta,
                 ],
@@ -384,7 +384,10 @@ class RightsReportingService
     /**
      * The recovery schema for one sale (HolderRemunerationCalculator; the "Calcul tranzacții" sheet):
      *   V = P − B − R, D = store commission + conversion cost (+ other admitted), BF = P − R − B,
-     *   TVAc = BF × cota / (1 + cota), BR = V − D − TVA exclusă, RT = BR × CT, TVAt, TVAd, IR, ST, RA.
+     *   TVAc = BF × cota / (1 + cota), BR = V − D − TVAc (every titular), RT = BR × CT (without VAT),
+     *   TVAt = RT × cota factură (added on top), TVAd, IR = RT × cota, ST = RT + TVAt − IR, RA = BR − RT.
+     * When the store remits the VAT of App Store sales itself (setting store_remits_vat), that VAT is
+     * already inside the store's deduction and is not collected nor deducted again.
      * The contract and the fiscal profile are those in force at the purchase date. A holder whose
      * fiscal data is incomplete gets no result ("unvalidated") until it is filled in; the sale is then
      * picked up again by recalculatePending(). Of the net, the part paid with App Store credit not yet
@@ -410,6 +413,7 @@ class RightsReportingService
             'regime' => $regime,
             'vat_rate_percent' => (float) ($settings?->domestic_vat_rate ?? 20),
             'bonus_in_vat_base' => (bool) ($settings?->bonus_in_vat_base ?? false),
+            'store_vat_base' => ! $returned && (bool) ($settings?->store_remits_vat ?? false) ? (float) $sale->apple_credits : 0,
         ]);
 
         $pendingCredits = (float) $sale->fundings
@@ -461,7 +465,8 @@ class RightsReportingService
                 'gross_share_amount' => $money($take('remuneration')),
                 'vat_amount' => $money($take('invoice_vat')),
                 'vat_deductible_amount' => $money($take('vat_deductible')),
-                'base_share_amount' => $money($take('remuneration')->minus($take('invoice_vat'))),
+                // v4: the remuneration is without VAT; the invoice VAT is added on top of it.
+                'base_share_amount' => $money($take('remuneration')),
                 'withholding_rate' => $fiscal?->withholding_enabled ? $fiscal->withholding_rate : 0,
                 'withholding_amount' => $money($take('withholding')),
                 'net_payable_amount' => $money($net),
@@ -490,7 +495,8 @@ class RightsReportingService
         // (with one holder this is RA = BR − RT; several holders — question Î12 — share the same base).
         $platformShare = $distributionBase !== null ? $distributionBase->minus($totals['rt']) : $zero;
         $firstExcluded = $sale->allocations()->where('validation_status', HolderRemunerationCalculator::OK)->orderBy('id')->value('vat_excluded_amount');
-        $aggregatorResult = $calc['monetary_net']->minus($calc['deductions'])->minus($totals['rt'])->minus($calc['vat_collected'])->plus($totals['tvad']);
+        // AB = V − D − TVAc − Σ RT − Σ TVAt + Σ TVAd: the invoice VAT paid to the titulari is a cost, recovered when deductible.
+        $aggregatorResult = $calc['monetary_net']->minus($calc['deductions'])->minus($calc['vat_collected'])->minus($totals['rt'])->minus($totals['tvat'])->plus($totals['tvad']);
 
         $sale->forceFill([
             'calculation_status' => $calculationStatus,
@@ -519,16 +525,21 @@ class RightsReportingService
                 ...(($sale->calculation_snapshot['version'] ?? null) !== null && ($sale->calculation_snapshot['version'] ?? null) !== self::CALCULATION_VERSION
                     ? ['previous' => $sale->calculation_snapshot] : []),
                 'version' => self::CALCULATION_VERSION,
-                'formula' => 'Schema de recuperare: V = P − B − R; D = comision magazin + conversie + alte; BF = P − R − B(dacă bonusul nu intră în baza TVA); '
-                    .'TVAc = BF × cota / (1 + cota); TVA exclusă = 0 (PJ plătitor, TVA deductibilă) altfel TVAc; BR = V − D − TVA exclusă; '
-                    .'RT = BR × CT; TVAt = RT × cota factură / (1 + cota); TVAd = TVAt dacă e deductibilă; IR = RT × cota; ST = RT − IR; RA = BR − RT',
+                'formula' => 'Schema de recuperare v4 (aceeași regulă pentru toți titularii): V = P − B − R; D = comision magazin + conversie + alte; '
+                    .'BF = P − R − B(dacă bonusul nu intră în baza TVA); TVAc = BF × cota / (1 + cota) (fără partea cu TVA remisă de magazin); '
+                    .'BR = V − D − TVAc; RT = BR × CT (fără TVA); TVAt = RT × cota factură (adăugată peste); TVAd = TVAt dacă e deductibilă; '
+                    .'IR = RT × cota; total factură = RT + TVAt; ST = RT + TVAt − IR; RA = BR − RT',
                 'settings_version_id' => $settings?->id,
                 'regime' => $regime,
                 'bonus_in_vat_base' => (bool) ($settings?->bonus_in_vat_base ?? false),
                 'unknown_country_regime' => $settings?->unknown_country_regime ?? 'export',
+                'foreign_country_regime' => $settings?->foreign_country_regime ?? 'export',
+                'store_remits_vat' => (bool) ($settings?->store_remits_vat ?? false),
+                'store_vat_base' => (float) $money($calc['store_vat_base']),
+                'store_vat' => (float) $money($calc['store_vat']),
                 'pending_settlement_ratio' => round($pendingRatio, 6),
                 'rounding' => '2 zecimale, jumătate în sus, după fiecare înmulțire/împărțire; aritmetică zecimală',
-                // V = D + TVA exclusă + Σ RT + partea agregatorului (checks the waterfall closes)
+                // V = D + TVAc + Σ RT + partea agregatorului (checks the waterfall closes)
                 'reconciled_amount' => (float) $money($calc['deductions']->plus(HolderRemunerationCalculator::dec($firstExcluded ?? 0))->plus($totals['rt'])->plus($platformShare)),
             ],
         ])->save();
@@ -537,8 +548,11 @@ class RightsReportingService
     }
 
     /**
-     * RM or EXPORT for a delivery country (spec §16.16). A sale with no known country follows the
-     * reporting rule in force (export, domestic or not classified until clarified — question Î9).
+     * RM or EXPORT for a delivery country (spec §16.16). A viewer abroad is not presumed to be an
+     * export without VAT: online access may be taxed differently, so a sale to a foreign country
+     * follows the rule in force (export, taxed as in RM, or not classified until validated). A sale
+     * with no known country follows its own rule (question Î9). The market stays "export" for a
+     * foreign country whatever its fiscal regime.
      *
      * @return array{0: ?string, 1: string} [fiscal regime, market]
      */
@@ -547,9 +561,15 @@ class RightsReportingService
         $domestic = strtoupper((string) ($settings?->domestic_country_code ?: 'MD'));
         $country = strtoupper((string) $countryCode);
         if ($country !== '' && $country !== 'XX') {
-            return $country === $domestic
-                ? [HolderRemunerationCalculator::REGIME_DOMESTIC, 'domestic']
-                : [HolderRemunerationCalculator::REGIME_EXPORT, 'export'];
+            if ($country === $domestic) {
+                return [HolderRemunerationCalculator::REGIME_DOMESTIC, 'domestic'];
+            }
+
+            return match ($settings?->foreign_country_regime ?? 'export') {
+                'domestic' => [HolderRemunerationCalculator::REGIME_DOMESTIC, 'export'],
+                'unvalidated' => [null, 'export'],
+                default => [HolderRemunerationCalculator::REGIME_EXPORT, 'export'],
+            };
         }
 
         return match ($settings?->unknown_country_regime ?? 'export') {
@@ -557,6 +577,34 @@ class RightsReportingService
             'unvalidated' => [null, 'unknown'],
             default => [HolderRemunerationCalculator::REGIME_EXPORT, 'export'],
         };
+    }
+
+    /**
+     * The access period of a purchase in days: the offer's, else the entitlement's own window for a
+     * rental (a purchase without an offer, e.g. a manual grant), else null (permanent).
+     */
+    protected function rentalDaysOf(ContentEntitlement $entitlement): ?int
+    {
+        if ($entitlement->offer?->rental_days) {
+            return (int) $entitlement->offer->rental_days;
+        }
+        if ($entitlement->access_type === 'rental' && $entitlement->expires_at !== null) {
+            $start = Carbon::parse($entitlement->starts_at ?? $entitlement->granted_at ?? $entitlement->created_at ?? now());
+
+            return max(1, (int) round($start->diffInHours(Carbon::parse($entitlement->expires_at)) / 24));
+        }
+
+        return null;
+    }
+
+    /** "2" (days), "rental" (a rental whose length is unknown) or "permanent" — never a rental shown as permanent. */
+    protected function durationOf(ReportingSale $sale): string
+    {
+        if ($sale->rental_days) {
+            return (string) $sale->rental_days;
+        }
+
+        return ($sale->source_snapshot['offer_type'] ?? null) === 'rental' ? 'rental' : 'permanent';
     }
 
     /**
@@ -647,7 +695,7 @@ class RightsReportingService
             'timeline' => $this->dimension($sales, fn (ReportingSale $s) => $s->purchased_at?->format('Y-m-d') ?? 'N/A'),
             'countries' => $this->dimension($sales, fn (ReportingSale $s) => $s->country_code ?: 'N/A'),
             'qualities' => $this->dimension($sales, fn (ReportingSale $s) => $s->quality ?: 'N/A'),
-            'durations' => $this->dimension($sales, fn (ReportingSale $s) => $s->rental_days ? $s->rental_days.' zile' : 'Permanent'),
+            'durations' => $this->dimension($sales, fn (ReportingSale $s) => match ($key = $this->durationOf($s)) { 'permanent' => 'Permanent', 'rental' => 'Închiriere', default => $key.' zile' }),
             'channels' => $this->dimension($sales, fn (ReportingSale $s) => $s->sales_channel ?: 'N/A'),
             'payment_methods' => $this->dimension($sales, fn (ReportingSale $s) => $s->payment_method ?: 'N/A'),
             'transactions' => $sales->sortByDesc('purchased_at')->take(100)->map(fn (ReportingSale $sale) => $this->saleData($sale))->values(),
@@ -743,7 +791,7 @@ class RightsReportingService
             'countries' => $this->dimension($sales, fn (ReportingSale $s) => $s->country_code ?: 'N/A'),
             'markets' => $this->dimension($sales, fn (ReportingSale $s) => $s->market ?: 'N/A'),
             'qualities' => $this->dimension($sales, fn (ReportingSale $s) => $s->quality ?: 'N/A'),
-            'durations' => $this->dimension($sales, fn (ReportingSale $s) => $s->rental_days ? (string) $s->rental_days : 'permanent'),
+            'durations' => $this->dimension($sales, fn (ReportingSale $s) => $this->durationOf($s)),
             'payment_methods' => $this->dimension($sales, fn (ReportingSale $s) => $s->payment_method ?: 'N/A'),
             'transactions' => $sales->sortByDesc('purchased_at')->take(5000)->map(fn (ReportingSale $sale) => [
                 'purchased_at' => $sale->purchased_at?->toIso8601String(),
@@ -821,7 +869,7 @@ class RightsReportingService
             return $viewers[$key];
         };
 
-        $rows = $sales->sortBy('purchased_at')->flatMap(function (ReportingSale $sale) use ($viewerCode): Collection {
+        $rows = $sales->sortBy('purchased_at')->flatMap(function (ReportingSale $sale) use ($viewerCode, $dec): Collection {
             $allocations = $sale->allocations->isNotEmpty() ? $sale->allocations : collect([null]);
 
             return $allocations->values()->map(fn ($a, int $i) => [
@@ -845,6 +893,8 @@ class RightsReportingService
                 'vat_base' => (float) $sale->vat_base_amount,
                 'vat_rate' => (float) $sale->vat_rate / 100,
                 'vat_collected' => (float) $sale->vat_amount,
+                'store_vat_base' => (float) ($sale->calculation_snapshot['store_vat_base'] ?? 0),
+                'store_vat' => (float) ($sale->calculation_snapshot['store_vat'] ?? 0),
                 'share' => $a !== null ? (float) $a->share_percent / 100 : null,
                 'invoice_vat_rate' => $a !== null ? (float) $a->invoice_vat_rate / 100 : 0.0,
                 'withholding_rate' => $a !== null ? (float) $a->withholding_rate / 100 : 0.0,
@@ -852,6 +902,7 @@ class RightsReportingService
                 'distribution_base' => (float) ($a?->distribution_base_amount ?? 0),
                 'remuneration' => (float) ($a?->gross_share_amount ?? 0),
                 'invoice_vat' => (float) ($a?->vat_amount ?? 0),
+                'invoice_total' => (float) HolderRemunerationCalculator::money($dec($a?->gross_share_amount ?? 0)->plus($dec($a?->vat_amount ?? 0))),
                 'vat_deductible_amount' => (float) ($a?->vat_deductible_amount ?? 0),
                 'withholding' => (float) ($a?->withholding_amount ?? 0),
                 'net' => (float) ($a?->net_payable_amount ?? 0),
@@ -890,6 +941,7 @@ class RightsReportingService
                 'distribution_base_amount' => $sumAlloc('distribution_base_amount', $filmPairs),
                 'remuneration_amount' => $sumAlloc('gross_share_amount', $filmPairs),
                 'invoice_vat_amount' => $sumAlloc('vat_amount', $filmPairs),
+                'invoice_total_amount' => (float) HolderRemunerationCalculator::money($dec($sumAlloc('gross_share_amount', $filmPairs))->plus($dec($sumAlloc('vat_amount', $filmPairs)))),
                 'withholding_amount' => $sumAlloc('withholding_amount', $filmPairs),
                 'net_amount' => $sumAlloc('net_payable_amount', $filmPairs),
                 'aggregator_share_amount' => $sumAlloc('aggregator_share_amount', $filmPairs),
@@ -910,6 +962,8 @@ class RightsReportingService
                 'vat_rate' => (float) ($settings?->domestic_vat_rate ?? 20) / 100,
                 'bonus_in_vat_base' => (bool) ($settings?->bonus_in_vat_base ?? false),
                 'unknown_country_regime' => $settings?->unknown_country_regime ?? 'export',
+                'foreign_country_regime' => $settings?->foreign_country_regime ?? 'export',
+                'store_remits_vat' => (bool) ($settings?->store_remits_vat ?? false),
                 'min_payout' => (float) ($settings?->min_payout_amount ?? HolderSettlementService::DEFAULT_MIN_PAYOUT),
                 'calculation_version' => self::CALCULATION_VERSION,
             ],
@@ -931,6 +985,8 @@ class RightsReportingService
                 'distribution_base' => $sumAlloc('distribution_base_amount', $valid),
                 'remuneration' => $sumAlloc('gross_share_amount', $valid),
                 'invoice_vat' => $sumAlloc('vat_amount', $valid),
+                'invoice_total' => (float) HolderRemunerationCalculator::money($dec($sumAlloc('gross_share_amount', $valid))->plus($dec($sumAlloc('vat_amount', $valid)))),
+                'store_vat' => (float) HolderRemunerationCalculator::money($sales->reduce(fn (BigDecimal $c, ReportingSale $s) => $c->plus($dec($s->calculation_snapshot['store_vat'] ?? 0)), BigDecimal::zero())),
                 'vat_deductible' => $sumAlloc('vat_deductible_amount', $valid),
                 'withholding' => $sumAlloc('withholding_amount', $valid),
                 'net' => $sumAlloc('net_payable_amount', $valid),

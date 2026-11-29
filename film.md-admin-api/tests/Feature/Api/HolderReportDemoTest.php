@@ -21,9 +21,9 @@ use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
- * The data of DEMO-raport-titular-noiembrie-2026-v2-cu-formule.xlsx run through the real engine:
- * the backend must give the same cents as the client-validated workbook (T0001 270,28 · T0002
- * 130,42 · T0003 119,12 · T0004 not validated). With HOLDER_REPORT_JSON=path the finance report
+ * The data of DEMO-raport-titular-noiembrie-2026-v2-cu-formule.xlsx run through the real engine,
+ * on the v4 rule (one base without VAT for every titular, the invoice VAT added on top): T0001
+ * 286,91 (RT 239,09 + TVA factură 47,82) · T0002 130,42 · T0003 119,12 · T0004 not validated. With HOLDER_REPORT_JSON=path the finance report
  * is also written there, to generate the Excel from it and check its formulas against the system.
  */
 class HolderReportDemoTest extends TestCase
@@ -80,33 +80,50 @@ class HolderReportDemoTest extends TestCase
         [, $token] = PersonalAccessToken::issue($admin, 'demo-report');
         $response = $this->getJson('/api/v1/admin/finance/report?from=2026-11-01&to=2026-11-30', ['Authorization' => 'Bearer '.$token])->assertOk();
 
+        if ($path = getenv('HOLDER_REPORT_JSON')) {
+            file_put_contents($path, $response->getContent());
+        }
         $statements = collect($response->json('recovery.settlements'))->keyBy('holder.name');
-        $this->assertEqualsWithDelta(270.28, $statements['Studio Demo SRL']['current_net'], 0.001);
+        $this->assertEqualsWithDelta(286.91, $statements['Studio Demo SRL']['current_net'], 0.001);
         $this->assertEqualsWithDelta(920.00, $statements['Studio Demo SRL']['previous_balance'], 0.001);
-        $this->assertEqualsWithDelta(41.48, $statements['Studio Demo SRL']['pending_settlement'], 0.001);
-        $this->assertEqualsWithDelta(1148.80, $statements['Studio Demo SRL']['available'], 0.001);
-        $this->assertEqualsWithDelta(41.48, $statements['Studio Demo SRL']['carried_over'], 0.001);
+        $this->assertEqualsWithDelta(39.88, $statements['Studio Demo SRL']['pending_settlement'], 0.001);
+        $this->assertEqualsWithDelta(1167.03, $statements['Studio Demo SRL']['available'], 0.001);
+        // Not paid yet when the report is sent (by the 8th): the whole balance stays carried until the payout.
+        $this->assertEqualsWithDelta(1167.03, $statements['Studio Demo SRL']['remaining_to_pay'], 0.001);
+        $this->assertEqualsWithDelta(1206.91, $statements['Studio Demo SRL']['carried_over'], 0.001);
+        $this->assertEqualsWithDelta(39.88, $statements['Studio Demo SRL']['carried_over_after_payment'], 0.001);
         $this->assertEqualsWithDelta(130.42, $statements['Nord Film SRL']['current_net'], 0.001);
         $this->assertEqualsWithDelta(0.0, $statements['Nord Film SRL']['available'], 0.001);
         $this->assertEqualsWithDelta(119.12, $statements['Ion Regizorul']['current_net'], 0.001);
         $this->assertEqualsWithDelta(163.12, $statements['Ion Regizorul']['carried_over'], 0.001);
         $this->assertSame(1, $statements['Studio Nou SRL']['unvalidated_sales']);
         $this->assertSame(1, $response->json('recovery.waterfall.unvalidated'));
-
-        if ($path = getenv('HOLDER_REPORT_JSON')) {
-            file_put_contents($path, $response->getContent());
-        }
+        // Every sale of the DEMO is a 2-day rental (page 4 of the v3 PDF showed them as permanent).
+        $this->assertSame([['label' => '2', 'purchases' => 16, 'amount' => 1459]], $response->json('durations'));
 
         // What Studio Demo SRL sees when it logs in: only its films, its share, its settlement.
-        $titular = User::factory()->create(['email' => 'studio-demo@example.com', 'status' => 'active']);
+        $titular = User::factory()->create(['name' => 'Studio Demo SRL (cont titular)', 'email' => 'studio-demo@example.com', 'status' => 'active']);
         $titular->syncRoleIds([\App\Models\Role::query()->where('name', 'Producer')->value('id')]);
         $studio->forceFill(['user_id' => $titular->id])->save();
         [, $holderToken] = PersonalAccessToken::issue($titular, 'demo-holder');
         $own = $this->getJson('/api/v1/admin/finance/report?from=2026-11-01&to=2026-11-30', ['Authorization' => 'Bearer '.$holderToken])->assertOk()
             ->assertJsonPath('scope.is_holder', true)
             ->assertJsonCount(1, 'recovery.holders')
-            ->assertJsonPath('recovery.waterfall.net', 270.28)
-            ->assertJsonPath('recovery.settlements.0.available', 1148.8);
+            ->assertJsonPath('recovery.waterfall.net', 286.91)
+            ->assertJsonPath('recovery.settlements.0.available', 1167.03);
+        // The single v4 rule on the DEMO. The client's recalculation gives BR 520,30 · RT 239,08 · TVA factură 47,82 ·
+        // total 286,90; the engine rounds RT per transaction (as the Excel does, row by row), hence 239,09 and 286,91.
+        $w = $own->json('recovery.waterfall');
+        $this->assertEqualsWithDelta(732.00, $w['price'], 0.001);
+        $this->assertEqualsWithDelta(604.00, $w['monetary_net'], 0.001);
+        $this->assertEqualsWithDelta(16.04, $w['deductions'], 0.001);
+        $this->assertEqualsWithDelta(67.66, $w['vat_collected'], 0.001);
+        $this->assertEqualsWithDelta(67.66, $w['vat_excluded'], 0.001);
+        $this->assertEqualsWithDelta(520.30, $w['distribution_base'], 0.001);
+        $this->assertEqualsWithDelta(239.09, $w['remuneration'], 0.001);
+        $this->assertEqualsWithDelta(47.82, $w['invoice_vat'], 0.001);
+        $this->assertEqualsWithDelta(286.91, $w['invoice_total'], 0.001);
+        $this->assertEqualsWithDelta($w['remuneration'] + $w['invoice_vat'], $w['invoice_total'], 0.001);
         $this->assertStringNotContainsString('Nord Film', $own->getContent());
         if ($path = getenv('HOLDER_REPORT_JSON_HOLDER')) {
             file_put_contents($path, $own->getContent());

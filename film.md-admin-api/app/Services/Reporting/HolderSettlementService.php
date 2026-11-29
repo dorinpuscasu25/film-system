@@ -25,7 +25,12 @@ use Illuminate\Validation\ValidationException;
  *   Total acumulat   = sold precedent + net of the month − payouts made in the month
  *   Exigibil         = total acumulat − amounts still pending from intermediaries (App Store)
  *   Disponibil       = exigibil, if it reaches the payout threshold (or the contract ended), else 0
- *   Sold reportat    = total acumulat − disponibil
+ *   Plătit pentru lună = payouts recorded for this month and actually executed after its end (by the 20th)
+ *   Rest de plată    = disponibil − plătit pentru lună (never below 0)
+ *   Sold reportat    = total acumulat − plătit pentru lună: what is really carried, updated with the
+ *                      payouts actually executed — not with the amount that is only available. Until the
+ *                      payout is made the whole total stays carried; "sold după plata disponibilului"
+ *                      (total − disponibil) is given apart as a projection.
  *
  * A titular with sales that are not validated (fiscal data missing) is paid nothing until fixed.
  */
@@ -97,11 +102,13 @@ class HolderSettlementService
         $available = $unvalidated === 0 && ($terminated || $exigible->isGreaterThanOrEqualTo(HolderRemunerationCalculator::dec($threshold)))
             ? BigDecimal::max($exigible, BigDecimal::zero())
             : BigDecimal::zero();
-        $carried = $total->minus($available);
-
-        // Payouts that settle this report month (often made in the next month, by the 20th).
+        // Payouts that settle this report month (often made in the next month, by the 20th). Those
+        // paid inside the month are already in "plăți efectuate"; the later ones lower the carried balance.
         $monthPayouts = HolderPayout::query()->where('content_creator_id', $holder->id)->where('month', $month)->orderBy('paid_at')->get();
         $monthPayout = $monthPayouts->last();
+        $paidAfter = $sum($monthPayouts->filter(fn (HolderPayout $p) => $p->paid_at !== null && Carbon::parse($p->paid_at)->gt($end))->pluck('amount'));
+        $carried = $total->minus($paidAfter);
+        $toPay = BigDecimal::max($available->minus($paidAfter), BigDecimal::zero());
 
         return [
             'holder' => ['id' => $holder->id, 'code' => $holder->code, 'name' => $holder->name],
@@ -117,7 +124,10 @@ class HolderSettlementService
             'contract_ended' => $terminated,
             'unvalidated_sales' => $unvalidated,
             'available' => $money($available),
+            'paid_for_month' => $money($paidAfter),
+            'remaining_to_pay' => $money($toPay),
             'carried_over' => $money($carried),
+            'carried_over_after_payment' => $money($total->minus($available)),
             'below_minimum' => $unvalidated === 0 && ! $terminated && $exigible->isPositive() && $available->isZero(),
             'payouts' => $monthPayouts->map(fn (HolderPayout $p) => [
                 'id' => $p->id, 'amount' => $p->amount, 'paid_at' => $p->paid_at?->toDateString(), 'reference' => $p->reference,

@@ -51,9 +51,10 @@ class RightsReportingApiTest extends TestCase
         $sale = app(RightsReportingService::class)->capturePurchase($this->entitlement($content, $offer, 120, 'moldova'));
         $allocation = $sale->allocations->firstOrFail();
 
+        // v4: the remuneration (50, without VAT) is the same as for a non payer; the invoice VAT is added on top.
         $this->assertSame(50.0, $allocation->base_share_amount);
         $this->assertSame(10.0, $allocation->vat_amount);
-        $this->assertSame(60.0, $allocation->gross_share_amount);
+        $this->assertSame(50.0, $allocation->gross_share_amount);
         $this->assertSame(60.0, $allocation->net_payable_amount);
         $this->assertSame(10.0, $sale->platform_vat_amount);
     }

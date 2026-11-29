@@ -40,7 +40,10 @@ class HolderMonthlyReportMail extends Mailable
             .'<ul><li>Suma netă cuvenită pentru lună: '.$money($s['current_net']).'</li>'
             .'<li>Sold reportat din lunile precedente: '.$money($s['previous_balance']).'</li>'
             .((float) $s['pending_settlement'] > 0 ? '<li>În curs de decontare (App Store): '.$money($s['pending_settlement']).'</li>' : '')
-            .'<li>Sold reportat în luna următoare: '.$money($s['carried_over']).'</li></ul>'
+            .((float) ($s['paid_for_month'] ?? 0) > 0 ? '<li>Plătit deja pentru această lună: '.$money($s['paid_for_month']).'</li>' : '')
+            .'<li>Sold reportat în luna următoare (după plățile efectuate): '.$money($s['carried_over']).'</li>'
+            .((float) ($s['remaining_to_pay'] ?? 0) > 0 ? '<li>După plata sumei disponibile, soldul reportat va fi '.$money($s['carried_over_after_payment']).'</li>' : '')
+            .'</ul>'
             .$payment
             .'<p><a href="'.e($this->url).'">Deschide raportul (PDF și Excel)</a></p>'
             .'<p>Echipa Filmoteca.md</p>');

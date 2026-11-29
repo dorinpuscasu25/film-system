@@ -1497,8 +1497,8 @@ export interface RecoveryRow {
   holder_id: number | null; contract_reference: string | null; person_type: string | null; tax_residency: string | null;
   vat_payer: "DA" | "NU" | null; vat_deductible: "DA" | "NU" | null; regime: "RM" | "EXPORT" | null;
   price: number; bonus: number; refund: number; store_commission: number; fx_cost: number; other_deductions: number;
-  vat_base: number; vat_rate: number; vat_collected: number; share: number | null; invoice_vat_rate: number; withholding_rate: number;
-  vat_excluded: number; distribution_base: number; remuneration: number; invoice_vat: number; vat_deductible_amount: number;
+  vat_base: number; vat_rate: number; vat_collected: number; store_vat_base: number; store_vat: number; share: number | null; invoice_vat_rate: number; withholding_rate: number;
+  vat_excluded: number; distribution_base: number; remuneration: number; invoice_vat: number; invoice_total: number; vat_deductible_amount: number;
   withholding: number; net: number; aggregator_share: number; aggregator_result: number;
   validation: string; validation_label: string | null; channel: string | null; settlement: "settled" | "pending";
   status: "completed" | "returned"; viewer: string; offer: string | null; quality: string | null;
@@ -1507,22 +1507,26 @@ export interface RecoveryStatement {
   holder: { id: number; code: string | null; name: string }; month: string;
   previous_balance: number; current_net: number; current_adjustments: number; paid_in_month: number; total: number;
   pending_settlement: number; exigible: number; min_payout: number; contract_ended: boolean; unvalidated_sales: number;
-  available: number; carried_over: number; below_minimum: boolean; fiscal_document_received: boolean;
+  available: number; paid_for_month: number; remaining_to_pay: number; carried_over: number; carried_over_after_payment: number;
+  below_minimum: boolean; fiscal_document_received: boolean;
 }
 export interface RecoveryReport {
-  parameters: { vat_rate: number; bonus_in_vat_base: boolean; unknown_country_regime: string; min_payout: number; calculation_version: string };
+  parameters: {
+    vat_rate: number; bonus_in_vat_base: boolean; unknown_country_regime: string; foreign_country_regime: string; store_remits_vat: boolean;
+    min_payout: number; calculation_version: string;
+  };
   holders: RecoveryHolder[];
   waterfall: {
     domestic_amount: number; export_amount: number; unclassified_amount: number; price: number; bonus: number; refund: number;
     monetary_net: number; store_commission: number; fx_cost: number; other_deductions: number; deductions: number;
     vat_collected: number; vat_excluded: number; distribution_base: number; remuneration: number; invoice_vat: number;
-    vat_deductible: number; withholding: number; net: number; aggregator_share: number | null; aggregator_result: number | null;
+    invoice_total: number; store_vat: number; vat_deductible: number; withholding: number; net: number; aggregator_share: number | null; aggregator_result: number | null;
     adjustments_net: number; share_percents: number[]; unvalidated: number; without_contract: number; viewers: number;
   };
   films: Array<{
     content_id: number; title: string; holders: string[]; share_percents: number[]; purchases: number; gross_amount: number;
     domestic_amount: number; export_amount: number; bonus_amount: number; refund_amount: number; deductions_amount: number;
-    distribution_base_amount: number; remuneration_amount: number; invoice_vat_amount: number; withholding_amount: number;
+    distribution_base_amount: number; remuneration_amount: number; invoice_vat_amount: number; invoice_total_amount: number; withholding_amount: number;
     net_amount: number; aggregator_share_amount: number; unvalidated: number; returned: number;
   }>;
   rows: RecoveryRow[];

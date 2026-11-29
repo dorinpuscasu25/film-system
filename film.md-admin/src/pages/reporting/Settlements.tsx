@@ -13,7 +13,8 @@ export type Statement = {
   month: string;
   previous_balance: number; current_net: number; current_adjustments: number; paid_in_month: number; total: number;
   pending_settlement: number; exigible: number; min_payout: number; contract_ended: boolean; unvalidated_sales: number;
-  available: number; carried_over: number; below_minimum: boolean; fiscal_document_received: boolean;
+  available: number; paid_for_month: number; remaining_to_pay: number; carried_over: number; carried_over_after_payment: number;
+  below_minimum: boolean; fiscal_document_received: boolean;
   payouts: Array<{ id: number; amount: number; paid_at: string; reference: string | null; fiscal_document_received: boolean; fiscal_document_reference: string | null }>;
 };
 type SettlementsData = {
@@ -119,13 +120,13 @@ export function Settlements({ canManage, onError }: { canManage: boolean; onErro
 
     <Card>
       <CardHeader><CardTitle>Situația decontărilor · {monthLabel(month)}</CardTitle>
-        <CardDescription>Disponibil = sold precedent + suma netă a lunii − plăți − sume în curs de decontare, dacă depășește pragul (sau contractul a încetat). Altfel suma se reportează.</CardDescription></CardHeader>
+        <CardDescription>Disponibil = sold precedent + suma de achitat a lunii − plăți − sume în curs de decontare, dacă depășește pragul (sau contractul a încetat). Reportat = total acumulat − plățile executate pentru lună: până la plată, suma rămâne în sold.</CardDescription></CardHeader>
       <CardContent className="p-0">
         {loading ? <div className="flex h-32 items-center justify-center"><LoaderCircleIcon className="h-5 w-5 animate-spin text-muted-foreground" /></div> :
         <div className="overflow-x-auto"><Table><TableHeader><TableRow>
           <TableHead>Titular</TableHead><TableHead className="text-right">Sold precedent</TableHead><TableHead className="text-right">Net lună</TableHead>
           <TableHead className="text-right">Plăți în lună</TableHead><TableHead className="text-right">În curs</TableHead><TableHead className="text-right">Prag</TableHead>
-          <TableHead className="text-right">Disponibil</TableHead><TableHead className="text-right">Reportat</TableHead><TableHead>Plată pentru lună</TableHead>
+          <TableHead className="text-right">Disponibil</TableHead><TableHead className="text-right">Rest de plată</TableHead><TableHead className="text-right">Reportat</TableHead><TableHead>Plată pentru lună</TableHead>
         </TableRow></TableHeader><TableBody>
           {(data?.statements ?? []).map((s) => <TableRow key={s.holder.id}>
             <TableCell><p className="font-medium">{s.holder.name}</p><p className="font-mono text-[11px] text-muted-foreground">{s.holder.code}</p>
@@ -136,7 +137,8 @@ export function Settlements({ canManage, onError }: { canManage: boolean; onErro
             <TableCell className="text-right tabular-nums">{money(s.pending_settlement)}</TableCell>
             <TableCell className="text-right tabular-nums text-muted-foreground">{money(s.min_payout)}</TableCell>
             <TableCell className="text-right font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">{money(s.available)}</TableCell>
-            <TableCell className="text-right tabular-nums">{money(s.carried_over)}</TableCell>
+            <TableCell className="text-right tabular-nums">{money(s.remaining_to_pay)}</TableCell>
+            <TableCell className="text-right tabular-nums">{money(s.carried_over)}{s.remaining_to_pay > 0 ? <p className="text-[11px] text-muted-foreground">după plată {money(s.carried_over_after_payment)}</p> : null}</TableCell>
             <TableCell className="min-w-[220px] text-xs">
               {s.payouts.map((p) => <div key={p.id} className="mb-1 flex items-center gap-2">
                 <span className="tabular-nums">{money(p.amount)} · {new Date(p.paid_at).toLocaleDateString("ro-MD")}</span>

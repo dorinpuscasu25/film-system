@@ -23,25 +23,27 @@ const AMBER = "B45309";
 
 /** What each amount means, in words a non-accountant would use. */
 const GLOSSARY: Array<[string, string]> = [
-  ["Vânzări (încasări)", "Totalul plătit de spectatori pentru filme în perioada aleasă, cu TVA inclus."],
+  ["Valoarea achizițiilor", "Prețul tuturor cumpărărilor de filme din perioadă, cu TVA inclus, inclusiv partea plătită cu bonus și cumpărările rambursate. Nu sunt bani încasați."],
   ["Cumpărări", "De câte ori a fost cumpărat sau închiriat un film. Un spectator poate face mai multe cumpărări."],
   ["Spectatori plătitori", "Câte persoane diferite au cumpărat cel puțin un film."],
-  ["TVA", "Partea din preț care se datorează statului ca taxă pe valoarea adăugată. Se aplică vânzărilor din Moldova; vânzările în străinătate nu au TVA."],
-  ["Venit fără TVA", "Vânzările minus TVA — banii care se împart între titulari și platformă."],
-  ["Partea titularilor", "Suma cuvenită deținătorilor drepturilor de autor, după procentul din contract, înainte de impozitul reținut."],
+  ["TVA", "Partea din preț care se datorează statului ca taxă pe valoarea adăugată. Se aplică vânzărilor din Moldova; doar vânzările validate ca export nu au TVA (un spectator din străinătate nu înseamnă automat export)."],
+  ["Venit fără TVA", "Banii încasați efectiv minus deducerile admise și TVA aferentă vânzărilor (baza de repartizare) — se împart între titulari și platformă."],
+  ["Partea titularilor", "Remunerația deținătorilor drepturilor de autor, fără TVA: baza de repartizare × procentul din contract, înainte de impozitul reținut."],
   ["Impozit reținut", "Impozitul pe care platforma îl reține din partea titularilor persoane fizice și îl achită la stat în numele lor."],
-  ["De plătit titularilor", "Suma care trebuie virată efectiv titularilor: partea lor minus impozitul reținut."],
+  ["De plătit titularilor", "Suma care trebuie virată efectiv titularilor: remunerația plus TVA din factura lor (dacă sunt plătitori TVA), minus impozitul reținut."],
   ["Partea platformei", "Ce rămâne la Filmoteca.md din venitul fără TVA după partea titularilor."],
   ["Rambursări", "Bani returnați spectatorilor pentru cumpărări anulate."],
   ["Bonus de bun venit", "Credit oferit gratuit de Filmoteca.md la înregistrare. Spectatorul îl poate folosi la cumpărări, dar nu sunt bani încasați, de aceea nu se împart."],
   ["Comision Apple (App Store)", "Comisionul efectiv reținut de Apple din cumpărările făcute cu credite cumpărate în aplicația iOS (până la decontarea Apple: estimat). Se scade înainte de împărțire, conform contractului."],
-  ["Valoarea monetară netă", "Prețul achizițiilor minus bonusurile și rambursările: banii încasați efectiv (V = P − B − R)."],
-  ["TVA colectată", "TVA inclusă în prețul vânzărilor livrate în Moldova (20/120 din preț); la export 0. Se afișează informativ."],
-  ["TVA exclusă din baza de repartizare", "Pentru titularul plătitor de TVA cu TVA deductibilă pentru Filmoteca: 0. Pentru ceilalți titulari: egală cu TVA colectată."],
-  ["Baza de repartizare", "Valoarea monetară netă minus deducerile admise și TVA exclusă. Se împarte între titular și Filmoteca după procentul din contract."],
-  ["Remunerația titularului", "Baza de repartizare × procentul din contract. Pentru plătitorul de TVA include TVA din factura lui (nu se adaugă peste)."],
-  ["Disponibil pentru plată", "Suma care se virează acum: sold precedent + suma netă a perioadei − plăți efectuate − sume în curs de decontare, dacă depășește pragul minim (1.000 MDL)."],
-  ["Sold reportat", "Suma cuvenită care nu se plătește încă (sub prag sau nedecontată de intermediari) și se adaugă la luna următoare."],
+  ["Valoarea monetară netă", "Valoarea achizițiilor minus bonusurile și rambursările: banii încasați efectiv (V = P − B − R)."],
+  ["TVA aferentă vânzărilor", "TVA inclusă în prețul vânzărilor în Moldova (20/120 din preț); la exportul validat 0. Se scade din baza de repartizare pentru toți titularii. Dacă App Store a achitat el TVA, aceasta e deja în comisionul lui și nu se scade de două ori."],
+  ["Baza de repartizare", "Valoarea monetară netă minus deducerile admise și TVA aferentă vânzărilor: venitul net fără TVA. Este aceeași pentru toți titularii și se împarte după procentul din contract."],
+  ["Remunerația titularului", "Baza de repartizare × procentul din contract, fără TVA. Statutul TVA al titularului nu o modifică."],
+  ["TVA factură titular", "Pentru titularul plătitor de TVA: remunerația × cota TVA, adăugată peste remunerație. Pentru neplătitori: 0."],
+  ["Total factură", "Remunerația + TVA factură: suma de pe factura titularului."],
+  ["Total de achitat", "Total factură minus impozitul reținut la sursă (doar persoanele fizice; impozitul se calculează pe remunerație)."],
+  ["Disponibil pentru plată", "Suma care se poate vira: sold precedent + suma de achitat a perioadei − plăți efectuate − sume în curs de decontare, dacă depășește pragul minim (1.000 MDL)."],
+  ["Sold reportat", "Suma cuvenită care nu a fost încă plătită efectiv (sub prag, nedecontată de intermediari sau neplătită încă) și se adaugă la luna următoare. Scade doar după executarea plății."],
   ["Nevalidat", "Tranzacție la care lipsesc date fiscale ale titularului: nu se calculează și nu se plătește până la completare."],
   ["Comision bancă", "Comisionul pentru plățile cu cardul, Apple Pay, Google Pay și MIA. Îl plătește Filmoteca.md; nu se scade din partea titularilor."],
   ["Procent din contract", "Cota titularului din suma de împărțit, așa cum e scrisă în contractul pentru fiecare film."],
@@ -78,6 +80,7 @@ function periodLabel(report: Report): string {
 
 function durationLabel(value: string): string {
   if (value === "permanent") return "Cumpărare permanentă";
+  if (value === "rental") return "Închiriere (durată nespecificată)";
   const days = Number(value);
   return Number.isFinite(days) ? `Închiriere ${days} ${days === 1 ? "zi" : "zile"}` : value;
 }
@@ -114,7 +117,7 @@ function glossaryFor(report: Report): Array<[string, string]> {
   return report.scope.is_holder ? GLOSSARY.filter(([term]) => !PLATFORM_ONLY_TERMS.has(term)) : GLOSSARY;
 }
 
-type FlowStep = { label: string; value: number; hint: string; kind: "start" | "minus" | "subtotal" | "result" | "info" };
+type FlowStep = { label: string; value: number; hint: string; kind: "start" | "minus" | "plus" | "subtotal" | "result" | "info" };
 
 /** "Carbon 50% · Teambuilding 40%" — the contract share of each film in the report. */
 function contractShares(report: Report): string {
@@ -140,19 +143,20 @@ function recoveryFlow(report: Report): FlowStep[] {
     steps.push({ label: "Vânzări în Republica Moldova", value: w.domestic_amount, hint: "informativ: livrate în RM, cu TVA inclusă", kind: "info" });
     steps.push({ label: "Vânzări clasificate fiscal ca export", value: w.export_amount, hint: "informativ: livrate în afara RM, TVA 0%", kind: "info" });
   }
-  steps.push({ label: "1. Valoarea totală a achizițiilor", value: w.price, hint: "prețul tuturor cumpărărilor, inclusiv partea plătită cu bonus", kind: "start" });
+  steps.push({ label: "1. Valoarea totală a achizițiilor", value: w.price, hint: "prețul tuturor cumpărărilor, inclusiv partea plătită cu bonus și cumpărările rambursate — nu sunt bani încasați", kind: "start" });
   steps.push({ label: "2. Bonusuri promoționale utilizate", value: -w.bonus, hint: "credit gratuit oferit de Filmoteca.md; nu sunt bani încasați", kind: "minus" });
   steps.push({ label: "3. Rambursări monetare", value: -w.refund, hint: "bani întorși spectatorilor pentru cumpărări anulate", kind: "minus" });
-  steps.push({ label: "4. Valoarea monetară netă", value: w.monetary_net, hint: "banii încasați efectiv (V = P − B − R)", kind: "subtotal" });
-  steps.push({ label: "5. Deduceri comerciale admise", value: -w.deductions, hint: w.deductions > 0 ? `comision App Store ${m(w.store_commission)} · conversie ${m(w.fx_cost)}${w.other_deductions > 0 ? ` · alte ${m(w.other_deductions)}` : ""}` : "comision App Store / Google Play și conversie; aici nu au fost", kind: "minus" });
+  steps.push({ label: "4. Valoarea monetară netă (bani încasați efectiv)", value: w.monetary_net, hint: "V = P − B − R", kind: "subtotal" });
+  steps.push({ label: "5. Deduceri comerciale admise", value: -w.deductions, hint: w.deductions > 0 ? `comision App Store ${m(w.store_commission)} · conversie ${m(w.fx_cost)}${w.other_deductions > 0 ? ` · alte ${m(w.other_deductions)}` : ""}${(w.store_vat ?? 0) > 0 ? ` · include TVA ${m(w.store_vat)} achitată de magazin` : ""}` : "comision App Store / Google Play și conversie; aici nu au fost", kind: "minus" });
   steps.push({ label: "   Comision bancă (card, Apple Pay, Google Pay, MIA)", value: 0, hint: "îl plătește Filmoteca.md; nu se scade din partea titularilor", kind: "info" });
-  steps.push({ label: "6. TVA colectată din vânzări (informativ)", value: w.vat_collected, hint: "TVA datorată statului din vânzările în Moldova", kind: "info" });
-  steps.push({ label: "7. TVA exclusă din baza de repartizare", value: -w.vat_excluded, hint: w.vat_excluded === 0 && w.vat_collected > 0 ? "0: titular plătitor de TVA, cu TVA deductibilă pentru Filmoteca" : "se scade pentru titularii neplătitori de TVA și persoanele fizice", kind: "minus" });
-  steps.push({ label: "8. Baza de repartizare", value: w.distribution_base, hint: "se împarte între titular și Filmoteca după contract", kind: "subtotal" });
-  steps.push({ label: holder ? "10. Remunerația ta (9. cota din contract)" : "10. Remunerația titularilor (9. cota din contract)", value: w.remuneration, hint: shares ? `procent din contract: ${shares}` : "baza × procentul din contract", kind: "subtotal" });
-  if (w.invoice_vat > 0) steps.push({ label: "11.    din care TVA aferentă facturii titularului", value: w.invoice_vat, hint: "inclusă în remunerație; nu se adaugă peste ea", kind: "info" });
-  steps.push({ label: "12. Impozit reținut la sursă", value: -w.withholding, hint: "12% pentru persoane fizice; achitat la stat în numele titularului", kind: "minus" });
-  steps.push({ label: holder ? "13. Suma netă cuvenită ție" : "13. Suma netă cuvenită titularilor", value: w.net, hint: w.unvalidated > 0 ? `fără ${plural(w.unvalidated, "tranzacție nevalidată", "tranzacții nevalidate")} (date fiscale lipsă)` : "remunerația minus impozitul reținut", kind: "result" });
+  steps.push({ label: "6. TVA aferentă vânzărilor", value: -w.vat_collected, hint: (w.store_vat ?? 0) > 0 ? "TVA datorată statului din vânzările în RM; TVA achitată deja de App Store nu se mai scade o dată" : "TVA datorată statului din vânzările în RM; se scade pentru toți titularii (la export validat: 0)", kind: "minus" });
+  steps.push({ label: "7. Baza de repartizare (venit net fără TVA)", value: w.distribution_base, hint: "BR = V − D − TVA vânzări; aceeași pentru toți titularii, se împarte după contract", kind: "subtotal" });
+  steps.push({ label: holder ? "9. Remunerația ta fără TVA (8. cota din contract)" : "9. Remunerația titularilor fără TVA (8. cota din contract)", value: w.remuneration, hint: shares ? `procent din contract: ${shares}` : "baza × procentul din contract", kind: "subtotal" });
+  steps.push({ label: "10. TVA factură titular, adăugată", value: w.invoice_vat, hint: w.invoice_vat > 0 ? "remunerația × cota TVA, adăugată peste remunerație (titular plătitor de TVA)" : "0: titularul nu este plătitor de TVA", kind: w.invoice_vat > 0 ? "plus" : "info" });
+  steps.push({ label: "11. Total factură", value: w.invoice_total ?? w.remuneration + w.invoice_vat, hint: "remunerația + TVA factură", kind: "subtotal" });
+  steps.push({ label: "12. Impozit reținut la sursă", value: -w.withholding, hint: "12% pentru persoane fizice, calculat pe remunerație; achitat la stat în numele titularului", kind: "minus" });
+  steps.push({ label: holder ? "13. Total de achitat ție" : "13. Total de achitat titularilor", value: w.net, hint: w.unvalidated > 0 ? `fără ${plural(w.unvalidated, "tranzacție nevalidată", "tranzacții nevalidate")} (date fiscale lipsă)` : "total factură − impozit reținut", kind: "result" });
+  if (!holder && w.vat_deductible > 0) steps.push({ label: "TVA deductibilă pentru Filmoteca", value: w.vat_deductible, hint: "se evidențiază separat; nu modifică baza de repartizare", kind: "info" });
   if (w.adjustments_net !== 0) steps.push({ label: "Regularizări din lunile închise", value: w.adjustments_net, hint: "ex. cumpărări returnate după închiderea lunii", kind: "info" });
   if (!holder && w.aggregator_share !== null) steps.push({ label: "Partea contractuală a Filmoteca.md", value: w.aggregator_share, hint: "baza de repartizare − remunerația titularilor; nu e profit net", kind: "info" });
   return steps;
@@ -218,7 +222,7 @@ function moneyFlow(report: Report): FlowStep[] {
 
 function signedMoney(step: FlowStep, cur: string): string {
   const text = `${moneyFormat.format(Math.abs(step.value))} ${cur}`;
-  return step.value < 0 ? `− ${text}` : text;
+  return step.value < 0 ? `− ${text}` : step.kind === "plus" && step.value > 0 ? `+ ${text}` : text;
 }
 
 /** Plain sentences a reader can repeat in a meeting without interpreting tables. */
@@ -227,12 +231,18 @@ export function financeHighlights(report: Report): string[] {
   const cur = s.currency;
   const lines: string[] = [];
 
+  const w = report.recovery?.waterfall;
   if (s.purchases === 0) {
     lines.push(`În perioada ${periodLabel(report)} nu a fost vândut niciun film.`);
   } else {
     lines.push(
-      `În perioada ${periodLabel(report)} spectatorii au cumpărat filme de ${n(s.purchases)} ${s.purchases === 1 ? "dată" : "ori"}, în total ${moneyFormat.format(s.gross_amount)} ${cur}, ${s.buyers === 1 ? "de la o singură persoană" : `de la ${n(s.buyers)} persoane diferite`}.`,
+      `În perioada ${periodLabel(report)} spectatorii au cumpărat filme de ${n(s.purchases)} ${s.purchases === 1 ? "dată" : "ori"}, ${s.buyers === 1 ? "o singură persoană" : `${n(s.buyers)} persoane diferite`}; valoarea achizițiilor este ${moneyFormat.format(s.gross_amount)} ${cur}.`,
     );
+    if (w && (w.bonus > 0 || w.refund > 0)) {
+      lines.push(
+        `Valoarea achizițiilor nu înseamnă bani încasați: include ${[w.bonus > 0 ? `${moneyFormat.format(w.bonus)} ${cur} plătiți cu bonus promoțional` : null, w.refund > 0 ? `${moneyFormat.format(w.refund)} ${cur} rambursați` : null].filter(Boolean).join(" și ")}. Banii încasați efectiv (valoarea monetară netă) sunt ${moneyFormat.format(w.monetary_net)} ${cur}.`,
+      );
+    }
     lines.push(`În medie, o cumpărare a costat ${moneyFormat.format(s.gross_amount / s.purchases)} ${cur}.`);
 
     const top = report.by_film[0];
@@ -242,16 +252,31 @@ export function financeHighlights(report: Report): string[] {
       );
     }
 
-    if (s.gross_amount > 0) {
+    if (w && w.monetary_net > 0) {
+      // Per 100 MDL actually collected, the remuneration without VAT after withholding — never the invoice total.
+      const per100 = (value: number) => moneyFormat.format(share(value, w.monetary_net));
+      lines.push(
+        report.scope.is_holder
+          ? `Din fiecare 100 ${cur} încasați efectiv pentru filmele tale, îți revin ${per100(w.remuneration - w.withholding)} ${cur} ca remunerație fără TVA${w.withholding > 0 ? ", după impozitul reținut" : ""}. Restul înseamnă TVA aferentă vânzărilor, comisioanele magazinelor și partea platformei — pașii sunt în tabelul „De la vânzări la suma de achitat”.` +
+            (w.invoice_vat > 0 ? ` Pe lângă remunerație, pe factura ta se adaugă TVA de ${moneyFormat.format(w.invoice_vat)} ${cur}, pe care o datorezi statului.` : "")
+          : `Din fiecare 100 ${cur} încasați efectiv: ${per100(w.vat_collected)} ${cur} sunt TVA aferentă vânzărilor, ${per100(w.deductions)} ${cur} deduceri ale magazinelor, ${per100(w.remuneration)} ${cur} remunerația titularilor (fără TVA) și ${per100(w.aggregator_share ?? 0)} ${cur} partea contractuală a platformei.`,
+      );
+    } else if (s.gross_amount > 0) {
       const per100 = (value: number) => moneyFormat.format(share(value, s.gross_amount));
       lines.push(
         report.scope.is_holder
-          ? `Din fiecare 100 ${cur} plătiți de spectatori pentru filmele tale, ${per100(s.holder_net_amount)} ${cur} îți revin după impozit. Diferența înseamnă TVA, bonusuri, comisionul Apple și partea platformei — pașii sunt în tabelul „De la vânzări la suma de plată”.`
+          ? `Din fiecare 100 ${cur} plătiți de spectatori pentru filmele tale, ${per100(s.holder_gross_amount - s.withholding_amount)} ${cur} îți revin ca remunerație după impozit.`
           : `Din fiecare 100 ${cur} plătiți de spectatori: ${per100(s.vat_amount)} ${cur} sunt TVA, ${per100(s.holder_gross_amount)} ${cur} revin titularilor și ${per100(s.platform_share_amount)} ${cur} rămân platformei.`,
       );
     }
 
-    if (s.holder_gross_amount > 0) {
+    if (w && w.remuneration > 0) {
+      lines.push(
+        `${report.scope.is_holder ? "Ți se datorează" : "Titularilor li se datorează"} ${moneyFormat.format(w.net)} ${cur}: remunerația fără TVA ${moneyFormat.format(w.remuneration)} ${cur}` +
+          (w.invoice_vat > 0 ? ` + TVA factură ${moneyFormat.format(w.invoice_vat)} ${cur}` : "") +
+          (w.withholding > 0 ? ` − impozit reținut ${moneyFormat.format(w.withholding)} ${cur}, achitat la stat de platformă` : "") + ".",
+      );
+    } else if (s.holder_gross_amount > 0) {
       lines.push(
         `Titularilor li se datorează ${moneyFormat.format(s.holder_net_amount)} ${cur}` +
           (s.withholding_amount > 0 ? `, după ce platforma reține și achită la stat impozit de ${moneyFormat.format(s.withholding_amount)} ${cur}.` : "."),
@@ -259,7 +284,7 @@ export function financeHighlights(report: Report): string[] {
     }
 
     if (s.export_amount > 0) {
-      lines.push(`${pct(share(s.export_amount, s.gross_amount))} din vânzări au venit din afara Moldovei (${moneyFormat.format(s.export_amount)} ${cur}, fără TVA).`);
+      lines.push(`${pct(share(s.export_amount, s.gross_amount))} din valoarea achizițiilor (${moneyFormat.format(s.export_amount)} ${cur}) sunt vânzări în afara Moldovei clasificate fiscal ca export, fără TVA.`);
     }
 
     const bestDay = [...report.timeline].sort((a, b) => b.amount - a.amount)[0];
@@ -285,7 +310,6 @@ export function financeHighlights(report: Report): string[] {
     lines.push(`Au fost rambursate ${plural(s.refunds, "cumpărare", "cumpărări")}, în valoare de ${moneyFormat.format(s.refund_amount)} ${cur}.`);
   }
 
-  const w = report.recovery?.waterfall;
   if (w && w.unvalidated > 0) {
     lines.push(`Atenție: ${plural(w.unvalidated, "tranzacție nu este validată", "tranzacții nu sunt validate")} — lipsesc date fiscale ale titularului. Ele nu se calculează și nu se plătesc până la completarea datelor.`);
   }
@@ -430,7 +454,7 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
         headerRows: 1,
         widths: ["*", 150, 50, 75, 45],
         body: [
-          [headerCell(firstColumn, "left"), headerCell(""), headerCell("Cumpărări"), headerCell("Vânzări"), headerCell("%")],
+          [headerCell(firstColumn, "left"), headerCell(""), headerCell("Cumpărări"), headerCell(report.recovery ? "Valoare achiziții" : "Vânzări"), headerCell("%")],
           ...rows.map((r) => [
             cell(label(r.label), "left"),
             { ...bar(r.amount, max, 140), margin: [4, 0, 0, 0] },
@@ -446,6 +470,9 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
 
   const flow = moneyFlow(report);
   const recovery = report.recovery;
+  /** The invoice VAT added on top of a holder's remuneration (to pay = remuneration + VAT − withholding). */
+  const invoiceVatOf = (h: { gross_share_amount: number; withholding_amount: number; net_payable_amount: number }) =>
+    Math.max(0, Math.round((h.net_payable_amount - h.gross_share_amount + h.withholding_amount) * 100) / 100);
   const VAT_LABEL: Record<string, string> = { payer: "Plătitor TVA", non_payer: "Neplătitor TVA", not_applicable: "Neaplicabil (persoană fizică)" };
   const holderInfo = (h: NonNullable<typeof recovery>["holders"][number]) => [
     ["Titular", h.name],
@@ -480,19 +507,22 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
 
   const kpiRows = [
     [
-      kpi("Vânzări", m(s.gross_amount), "plătit de spectatori, cu TVA"),
+      recovery
+        ? kpi("Valoarea achizițiilor", m(s.gross_amount), recovery.waterfall.bonus + recovery.waterfall.refund > 0 ? "nu sunt bani încasați: include bonusuri și rambursări" : "prețul cumpărărilor, cu TVA")
+        : kpi("Vânzări", m(s.gross_amount), "plătit de spectatori, cu TVA"),
+      ...(recovery ? [kpi("Bani încasați efectiv", m(recovery.waterfall.monetary_net), `valoarea achizițiilor − bonusuri ${m(recovery.waterfall.bonus)} − rambursări ${m(recovery.waterfall.refund)}`, INK)] : []),
       kpi(
         "Cumpărări",
         n(s.purchases),
-        `${s.buyers === 1 ? "de la un singur spectator" : `de la ${n(s.buyers)} spectatori`}${report.money_flow?.returned_count ? ` · ${plural(report.money_flow.returned_count, "returnată", "returnate")}` : ""}`,
+        `${s.buyers === 1 ? "de la un singur spectator" : `de la ${n(s.buyers)} spectatori`}${recovery ? ` · ${plural(s.films_sold, "film", "filme")}` : ""}${report.money_flow?.returned_count ? ` · ${plural(report.money_flow.returned_count, "returnată", "returnate")}` : ""}`,
       ),
-      kpi("Filme vândute", n(s.films_sold), "titluri cu cel puțin o cumpărare"),
+      ...(recovery ? [] : [kpi("Filme vândute", n(s.films_sold), "titluri cu cel puțin o cumpărare")]),
     ],
     recovery ? [
-      kpi(report.scope.is_holder ? "Remunerația ta" : "Remunerația titularilor", m(recovery.waterfall.remuneration), recovery.waterfall.invoice_vat > 0 ? `din care TVA factură ${m(recovery.waterfall.invoice_vat)}` : "după procentul din contract", INK),
-      kpi("Suma netă cuvenită", m(recovery.waterfall.net), recovery.waterfall.withholding > 0 ? `după impozit reținut ${m(recovery.waterfall.withholding)}` : "fără impozit reținut", GREEN),
+      kpi(report.scope.is_holder ? "Remunerația ta fără TVA" : "Remunerația titularilor fără TVA", m(recovery.waterfall.remuneration), recovery.waterfall.invoice_vat > 0 ? `+ TVA factură ${m(recovery.waterfall.invoice_vat)} = total factură ${m(recovery.waterfall.invoice_total ?? recovery.waterfall.remuneration + recovery.waterfall.invoice_vat)}` : "după procentul din contract", INK),
+      kpi("Total de achitat", m(recovery.waterfall.net), recovery.waterfall.withholding > 0 ? `după impozit reținut ${m(recovery.waterfall.withholding)}` : recovery.waterfall.invoice_vat > 0 ? "remunerație + TVA factură" : "fără impozit reținut", GREEN),
       settlements.length
-        ? kpi("Disponibil pentru plată", m(sumOf("available")), `sold reportat ${m(sumOf("carried_over"))}`, GREEN)
+        ? kpi("Disponibil pentru plată", m(sumOf("available")), `sold reportat după plățile executate ${m(sumOf("carried_over"))}`, GREEN)
         : kpi("Spectatori", n(recovery.waterfall.viewers), "persoane diferite", INK),
     ] : [
       kpi("De plătit titularilor", m(s.holder_net_amount), "după impozitul reținut", GREEN),
@@ -557,8 +587,10 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
       {
         stack: [
           ...sectionTitle(
-            "De la vânzări la suma de plată",
-            "Pas cu pas: ce se scade din prețul plătit de spectatori până la suma virată titularului.",
+            "De la vânzări la suma de achitat",
+            recovery
+              ? "Aceeași regulă pentru toți titularii: procentul din contract se aplică venitului net fără TVA; TVA din factura titularului se adaugă peste remunerație."
+              : "Pas cu pas: ce se scade din prețul plătit de spectatori până la suma virată titularului.",
           ),
           {
             table: {
@@ -566,7 +598,7 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
               body: [
                 [headerCell("", "left"), headerCell("Suma")],
                 ...flow.map((step) => {
-                  const strong = step.kind !== "minus" && step.kind !== "info";
+                  const strong = step.kind !== "minus" && step.kind !== "plus" && step.kind !== "info";
                   const tone = step.kind === "result" ? color(GREEN) : step.kind === "minus" ? color(BRAND) : step.kind === "info" ? color(MUTED) : color(INK);
                   const fill = step.kind === "subtotal" || step.kind === "result" ? color(ZEBRA) : undefined;
                   return [
@@ -596,37 +628,40 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
 
       ...(settlements.length === 0 ? [] : [{
         stack: [
-          ...sectionTitle("Situația decontărilor", "Suma calculată nu este întotdeauna egală cu suma virată acum: se ține cont de soldul din lunile trecute, de plățile făcute, de banii încă neîncasați de la Apple și de pragul minim de plată."),
+          ...sectionTitle("Situația decontărilor", "Suma calculată nu este întotdeauna egală cu suma virată acum: se ține cont de soldul din lunile trecute, de plățile făcute, de banii încă neîncasați de la Apple și de pragul minim de plată. Soldul reportat scade doar după ce plata e executată efectiv."),
           {
             table: {
               headerRows: 1,
-              widths: settlements.length === 1 ? ["*", 110] : ["*", 62, 62, 52, 58, 58, 62],
+              widths: settlements.length === 1 ? ["*", 110] : ["*", 56, 56, 46, 50, 56, 50, 56],
               body: settlements.length === 1
                 ? [
                     [headerCell("", "left"), headerCell("Suma")],
                     ...([
                       ["Sold reportat din perioadele precedente", settlements[0].previous_balance, false],
-                      ["Remunerația netă a perioadei", settlements[0].current_net, false],
+                      ["Suma de achitat aferentă perioadei", settlements[0].current_net, false],
                       ["Plăți efectuate în perioadă", -settlements[0].paid_in_month, false],
                       ["Total acumulat", settlements[0].total, true],
                       ["din care în curs de decontare (App Store)", -settlements[0].pending_settlement, false],
                       [`Prag minim de plată${settlements[0].contract_ended ? " (contract încetat — nu se aplică)" : ""}`, settlements[0].min_payout, false],
                       ["DISPONIBIL PENTRU PLATĂ", settlements[0].available, true],
-                      ["Sold reportat în luna următoare", settlements[0].carried_over, false],
+                      ["Plăți executate pentru această lună", -(settlements[0].paid_for_month ?? 0), false],
+                      ["Rest de plată", settlements[0].remaining_to_pay ?? settlements[0].available, true],
+                      ["Sold reportat în luna următoare (după plățile executate)", settlements[0].carried_over, true],
+                      ["Sold reportat după plata integrală a sumei disponibile", settlements[0].carried_over_after_payment ?? settlements[0].carried_over, false],
                     ] as Array<[string, number, boolean]>).map(([label, value, strong]) => [
                       { text: label, fontSize: 8.5, bold: strong },
                       cell(`${value < 0 ? "− " : ""}${m(Math.abs(value))}`, "right", { bold: strong, color: label.startsWith("DISPONIBIL") ? color(GREEN) : color(INK) }),
                     ]),
                   ]
                 : [
-                    [headerCell("Titular", "left"), headerCell("Sold precedent"), headerCell("Net perioadă"), headerCell("Plăți"), headerCell("În curs"), headerCell("Disponibil"), headerCell("Reportat")],
-                    ...settlements.map((st) => [cell(st.holder.name, "left"), cell(m(st.previous_balance)), cell(m(st.current_net)), cell(m(st.paid_in_month)), cell(m(st.pending_settlement)), cell(m(st.available), "right", { bold: true, color: color(GREEN) }), cell(m(st.carried_over))]),
+                    [headerCell("Titular", "left"), headerCell("Sold precedent"), headerCell("De achitat perioadă"), headerCell("Plăți"), headerCell("În curs"), headerCell("Disponibil"), headerCell("Plătit pt. lună"), headerCell("Reportat")],
+                    ...settlements.map((st) => [cell(st.holder.name, "left"), cell(m(st.previous_balance)), cell(m(st.current_net)), cell(m(st.paid_in_month)), cell(m(st.pending_settlement)), cell(m(st.available), "right", { bold: true, color: color(GREEN) }), cell(m(st.paid_for_month ?? 0)), cell(m(st.carried_over))]),
                   ],
             },
             layout: tableLayout,
           },
           ...(settlements.some((st) => st.unvalidated_sales > 0) ? [{ text: "Plata este blocată pentru titularii cu tranzacții nevalidate (date fiscale lipsă) până la completarea datelor.", fontSize: 7.5, color: color(AMBER), margin: [0, 4, 0, 0] }] : []),
-          { text: "Raportul se transmite lunar, până la data de 8; plata se face până la data de 20 a lunii următoare, după primirea documentelor fiscale.", fontSize: 7, color: color(MUTED), margin: [0, 4, 0, 0] },
+          { text: "Raportul se transmite lunar, până la data de 8; plata se face până la data de 20 a lunii următoare, după primirea documentelor fiscale. Până la executarea plății, suma disponibilă rămâne în soldul reportat.", fontSize: 7, color: color(MUTED), margin: [0, 4, 0, 0] },
         ],
         unbreakable: true,
       }]),
@@ -710,27 +745,28 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
       // Kept together so the heading never ends a page without its chart.
       { stack: [...sectionTitle("Vânzări pe zile"), ...dailyChart()], unbreakable: true },
 
-      ...sectionTitle("Vânzări pe filme", "Ce a adus fiecare film și cât din asta revine titularilor."),
+      ...sectionTitle("Vânzări pe filme", recovery ? "Ce a adus fiecare film și cât din asta revine titularilor. TVA factură se adaugă peste remunerație doar pentru titularii plătitori de TVA." : "Ce a adus fiecare film și cât din asta revine titularilor."),
       recovery ? (recovery.films.length === 0 ? empty() : {
         table: {
           headerRows: 1,
-          widths: ["*", 38, 34, 58, 58, 58, 52, 60],
+          widths: ["*", 34, 42, 52, 52, 52, 46, 40, 54],
           body: [
-            [headerCell("Film", "left"), headerCell("Contract"), headerCell("Cumpărări"), headerCell("Vânzări"), headerCell("Baza"), headerCell("Remunerație"), headerCell("Impozit"), headerCell("Net")],
+            [headerCell("Film", "left"), headerCell("Contract"), headerCell("Cumpărări"), headerCell("Achiziții"), headerCell("Baza"), headerCell("Remunerație fără TVA"), headerCell("TVA factură"), headerCell("Impozit"), headerCell("De achitat")],
             ...recovery.films.map((f) => [
               { stack: [
                 { text: f.title ?? "Fără titlu", fontSize: 8.5, bold: true },
-                { text: [f.holders.join(", ") || "Fără titular configurat", f.export_amount > 0 ? `RM ${m(f.domestic_amount)} · export ${m(f.export_amount)}` : null, f.bonus_amount + f.refund_amount > 0 ? `bonus și rambursări ${m(f.bonus_amount + f.refund_amount)}` : null, f.deductions_amount > 0 ? `deduceri ${m(f.deductions_amount)}` : null, f.invoice_vat_amount > 0 ? `din care TVA factură ${m(f.invoice_vat_amount)}` : null, f.unvalidated ? `${plural(f.unvalidated, "nevalidată", "nevalidate")}` : null, f.returned ? plural(f.returned, "returnată", "returnate") : null].filter(Boolean).join(" · "), fontSize: 6.5, color: color(f.unvalidated ? AMBER : MUTED) },
+                { text: [f.holders.join(", ") || "Fără titular configurat", f.export_amount > 0 ? `RM ${m(f.domestic_amount)} · export ${m(f.export_amount)}` : null, f.bonus_amount + f.refund_amount > 0 ? `bonus și rambursări ${m(f.bonus_amount + f.refund_amount)}` : null, f.deductions_amount > 0 ? `deduceri ${m(f.deductions_amount)}` : null, f.unvalidated ? `${plural(f.unvalidated, "nevalidată", "nevalidate")}` : null, f.returned ? plural(f.returned, "returnată", "returnate") : null].filter(Boolean).join(" · "), fontSize: 6.5, color: color(f.unvalidated ? AMBER : MUTED) },
               ] },
               cell(f.share_percents.length ? f.share_percents.map((p) => `${percentFormat.format(p).replace(/,0$/, "")}%`).join(" / ") : "—", "right", { margin: [0, 3, 0, 0] }),
               cell(n(f.purchases), "right", { margin: [0, 3, 0, 0] }),
               cell(m(f.gross_amount), "right", { margin: [0, 3, 0, 0] }),
               cell(m(f.distribution_base_amount), "right", { margin: [0, 3, 0, 0] }),
               cell(m(f.remuneration_amount), "right", { margin: [0, 3, 0, 0] }),
+              cell(f.invoice_vat_amount > 0 ? `+ ${m(f.invoice_vat_amount)}` : "—", "right", { margin: [0, 3, 0, 0], color: color(f.invoice_vat_amount > 0 ? INK : MUTED) }),
               cell(m(f.withholding_amount), "right", { margin: [0, 3, 0, 0] }),
               cell(m(f.net_amount), "right", { margin: [0, 3, 0, 0], bold: true, color: color(GREEN) }),
             ]),
-            [totalCell("TOTAL", "left"), totalCell(""), totalCell(n(recovery.films.reduce((t, f) => t + f.purchases, 0))), totalCell(m(recovery.waterfall.price)), totalCell(m(recovery.waterfall.distribution_base)), totalCell(m(recovery.waterfall.remuneration)), totalCell(m(recovery.waterfall.withholding)), totalCell(m(recovery.waterfall.net))],
+            [totalCell("TOTAL", "left"), totalCell(""), totalCell(n(recovery.films.reduce((t, f) => t + f.purchases, 0))), totalCell(m(recovery.waterfall.price)), totalCell(m(recovery.waterfall.distribution_base)), totalCell(m(recovery.waterfall.remuneration)), totalCell(m(recovery.waterfall.invoice_vat)), totalCell(m(recovery.waterfall.withholding)), totalCell(m(recovery.waterfall.net))],
           ],
         },
         layout: tableLayout,
@@ -766,15 +802,15 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
             layout: tableLayout,
           },
 
-      ...sectionTitle("Cât se datorează fiecărui titular", "Suma „De plătit” este cea care se virează titularului; impozitul reținut se achită la stat în numele lui."),
+      ...sectionTitle("Cât se datorează fiecărui titular", "Suma „De plătit” este cea care se virează titularului: remunerația fără TVA, plus TVA din factură (plătitori TVA), minus impozitul reținut, care se achită la stat în numele lui."),
       report.by_holder.length === 0
         ? empty("Nicio vânzare din această perioadă nu are titular configurat.")
         : {
             table: {
               headerRows: 1,
-              widths: ["*", 42, 70, 62, 70],
+              widths: ["*", 42, 66, 56, 52, 66],
               body: [
-                [headerCell("Titular", "left"), headerCell("Cumpărări"), headerCell("Partea lui"), headerCell("Impozit"), headerCell("De plătit")],
+                [headerCell("Titular", "left"), headerCell("Cumpărări"), headerCell("Remunerație fără TVA"), headerCell("TVA factură"), headerCell("Impozit"), headerCell("De plătit")],
                 ...report.by_holder.map((h) => [
                   {
                     stack: [
@@ -784,23 +820,21 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
                   },
                   cell(n(h.purchases), "right", { margin: [0, 3, 0, 0] }),
                   cell(m(h.gross_share_amount), "right", { margin: [0, 3, 0, 0] }),
+                  cell(m(invoiceVatOf(h)), "right", { margin: [0, 3, 0, 0] }),
                   cell(m(h.withholding_amount), "right", { margin: [0, 3, 0, 0] }),
                   cell(m(h.net_payable_amount), "right", { margin: [0, 3, 0, 0], bold: true, color: color(GREEN) }),
                 ]),
-                [totalCell("TOTAL", "left"), totalCell(""), totalCell(m(s.holder_gross_amount)), totalCell(m(s.withholding_amount)), totalCell(m(s.holder_net_amount))],
+                [totalCell("TOTAL", "left"), totalCell(""), totalCell(m(s.holder_gross_amount)), totalCell(m(report.by_holder.reduce((t, h) => t + invoiceVatOf(h), 0))), totalCell(m(s.withholding_amount)), totalCell(m(s.holder_net_amount))],
               ],
             },
             layout: tableLayout,
           },
 
-      ...sectionTitle("Unde se află spectatorii"),
-      breakdownTable("Țara", report.countries, countryLabel),
+      { stack: [...sectionTitle("Unde se află spectatorii", recovery ? "Țara spectatorului nu decide singură regimul fiscal: o vânzare în afara Moldovei e export fără TVA doar dacă e validată astfel." : undefined), breakdownTable("Țara", report.countries, countryLabel)], unbreakable: true },
 
-      ...sectionTitle("Închiriere sau cumpărare"),
-      breakdownTable("Tip", report.durations, durationLabel),
+      { stack: [...sectionTitle("Închiriere sau cumpărare"), breakdownTable("Tip", report.durations, durationLabel)], unbreakable: true },
 
-      ...sectionTitle("Calitatea video aleasă"),
-      breakdownTable("Calitate", report.qualities, (value) => (value === "N/A" ? "Nespecificată" : value)),
+      { stack: [...sectionTitle("Calitatea video aleasă"), breakdownTable("Calitate", report.qualities, (value) => (value === "N/A" ? "Nespecificată" : value))], unbreakable: true },
 
       // What we pay the video provider: platform business, not shown to rights holders.
       ...(report.scope.is_holder
@@ -849,10 +883,10 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
               headerRows: 1,
               widths: [62, "*", 70, 55, 55, 60],
               body: [
-                [headerCell("Data", "left"), headerCell("Film", "left"), headerCell("Țara", "left"), headerCell("Vânzare"), headerCell("TVA"), headerCell("Titularilor")],
+                [headerCell("Data", "left"), headerCell("Film", "left"), headerCell("Țara", "left"), headerCell("Preț"), headerCell("TVA vânzare"), headerCell("Remunerație fără TVA")],
                 ...transactions.map((t) => [
                   cell(t.purchased_at ? dateTimeFormat.format(new Date(t.purchased_at)) : "—", "left"),
-                  { stack: [{ text: t.film ?? "—", fontSize: 8 }, { text: [t.offer, t.quality].filter(Boolean).join(" · "), fontSize: 6.5, color: color(MUTED) }] },
+                  { stack: [{ text: t.film ?? "—", fontSize: 8 }, { text: [t.rental_days ? `închiriere ${t.rental_days} ${t.rental_days === 1 ? "zi" : "zile"}` : null, t.offer, t.quality].filter(Boolean).join(" · "), fontSize: 6.5, color: color(MUTED) }] },
                   cell(countryLabel(t.country_code), "left"),
                   cell(m(t.gross_amount)),
                   cell(m(t.vat_amount)),
