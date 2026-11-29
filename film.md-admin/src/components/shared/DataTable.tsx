@@ -39,6 +39,11 @@ interface DataTableProps<T> {
   onRowClick?: (item: T) => void;
   actions?: React.ReactNode;
   keyExtractor: (item: T) => string;
+  /** Controlled selection; when omitted the table keeps its own (display-only) selection. */
+  selectedKeys?: Set<string>;
+  onSelectedKeysChange?: (keys: Set<string>) => void;
+  /** Rows for which this returns false get a disabled checkbox and are skipped by "select all". */
+  isRowSelectable?: (item: T) => boolean;
 }
 
 export function DataTable<T>({
@@ -51,10 +56,21 @@ export function DataTable<T>({
   onRowClick,
   actions,
   keyExtractor,
+  selectedKeys,
+  onSelectedKeysChange,
+  isRowSelectable,
 }: DataTableProps<T>) {
   const [internalSearchTerm, setInternalSearchTerm] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
-  const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
+  const [internalSelectedRows, setInternalSelectedRows] = useState<Set<string>>(new Set());
+  const selectedRows = selectedKeys ?? internalSelectedRows;
+  const setSelectedRows = (next: Set<string>) => {
+    if (onSelectedKeysChange) {
+      onSelectedKeysChange(next);
+    } else {
+      setInternalSelectedRows(next);
+    }
+  };
   const [sort, setSort] = useState<SortState>(null);
   const itemsPerPage = 10;
   const resolvedSearchTerm = searchTerm ?? internalSearchTerm;
@@ -110,13 +126,21 @@ export function DataTable<T>({
     setCurrentPage(1);
   }, [data, resolvedSearchTerm]);
 
-  function toggleAll() {
-    if (selectedRows.size === paginatedData.length) {
-      setSelectedRows(new Set());
-      return;
-    }
+  const selectablePageKeys = paginatedData
+    .filter((item) => !isRowSelectable || isRowSelectable(item))
+    .map(keyExtractor);
+  const selectedOnPage = selectablePageKeys.filter((key) => selectedRows.has(key)).length;
+  const allPageSelected = selectablePageKeys.length > 0 && selectedOnPage === selectablePageKeys.length;
 
-    setSelectedRows(new Set(paginatedData.map(keyExtractor)));
+  // Selects or clears the current page only; selections on other pages are kept.
+  function toggleAll() {
+    const next = new Set(selectedRows);
+    if (allPageSelected) {
+      selectablePageKeys.forEach((key) => next.delete(key));
+    } else {
+      selectablePageKeys.forEach((key) => next.add(key));
+    }
+    setSelectedRows(next);
   }
 
   function toggleRow(id: string) {
@@ -168,7 +192,13 @@ export function DataTable<T>({
                 <input
                   type="checkbox"
                   className="h-4 w-4 rounded border-input"
-                  checked={paginatedData.length > 0 && selectedRows.size === paginatedData.length}
+                  aria-label="Selectează tot pe pagina curentă"
+                  title="Selectează tot pe pagina curentă"
+                  checked={allPageSelected}
+                  disabled={selectablePageKeys.length === 0}
+                  ref={(element) => {
+                    if (element) element.indeterminate = selectedOnPage > 0 && !allPageSelected;
+                  }}
                   onChange={toggleAll}
                 />
               </TableHead>
@@ -209,6 +239,7 @@ export function DataTable<T>({
               paginatedData.map((item) => {
                 const id = keyExtractor(item);
                 const isSelected = selectedRows.has(id);
+                const selectable = !isRowSelectable || isRowSelectable(item);
 
                 return (
                   <TableRow
@@ -220,8 +251,10 @@ export function DataTable<T>({
                     <TableCell onClick={(event) => event.stopPropagation()}>
                       <input
                         type="checkbox"
-                        className="h-4 w-4 rounded border-input"
+                        className="h-4 w-4 rounded border-input disabled:cursor-not-allowed disabled:opacity-40"
+                        aria-label="Selectează rândul"
                         checked={isSelected}
+                        disabled={!selectable}
                         onChange={() => toggleRow(id)}
                       />
                     </TableCell>

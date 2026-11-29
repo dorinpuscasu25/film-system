@@ -10,9 +10,11 @@ use App\Models\Invitation;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\WalletTransaction;
+use App\Services\AccountDeletionService;
 use App\Services\AccountProfileService;
 use App\Services\AuditLogService;
 use App\Services\WalletService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +26,23 @@ use Symfony\Component\HttpFoundation\Response;
 
 class UserController extends ApiController
 {
+    /** Maximum number of accounts one bulk-delete request may target. */
+    public const BULK_DELETE_LIMIT = 100;
+
+    private const ADMIN_ROLE = 'Admin';
+
+    /** @var array<int, string>|null */
+    private ?array $baselinePermissions = null;
+
+    /** @var array<string, string> */
+    private const DELETION_BLOCKERS = [
+        'self' => 'You cannot delete your own account from the admin panel.',
+        'already_deleted' => 'This account has already been deleted.',
+        'not_found' => 'This account does not exist.',
+        'forbidden' => 'You cannot delete an account that has permissions you do not have.',
+        'last_admin' => 'This is the last active administrator and cannot be deleted.',
+    ];
+
     public function __construct(
         protected AuditLogService $auditLog,
         protected AccountProfileService $profiles,
@@ -34,7 +53,7 @@ class UserController extends ApiController
     {
         $users = User::query()
             ->with('roles.permissions', 'contentAccesses.content', 'wallet')
-            ->where('status', '!=', \App\Services\AccountDeletionService::STATUS_DELETED)
+            ->where('status', '!=', AccountDeletionService::STATUS_DELETED)
             ->latest()
             ->get();
 
@@ -204,7 +223,7 @@ class UserController extends ApiController
      * wiped, while wallet transactions, purchases and payments stay for the
      * accounting records (they reference the user row).
      */
-    public function destroy(Request $request, User $user, \App\Services\AccountDeletionService $deletions): JsonResponse
+    public function destroy(Request $request, User $user, AccountDeletionService $deletions): JsonResponse
     {
         $validated = $request->validate([
             'reason' => ['nullable', 'string', 'max:500'],
@@ -212,29 +231,166 @@ class UserController extends ApiController
 
         $actor = $request->user();
 
+        $blocker = DB::transaction(function () use ($actor, $user, $validated, $deletions, $request): ?string {
+            $this->lockAdministrators();
+            $user = User::query()->whereKey($user->getKey())->lockForUpdate()->firstOrFail();
+            $blocker = $this->deletionBlocker($actor, $user);
+
+            if ($blocker === null) {
+                $this->deleteAccount($actor, $user, $validated['reason'] ?? null, $deletions, $request);
+            }
+
+            return $blocker;
+        });
+
+        return match ($blocker) {
+            null, 'already_deleted' => response()->json([], Response::HTTP_NO_CONTENT),
+            'forbidden' => response()->json(['message' => self::DELETION_BLOCKERS['forbidden']], Response::HTTP_FORBIDDEN),
+            default => response()->json(['message' => self::DELETION_BLOCKERS[$blocker]], Response::HTTP_UNPROCESSABLE_ENTITY),
+        };
+    }
+
+    /**
+     * Deletes several accounts at once with exactly the same rules and
+     * anonymisation as {@see destroy()}. Accounts that may not be deleted are
+     * skipped and reported back instead of failing the whole request.
+     */
+    public function bulkDestroy(Request $request, AccountDeletionService $deletions): JsonResponse
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:'.self::BULK_DELETE_LIMIT],
+            'ids.*' => ['required', 'integer', 'min:1'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $actor = $request->user();
+        $ids = collect($validated['ids'])
+            ->map(fn (mixed $id): int => (int) $id)
+            ->unique()
+            ->values();
+
+        $result = DB::transaction(function () use ($actor, $ids, $validated, $deletions, $request): array {
+            $this->lockAdministrators();
+
+            $users = User::query()
+                ->whereKey($ids->all())
+                ->with('roles.permissions')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            $deleted = [];
+            $skipped = [];
+
+            foreach ($ids as $id) {
+                /** @var User|null $user */
+                $user = $users->get($id);
+                $blocker = $user === null ? 'not_found' : $this->deletionBlocker($actor, $user);
+
+                if ($blocker !== null) {
+                    $skipped[] = [
+                        'id' => $id,
+                        'email' => $blocker === 'not_found' || $blocker === 'already_deleted' ? null : $user?->email,
+                        'reason' => $blocker,
+                        'message' => self::DELETION_BLOCKERS[$blocker],
+                    ];
+
+                    continue;
+                }
+
+                $this->deleteAccount($actor, $user, $validated['reason'] ?? null, $deletions, $request, bulk: true);
+                $deleted[] = $id;
+            }
+
+            return ['deleted_ids' => $deleted, 'skipped' => $skipped];
+        });
+
+        return response()->json($result);
+    }
+
+    /**
+     * Why an account may not be deleted by this actor, or null when it may.
+     * Shared by single and bulk deletion so both follow the same rules.
+     */
+    private function deletionBlocker(User $actor, User $user): ?string
+    {
         if ($actor->is($user)) {
-            return response()->json([
-                'message' => 'You cannot delete your own account from the admin panel.',
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return 'self';
         }
 
-        if ($user->status === \App\Services\AccountDeletionService::STATUS_DELETED) {
-            return response()->json([], Response::HTTP_NO_CONTENT);
+        if ($user->status === AccountDeletionService::STATUS_DELETED) {
+            return 'already_deleted';
         }
 
-        $this->assertCanManageUser($actor, $user);
+        if (! $this->canManageUser($actor, $user)) {
+            return 'forbidden';
+        }
 
+        if ($this->isLastAdministrator($user)) {
+            return 'last_admin';
+        }
+
+        return null;
+    }
+
+    /**
+     * Same anonymisation as self-service deletion: personal data and access are
+     * wiped, while wallet transactions, purchases and payments stay for the
+     * accounting records (they reference the user row).
+     */
+    private function deleteAccount(
+        User $actor,
+        User $user,
+        ?string $reason,
+        AccountDeletionService $deletions,
+        Request $request,
+        bool $bulk = false,
+    ): void {
         $email = $user->email;
-        $result = $deletions->delete($user, $validated['reason'] ?? 'Deleted by an administrator', $request);
+        $result = $deletions->delete($user, $reason ?? 'Deleted by an administrator', $request);
 
         $this->auditLog->record('user.deleted', 'user', $user->id, [
             'email' => $email,
             'forfeited_balance' => $result['forfeited_balance'],
             'currency' => $result['currency'],
-            'reason' => $validated['reason'] ?? null,
+            'reason' => $reason,
+            ...($bulk ? ['bulk' => true] : []),
         ], $actor, $request);
+    }
 
-        return response()->json([], Response::HTTP_NO_CONTENT);
+    /**
+     * An administrator is a non-deleted account holding the Admin role. The
+     * platform must always keep at least one active one, otherwise nobody can
+     * manage roles or users any more.
+     */
+    private function isLastAdministrator(User $user): bool
+    {
+        $user->loadMissing('roles');
+
+        if (! $user->roles->contains('name', self::ADMIN_ROLE)) {
+            return false;
+        }
+
+        return ! $this->administrators()
+            ->where('status', 'active')
+            ->whereKeyNot($user->getKey())
+            ->exists();
+    }
+
+    /**
+     * Serialises concurrent deletions so two requests cannot each remove one of
+     * the last two administrators.
+     */
+    private function lockAdministrators(): void
+    {
+        $this->administrators()->lockForUpdate()->pluck('id');
+    }
+
+    private function administrators(): Builder
+    {
+        return User::query()
+            ->where('status', '!=', AccountDeletionService::STATUS_DELETED)
+            ->whereHas('roles', fn ($query) => $query->where('name', self::ADMIN_ROLE));
     }
 
     public function verifyEmail(Request $request, User $user): JsonResponse
@@ -460,21 +616,26 @@ class UserController extends ApiController
      */
     private function assertCanManageUser(User $actor, User $target): void
     {
-        if ($actor->is($target)) {
-            return;
-        }
-
-        if ($actor->hasPermission('settings.manage_roles')) {
-            return;
-        }
-
-        $actorPermissions = [...$actor->permissionCodes(), ...$this->baselinePermissions()];
-
-        if (array_diff($target->permissionCodes(), $actorPermissions) !== []) {
+        if (! $this->canManageUser($actor, $target)) {
             abort(response()->json([
                 'message' => 'You cannot edit an account that has permissions you do not have.',
             ], Response::HTTP_FORBIDDEN));
         }
+    }
+
+    private function canManageUser(User $actor, User $target): bool
+    {
+        if ($actor->is($target)) {
+            return true;
+        }
+
+        if ($actor->hasPermission('settings.manage_roles')) {
+            return true;
+        }
+
+        $actorPermissions = [...$actor->permissionCodes(), ...$this->baselinePermissions()];
+
+        return array_diff($target->permissionCodes(), $actorPermissions) === [];
     }
 
     /**
@@ -485,7 +646,7 @@ class UserController extends ApiController
      */
     private function baselinePermissions(): array
     {
-        return Role::query()
+        return $this->baselinePermissions ??= Role::query()
             ->where('is_default', true)
             ->with('permissions')
             ->get()

@@ -16,6 +16,7 @@ import {
   AdminRole,
   AdminTaxonomy,
   AdminUser,
+  BulkDeleteUsersResult,
   AdCampaignPayload,
   AdCampaignsResponse,
   AnalyticsFilters,
@@ -345,6 +346,9 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
+/** Mirrors UserController::BULK_DELETE_LIMIT in the API. */
+export const BULK_DELETE_USERS_LIMIT = 100;
+
 export const adminApi = {
   login(email: string, password: string) {
     return request<LoginResult>("POST", "/auth/login", {
@@ -667,6 +671,13 @@ export const adminApi = {
 
   deleteUser(userId: number, reason?: string) {
     return request<void>("DELETE", `/admin/users/${userId}`, { data: reason ? { reason } : {} });
+  },
+
+  /** Server accepts at most BULK_DELETE_USERS_LIMIT ids per request. */
+  bulkDeleteUsers(ids: number[], reason?: string) {
+    return request<BulkDeleteUsersResult>("POST", "/admin/users/bulk-delete", {
+      data: reason ? { ids, reason } : { ids },
+    });
   },
 
   deletePage(pageId: number) {

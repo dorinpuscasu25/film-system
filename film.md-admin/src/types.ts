@@ -18,6 +18,18 @@ export interface AdminPermission {
   is_system: boolean;
 }
 
+export type BulkDeleteUsersSkipReason = "self" | "already_deleted" | "not_found" | "forbidden" | "last_admin";
+
+export interface BulkDeleteUsersResult {
+  deleted_ids: number[];
+  skipped: Array<{
+    id: number;
+    email: string | null;
+    reason: BulkDeleteUsersSkipReason;
+    message: string;
+  }>;
+}
+
 export interface AdminUser {
   id: number;
   name: string;

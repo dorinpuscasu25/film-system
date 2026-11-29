@@ -322,6 +322,7 @@ Route::prefix('v1')->group(function (): void {
             Route::patch('users/{user}/verify-email', [UserController::class, 'verifyEmail'])->middleware('permission:users.edit');
             Route::patch('users/{user}/wallet', [UserController::class, 'adjustWallet'])->middleware('permission:users.edit');
             Route::patch('users/{user}', [UserController::class, 'update'])->middleware('permission:users.edit');
+            Route::post('users/bulk-delete', [UserController::class, 'bulkDestroy'])->middleware(['permission:users.delete', 'throttle:10,1']);
             Route::delete('users/{user}', [UserController::class, 'destroy'])->middleware(['permission:users.delete', 'throttle:20,1']);
 
             Route::get('roles', [RoleController::class, 'index'])->middleware('permission:settings.manage_roles');
