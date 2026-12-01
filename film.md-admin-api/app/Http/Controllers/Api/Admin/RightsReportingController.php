@@ -59,7 +59,7 @@ class RightsReportingController extends ApiController
                     'diagnostics' => $this->reporting->diagnostics($creator),
                     'contents' => $creator->contents->map(fn ($content) => ['id' => $content->id, 'title' => $content->original_title])->values(),
                     'contracts' => $creator->contractVersions->sortByDesc('effective_from')->map(fn ($contract) => [
-                        ...$contract->only(['id', 'content_id', 'share_percent', 'territories', 'exploitation_models', 'effective_from', 'effective_until', 'contract_reference', 'status', 'notes']),
+                        ...$contract->only(['id', 'content_id', 'share_percent', 'territories', 'exploitation_models', 'effective_from', 'effective_until', 'contract_reference', 'contract_code', 'status', 'notes']),
                         'content_title' => $contract->content?->original_title,
                     ])->values(),
                     'fiscal_profiles' => $creator->fiscalProfiles->sortByDesc('effective_from')->map(fn ($profile) => $profile->only([
@@ -92,6 +92,7 @@ class RightsReportingController extends ApiController
             'contract.effective_from' => ['required', 'date'],
             'contract.effective_until' => ['nullable', 'date', 'after_or_equal:contract.effective_from'],
             'contract.contract_reference' => ['nullable', 'string', 'max:255'],
+            'contract.contract_code' => ['nullable', 'string', 'max:32'],
             'contract.exploitation_models' => ['nullable', 'array'],
             'contract.exploitation_models.*' => ['string', 'in:'.implode(',', CreatorContractVersion::EXPLOITATION_MODELS)],
             'fiscal.person_type' => ['required', 'in:PF,PJ'],
@@ -130,6 +131,7 @@ class RightsReportingController extends ApiController
             'territories' => ['nullable', 'array'], 'territories.*' => ['string', 'size:2'],
             'effective_from' => ['required', 'date'], 'effective_until' => ['nullable', 'date', 'after_or_equal:effective_from'],
             'contract_reference' => ['nullable', 'string', 'max:255'], 'notes' => ['nullable', 'string', 'max:2000'],
+            'contract_code' => ['nullable', 'string', 'max:32'],
             'exploitation_models' => ['nullable', 'array'], 'exploitation_models.*' => ['string', 'in:'.implode(',', CreatorContractVersion::EXPLOITATION_MODELS)],
         ]);
         $contract = $this->reporting->createContractVersion($payload, $request->user()?->id);

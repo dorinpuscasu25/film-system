@@ -137,6 +137,32 @@ class HolderSettlementService
         ];
     }
 
+    /**
+     * What may still be paid to a titular for a month: everything due up to the end of the month
+     * (sales and regularisations), minus what the stores have not settled yet, minus every payout
+     * already recorded (for any month). A payout above it would pay a sum twice or pay money that
+     * has not come in yet.
+     */
+    public function payableBalance(ContentCreator $holder, string $month): float
+    {
+        [, $end] = self::monthBounds($month);
+        $sum = fn (iterable $values): BigDecimal => collect($values)->reduce(
+            fn (BigDecimal $carry, mixed $value) => $carry->plus(HolderRemunerationCalculator::dec($value)),
+            BigDecimal::zero(),
+        );
+        $allocations = ReportingSaleAllocation::query()
+            ->join('reporting_sales', 'reporting_sales.id', '=', 'reporting_sale_allocations.reporting_sale_id')
+            ->where('reporting_sale_allocations.content_creator_id', $holder->id)
+            ->where('reporting_sales.purchased_at', '<=', $end)
+            ->get(['reporting_sale_allocations.net_payable_amount', 'reporting_sale_allocations.pending_settlement_amount', 'reporting_sales.settlement_status']);
+        $due = $sum($allocations->pluck('net_payable_amount'))
+            ->plus($sum(ReportingAdjustment::query()->where('content_creator_id', $holder->id)->where('month', '<=', $month)->pluck('net_amount')))
+            ->minus($sum($allocations->where('settlement_status', 'pending')->pluck('pending_settlement_amount')))
+            ->minus($sum(HolderPayout::query()->where('content_creator_id', $holder->id)->pluck('amount')));
+
+        return (float) HolderRemunerationCalculator::money(BigDecimal::max($due, BigDecimal::zero()));
+    }
+
     public function thresholdFor(ContentCreator $holder, Carbon $at): float
     {
         $profile = CreatorFiscalProfile::query()->where('content_creator_id', $holder->id)->where('status', 'active')

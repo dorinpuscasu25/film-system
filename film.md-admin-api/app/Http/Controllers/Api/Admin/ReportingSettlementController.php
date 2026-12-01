@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Api\ApiController;
 use App\Models\AppleSettlementImport;
+use App\Models\ContentCreator;
 use App\Models\HolderPayout;
 use App\Models\ReportingAdjustment;
 use App\Models\ReportingPeriod;
@@ -16,6 +17,8 @@ use App\Services\RightsReportingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 /** Monthly settlements, closed months, payouts and the sales waiting for fiscal data (spec §14.5, §16). */
@@ -77,7 +80,18 @@ class ReportingSettlementController extends ApiController
             'fiscal_document_reference' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
-        $payout = HolderPayout::query()->create([...$payload, 'currency' => 'MDL', 'created_by' => $request->user()?->id]);
+        // Never more than what is due, settled and not paid yet: a sum is never paid twice.
+        $payout = DB::transaction(function () use ($payload, $request): HolderPayout {
+            $holder = ContentCreator::query()->lockForUpdate()->findOrFail($payload['content_creator_id']);
+            $payable = $this->settlements->payableBalance($holder, $payload['month']);
+            if ((float) $payload['amount'] > $payable + 0.005) {
+                throw ValidationException::withMessages(['amount' => [
+                    'Plata depășește suma datorată, decontată și neplătită încă ('.number_format($payable, 2, ',', '.').' MDL până la sfârșitul lunii '.$payload['month'].'). Verifică plățile deja înregistrate.',
+                ]]);
+            }
+
+            return HolderPayout::query()->create([...$payload, 'currency' => 'MDL', 'created_by' => $request->user()?->id]);
+        });
         $this->auditLog->record('reporting.payout.created', 'holder_payout', $payout->id, $payload, $request->user(), $request);
 
         return response()->json(['payout' => $payout], Response::HTTP_CREATED);

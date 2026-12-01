@@ -11,6 +11,7 @@ use App\Models\Invitation;
 use App\Models\Offer;
 use App\Models\PaymentTopUp;
 use App\Models\ReportingAdjustment;
+use App\Models\ReportingCountryRule;
 use App\Models\ReportingPeriod;
 use App\Models\ReportingSale;
 use App\Models\ReportingSaleAllocation;
@@ -23,6 +24,7 @@ use App\Models\WalletFundingLot;
 use App\Models\WalletTransaction;
 use App\Services\Reporting\HolderRemunerationCalculator;
 use App\Services\Reporting\HolderSettlementService;
+use App\Services\Reporting\ViewerPseudonymService;
 use App\Support\FiscalStatus;
 use App\Support\PaymentChannel;
 use Brick\Math\BigDecimal;
@@ -45,6 +47,7 @@ class RightsReportingService
         protected ContentScopeService $contentScope,
         protected WalletFundingLedger $fundingLedger,
         protected HolderRemunerationCalculator $calculator = new HolderRemunerationCalculator,
+        protected ViewerPseudonymService $pseudonyms = new ViewerPseudonymService,
     ) {}
 
     public function capturePurchase(ContentEntitlement $entitlement, ?WalletTransaction $walletTransaction = null): ReportingSale
@@ -62,8 +65,8 @@ class RightsReportingService
             $countryCode = $this->resolveCountryCode($entitlement);
             $settings = $this->settingsFor($purchasedAt);
             $domesticCountry = strtoupper((string) ($settings?->domestic_country_code ?: 'MD'));
-            [$regime, $market] = $this->regimeFor($countryCode, $settings);
-            $vatRate = $regime === HolderRemunerationCalculator::REGIME_DOMESTIC ? (float) ($settings?->domestic_vat_rate ?? 20) : 0.0;
+            [$regime, $market, $countryVatRate] = $this->regimeFor($countryCode, $settings, $purchasedAt);
+            $vatRate = $regime === HolderRemunerationCalculator::REGIME_DOMESTIC ? (float) ($countryVatRate ?? $settings?->domestic_vat_rate ?? 20) : 0.0;
             $gross = $this->money((float) $entitlement->price_amount);
             $vatAmount = $vatRate > 0 ? $this->money($gross - ($gross / (1 + $vatRate / 100))) : 0.0;
             $netExVat = $this->money($gross - $vatAmount);
@@ -397,7 +400,7 @@ class RightsReportingService
     {
         $settings = $this->settingsFor($purchasedAt);
         $sale->loadMissing('fundings');
-        [$regime, $market] = $this->regimeFor($countryCode, $settings);
+        [$regime, $market, $countryVatRate] = $this->regimeFor($countryCode, $settings, $purchasedAt);
 
         $returned = $sale->status === 'refunded';
         $monetaryCredits = round((float) $sale->own_credits + (float) $sale->apple_credits, 2);
@@ -411,7 +414,7 @@ class RightsReportingService
             'fx_cost' => $returned ? 0 : (float) $sale->fx_cost_amount,
             'other_deductions' => $returned ? 0 : (float) $sale->other_deductions_amount,
             'regime' => $regime,
-            'vat_rate_percent' => (float) ($settings?->domestic_vat_rate ?? 20),
+            'vat_rate_percent' => (float) ($countryVatRate ?? $settings?->domestic_vat_rate ?? 20),
             'bonus_in_vat_base' => (bool) ($settings?->bonus_in_vat_base ?? false),
             'store_vat_base' => ! $returned && (bool) ($settings?->store_remits_vat ?? false) ? (float) $sale->apple_credits : 0,
         ]);
@@ -422,6 +425,8 @@ class RightsReportingService
             ->sum('credits');
         $pendingRatio = ! $returned && $monetaryCredits > 0 ? min(1, $pendingCredits / $monetaryCredits) : 0.0;
 
+        // The viewer keeps the pseudonym the titular already knows; a deleted account keeps the one it had.
+        $previousViewerCodes = $sale->allocations()->pluck('viewer_code', 'content_creator_id')->all();
         $sale->allocations()->delete();
 
         $contracts = $this->contractsFor((int) $sale->content_id, $purchasedAt, $countryCode);
@@ -459,6 +464,9 @@ class RightsReportingService
                 'contract_version_id' => $contract->id,
                 'fiscal_profile_id' => $fiscal?->id,
                 'holder_name' => $contract->creator?->name ?: 'Titular șters',
+                'viewer_code' => $sale->buyer_user_id !== null
+                    ? $this->pseudonyms->codeFor((int) $contract->content_creator_id, (int) $sale->buyer_user_id)
+                    : ($previousViewerCodes[$contract->content_creator_id] ?? $this->pseudonyms->codeFor((int) $contract->content_creator_id, null)),
                 'share_percent' => $contract->share_percent,
                 'vat_excluded_amount' => $money($take('vat_excluded')),
                 'distribution_base_amount' => $money($take('distribution_base')),
@@ -480,7 +488,7 @@ class RightsReportingService
                 'vat_status' => $fiscal?->vat_status,
                 'vat_deductible' => $fiscal?->vat_deductible,
                 'invoice_vat_rate' => $fiscal?->vat_status === FiscalStatus::PAYER ? $fiscal->vat_rate : 0,
-                'contract_snapshot' => $contract->only(['id', 'content_creator_id', 'content_id', 'share_percent', 'territories', 'exploitation_models', 'effective_from', 'effective_until', 'contract_reference']),
+                'contract_snapshot' => $contract->only(['id', 'content_creator_id', 'content_id', 'share_percent', 'territories', 'exploitation_models', 'effective_from', 'effective_until', 'contract_reference', 'contract_code']),
                 'fiscal_snapshot' => $fiscal?->only(['id', 'person_type', 'tax_residency', 'vat_status', 'is_vat_registered', 'vat_rate', 'vat_deductible', 'withholding_enabled', 'withholding_rate', 'tax_identifier', 'iban', 'payment_currency', 'min_payout_amount', 'effective_from', 'effective_until']),
             ]);
 
@@ -534,6 +542,7 @@ class RightsReportingService
                 'bonus_in_vat_base' => (bool) ($settings?->bonus_in_vat_base ?? false),
                 'unknown_country_regime' => $settings?->unknown_country_regime ?? 'export',
                 'foreign_country_regime' => $settings?->foreign_country_regime ?? 'export',
+                'country_rule_id' => $this->countryRuleFor($countryCode, $purchasedAt)?->id,
                 'store_remits_vat' => (bool) ($settings?->store_remits_vat ?? false),
                 'store_vat_base' => (float) $money($calc['store_vat_base']),
                 'store_vat' => (float) $money($calc['store_vat']),
@@ -554,29 +563,47 @@ class RightsReportingService
      * with no known country follows its own rule (question Î9). The market stays "export" for a
      * foreign country whatever its fiscal regime.
      *
-     * @return array{0: ?string, 1: string} [fiscal regime, market]
+     * A rule for the country itself (reporting_country_rules, in force at the sale date) comes
+     * first, so the VAT of each jurisdiction can be configured later without changing the engine.
+     *
+     * @return array{0: ?string, 1: string, 2: ?float} [fiscal regime, market, VAT rate % of the country rule (null = domestic rate)]
      */
-    public function regimeFor(?string $countryCode, ?ReportingSettingsVersion $settings): array
+    public function regimeFor(?string $countryCode, ?ReportingSettingsVersion $settings, ?CarbonInterface $at = null): array
     {
         $domestic = strtoupper((string) ($settings?->domestic_country_code ?: 'MD'));
         $country = strtoupper((string) $countryCode);
         if ($country !== '' && $country !== 'XX') {
             if ($country === $domestic) {
-                return [HolderRemunerationCalculator::REGIME_DOMESTIC, 'domestic'];
+                return [HolderRemunerationCalculator::REGIME_DOMESTIC, 'domestic', null];
             }
+            $rule = $this->countryRuleFor($country, $at ?? now());
 
-            return match ($settings?->foreign_country_regime ?? 'export') {
-                'domestic' => [HolderRemunerationCalculator::REGIME_DOMESTIC, 'export'],
-                'unvalidated' => [null, 'export'],
-                default => [HolderRemunerationCalculator::REGIME_EXPORT, 'export'],
+            return match ($rule?->regime ?? $settings?->foreign_country_regime ?? 'export') {
+                'domestic' => [HolderRemunerationCalculator::REGIME_DOMESTIC, 'export', $rule?->vat_rate],
+                'unvalidated' => [null, 'export', null],
+                default => [HolderRemunerationCalculator::REGIME_EXPORT, 'export', null],
             };
         }
 
         return match ($settings?->unknown_country_regime ?? 'export') {
-            'domestic' => [HolderRemunerationCalculator::REGIME_DOMESTIC, 'domestic'],
-            'unvalidated' => [null, 'unknown'],
-            default => [HolderRemunerationCalculator::REGIME_EXPORT, 'export'],
+            'domestic' => [HolderRemunerationCalculator::REGIME_DOMESTIC, 'domestic', null],
+            'unvalidated' => [null, 'unknown', null],
+            default => [HolderRemunerationCalculator::REGIME_EXPORT, 'export', null],
         };
+    }
+
+    /** The VAT rule of a delivery country in force at a date, if one was configured. */
+    public function countryRuleFor(?string $countryCode, CarbonInterface $at): ?ReportingCountryRule
+    {
+        $country = strtoupper((string) $countryCode);
+        if ($country === '' || $country === 'XX') {
+            return null;
+        }
+
+        return ReportingCountryRule::query()->where('is_active', true)->where('country_code', $country)
+            ->where('effective_from', '<=', $at)
+            ->where(fn (Builder $q) => $q->whereNull('effective_until')->orWhere('effective_until', '>=', $at))
+            ->latest('effective_from')->first();
     }
 
     /**
@@ -799,6 +826,8 @@ class RightsReportingService
                 'offer' => $sale->offer_name,
                 'quality' => $sale->quality,
                 'rental_days' => $sale->rental_days,
+                'access_type' => $this->accessOf($sale)['access_type'],
+                'access_label' => $this->accessOf($sale)['label'],
                 'country_code' => $sale->country_code,
                 'market' => $sale->market,
                 'payment_method' => $sale->payment_method,
@@ -860,17 +889,17 @@ class RightsReportingService
                 'diagnostics' => $holderView ? [] : $this->diagnostics($holder),
             ];
         })->values();
+        $holders = $holders->map(fn (array $holder) => [
+            ...$holder,
+            'fiscal_periods' => $this->fiscalPeriods($holder['id'], $from, $to, $pairs->filter(fn (array $p) => (int) $p[1]->content_creator_id === $holder['id'])),
+            ...$this->audience($pairs->filter(fn (array $p) => (int) $p[1]->content_creator_id === $holder['id'])),
+        ])->values();
 
-        $viewers = [];
-        $viewerCode = function (?int $buyerId) use (&$viewers): string {
-            $key = $buyerId ?? 0;
-            $viewers[$key] ??= sprintf('S%03d', count($viewers) + 1);
+        $versions = $this->versionKeys($pairs);
 
-            return $viewers[$key];
-        };
-
-        $rows = $sales->sortBy('purchased_at')->flatMap(function (ReportingSale $sale) use ($viewerCode, $dec): Collection {
+        $rows = $sales->sortBy('purchased_at')->flatMap(function (ReportingSale $sale) use ($dec, $versions): Collection {
             $allocations = $sale->allocations->isNotEmpty() ? $sale->allocations : collect([null]);
+            $access = $this->accessOf($sale);
 
             return $allocations->values()->map(fn ($a, int $i) => [
                 'transaction_id' => strtoupper(substr((string) $sale->uuid, 0, 8)),
@@ -878,6 +907,9 @@ class RightsReportingService
                 'content_id' => $sale->content_id,
                 'film' => $sale->content_title,
                 'holder_id' => $a?->content_creator_id,
+                'contract_code' => $a !== null ? ($versions['contracts'][$a->contract_version_id]['code'] ?? $a->contract_snapshot['contract_code'] ?? null) : null,
+                'contract_version_key' => $a !== null ? ($versions['contracts'][$a->contract_version_id]['key'] ?? null) : null,
+                'fiscal_version_key' => $a !== null ? ($versions['fiscal'][$a->fiscal_profile_id]['key'] ?? null) : null,
                 'contract_reference' => $a?->contract_snapshot['contract_reference'] ?? null,
                 'person_type' => $a?->person_type,
                 'tax_residency' => $a?->tax_residency,
@@ -913,9 +945,13 @@ class RightsReportingService
                 'channel' => $sale->payment_method,
                 'settlement' => $sale->settlement_status,
                 'status' => $sale->status === 'refunded' ? 'returned' : 'completed',
-                'viewer' => $viewerCode($sale->buyer_user_id ? (int) $sale->buyer_user_id : null),
+                'viewer' => $a?->viewer_code,
                 'offer' => $sale->offer_name,
-                'quality' => $sale->quality,
+                'quality' => $access['quality'],
+                'access_type' => $access['access_type'],
+                'access_duration' => $access['duration'],
+                'access_label' => $access['label'],
+                'bonus_only' => $this->isBonusOnly($sale),
             ]);
         })->values();
 
@@ -996,8 +1032,12 @@ class RightsReportingService
                 'share_percents' => $valid->pluck('1.share_percent')->map(fn ($p) => (float) $p)->unique()->sort()->values(),
                 'unvalidated' => $pairs->count() - $valid->count(),
                 'without_contract' => $sales->filter(fn (ReportingSale $s) => $s->allocations->isEmpty())->count(),
-                'viewers' => count($viewers),
+                ...$this->audience($pairs, $sales),
+                // Informative (point 10): the platform's contractual part of the base, whatever VAT or tax applies.
+                'platform_contract_share' => $sumAlloc('aggregator_share_amount', $valid),
             ],
+            'fiscal_versions' => array_values($versions['fiscal']),
+            'contract_versions' => array_values($versions['contracts']),
             'films' => $films,
             'rows' => $rows,
             'adjustments' => $adjustments->map(fn (ReportingAdjustment $a) => [
@@ -1283,6 +1323,173 @@ class RightsReportingService
             })->values();
     }
 
+    /**
+     * Duration, type of access and quality of a purchase, kept apart; the label joins duration and
+     * quality ("48 ore · HD", "7 zile · 4K", "Nelimitat · HD"), never the offer name (which may
+     * already contain the quality).
+     *
+     * @return array{access_type: string, duration: string, quality: ?string, label: string}
+     */
+    public function accessOf(ReportingSale $sale): array
+    {
+        $duration = $this->durationOf($sale);
+        $rental = $duration !== 'permanent';
+        $days = ctype_digit($duration) ? (int) $duration : null;
+        $durationLabel = match (true) {
+            ! $rental => 'Nelimitat',
+            $days === null => 'Închiriere',
+            $days <= 3 => ($days * 24).' ore',
+            default => $days.' zile',
+        };
+        $quality = $sale->quality !== null && trim((string) $sale->quality) !== '' ? strtoupper(trim((string) $sale->quality)) : null;
+
+        return [
+            'access_type' => $rental ? 'Închiriere' : 'Cumpărare',
+            'duration' => $durationLabel,
+            'quality' => $quality,
+            'label' => implode(' · ', array_filter([$durationLabel, $quality])),
+        ];
+    }
+
+    /** A purchase paid entirely with promotional bonus (no money of the viewer in it). */
+    protected function isBonusOnly(ReportingSale $sale): bool
+    {
+        return (float) $sale->gross_amount > 0 && (float) $sale->promo_credits >= (float) $sale->gross_amount;
+    }
+
+    /**
+     * Viewers and purchases (point 5): unique viewers, unique paying viewers (money actually kept,
+     * after refunds), all purchases, refunded purchases, purchases paid only with bonus. A viewer is
+     * the titular's pseudonym when the sale has titulari, else the buyer account.
+     *
+     * @param  Collection<int, array{0: ReportingSale, 1: ReportingSaleAllocation}>  $pairs
+     * @return array{viewers: int, paying_viewers: int, purchases: int, refunded_purchases: int, bonus_only_purchases: int}
+     */
+    protected function audience(Collection $pairs, ?Collection $sales = null): array
+    {
+        $sales ??= $pairs->map(fn (array $p) => $p[0])->unique('id');
+        $codeOfSale = $pairs->mapWithKeys(fn (array $p) => [$p[0]->id => $p[1]->content_creator_id.':'.$p[1]->viewer_code])->all();
+        $viewerOf = fn (ReportingSale $sale): string => $sale->buyer_user_id !== null
+            ? 'u'.$sale->buyer_user_id
+            : ($codeOfSale[$sale->id] ?? 's'.$sale->id);
+        $paying = $sales->filter(fn (ReportingSale $s) => (float) $s->monetary_net_amount > 0 && $s->status !== 'refunded');
+
+        return [
+            'viewers' => $sales->map($viewerOf)->unique()->count(),
+            'paying_viewers' => $paying->map($viewerOf)->unique()->count(),
+            'purchases' => $sales->count(),
+            'refunded_purchases' => $sales->filter(fn (ReportingSale $s) => $s->status === 'refunded' || (float) $s->refund_amount > 0)->count(),
+            'bonus_only_purchases' => $sales->filter(fn (ReportingSale $s) => $this->isBonusOnly($s))->count(),
+        ];
+    }
+
+    /**
+     * Stable keys of the fiscal profile and contract versions the report's shares were computed
+     * with: T0001/F2 is the titular's 2nd fiscal profile, T0001-C001/V2 the 2nd version of a contract.
+     * The Excel looks the fiscal data and the share up by these keys, so a change of status or of
+     * percentage inside the period keeps every row on the version in force at its date.
+     *
+     * @return array{fiscal: array<int, array<string, mixed>>, contracts: array<int, array<string, mixed>>}
+     */
+    protected function versionKeys(Collection $pairs): array
+    {
+        $allocations = $pairs->map(fn (array $p) => $p[1]);
+        $holderIds = $allocations->pluck('content_creator_id')->filter()->unique();
+        $holderCodes = ContentCreator::query()->whereIn('id', $holderIds)->pluck('code', 'id');
+        $fiscal = [];
+        CreatorFiscalProfile::query()->whereIn('content_creator_id', $holderIds)->orderBy('effective_from')->orderBy('id')->get()
+            ->groupBy('content_creator_id')->each(function (Collection $profiles, $holderId) use (&$fiscal, $holderCodes, $allocations): void {
+                $profiles->values()->each(function (CreatorFiscalProfile $p, int $i) use (&$fiscal, $holderId, $holderCodes, $allocations): void {
+                    if (! $allocations->contains('fiscal_profile_id', $p->id)) {
+                        return;
+                    }
+                    $fiscal[$p->id] = [
+                        'key' => ($holderCodes[$holderId] ?? sprintf('T%04d', $holderId)).'/F'.($i + 1),
+                        'holder_id' => (int) $holderId, 'effective_from' => $p->effective_from?->toDateString(), 'effective_until' => $p->effective_until?->toDateString(),
+                        'person_type' => $p->person_type, 'tax_residency' => $p->tax_residency, 'vat_status' => $p->vat_status, 'vat_deductible' => $p->vat_deductible,
+                        'invoice_vat_rate' => $p->vat_status === FiscalStatus::PAYER ? (float) $p->vat_rate / 100 : 0.0,
+                        'withholding_rate' => $p->withholding_enabled ? (float) $p->withholding_rate / 100 : 0.0,
+                    ];
+                });
+            });
+        $contracts = [];
+        $codes = CreatorContractVersion::query()->whereIn('id', $allocations->pluck('contract_version_id')->filter()->unique())->pluck('contract_code')->filter()->unique();
+        CreatorContractVersion::query()->whereIn('contract_code', $codes)->orderBy('effective_from')->orderBy('id')->get()
+            ->groupBy(fn (CreatorContractVersion $c) => $c->contract_code.'|'.$c->content_id)
+            ->each(function (Collection $versions) use (&$contracts, $allocations): void {
+                $versions->values()->each(function (CreatorContractVersion $c, int $i) use (&$contracts, $allocations): void {
+                    if (! $allocations->contains('contract_version_id', $c->id)) {
+                        return;
+                    }
+                    $contracts[$c->id] = [
+                        'key' => $c->contract_code.'/F'.str_pad((string) $c->content_id, 4, '0', STR_PAD_LEFT).'/V'.($i + 1),
+                        'code' => $c->contract_code, 'holder_id' => (int) $c->content_creator_id, 'content_id' => (int) $c->content_id,
+                        'share' => (float) $c->share_percent / 100, 'effective_from' => $c->effective_from?->toDateString(),
+                        'effective_until' => $c->effective_until?->toDateString(), 'contract_reference' => $c->contract_reference,
+                    ];
+                });
+            });
+
+        return ['fiscal' => $fiscal, 'contracts' => $contracts];
+    }
+
+    /**
+     * The report period cut where the titular's fiscal status, one of its contract shares or the
+     * legal parameters change (point 1): each fiscal period shows what was in force and its own
+     * subtotals, so a year with a change of status reads as distinct periods.
+     *
+     * @param  Collection<int, array{0: ReportingSale, 1: ReportingSaleAllocation}>  $pairs  the titular's shares in the period
+     * @return array<int, array<string, mixed>>
+     */
+    protected function fiscalPeriods(int $holderId, Carbon $from, Carbon $to, Collection $pairs): array
+    {
+        $cuts = collect([$from->copy()->startOfDay()]);
+        $addCut = function ($start, $until) use (&$cuts, $from, $to): void {
+            if ($start !== null && ($d = Carbon::parse($start)->startOfDay())->gt($from) && $d->lte($to)) {
+                $cuts->push($d);
+            }
+            if ($until !== null && ($d = Carbon::parse($until)->addDay()->startOfDay())->gt($from) && $d->lte($to)) {
+                $cuts->push($d);
+            }
+        };
+        CreatorFiscalProfile::query()->where('content_creator_id', $holderId)->where('status', 'active')->get()->each(fn ($p) => $addCut($p->effective_from, $p->effective_until));
+        CreatorContractVersion::query()->where('content_creator_id', $holderId)->where('status', 'active')->get()->each(fn ($c) => $addCut($c->effective_from, $c->effective_until));
+        ReportingSettingsVersion::query()->where('is_active', true)->get()->each(fn ($v) => $addCut($v->effective_from, $v->effective_until));
+        $cuts = $cuts->unique(fn (Carbon $d) => $d->toDateString())->sortBy(fn (Carbon $d) => $d->timestamp)->values();
+        $dec = fn (mixed $v): BigDecimal => HolderRemunerationCalculator::dec($v);
+        $sum = fn (Collection $rows, callable $value): float => (float) HolderRemunerationCalculator::money($rows->reduce(fn (BigDecimal $c, array $p) => $c->plus($dec($value($p))), BigDecimal::zero()));
+
+        return $cuts->map(function (Carbon $start, int $i) use ($cuts, $to, $holderId, $pairs, $sum): array {
+            $end = isset($cuts[$i + 1]) ? $cuts[$i + 1]->copy()->subDay()->endOfDay() : $to->copy();
+            $fiscal = $this->fiscalProfileFor($holderId, $start);
+            $settings = $this->settingsFor($start);
+            $shares = CreatorContractVersion::query()->with('content:id,original_title')->where('content_creator_id', $holderId)->where('status', 'active')
+                ->whereDate('effective_from', '<=', $start)->where(fn (Builder $q) => $q->whereNull('effective_until')->orWhereDate('effective_until', '>=', $start))
+                ->orderBy('content_id')->get()->map(fn (CreatorContractVersion $c) => [
+                    'contract_code' => $c->contract_code, 'content_id' => $c->content_id, 'film' => $c->content?->original_title, 'share' => (float) $c->share_percent / 100,
+                ])->values();
+            $in = $pairs->filter(fn (array $p) => $p[0]->purchased_at !== null && $p[0]->purchased_at->between($start, $end));
+            $valid = $in->filter(fn (array $p) => $p[1]->validation_status === HolderRemunerationCalculator::OK);
+
+            return [
+                'from' => $start->toDateString(), 'to' => $end->toDateString(),
+                'person_type' => $fiscal?->person_type, 'tax_residency' => $fiscal?->tax_residency, 'vat_status' => $fiscal?->vat_status,
+                'invoice_vat_rate' => $fiscal?->vat_status === FiscalStatus::PAYER ? (float) $fiscal->vat_rate / 100 : 0.0,
+                'withholding_rate' => $fiscal?->withholding_enabled ? (float) $fiscal->withholding_rate / 100 : 0.0,
+                'domestic_vat_rate' => (float) ($settings?->domestic_vat_rate ?? 20) / 100,
+                'shares' => $shares,
+                'purchases' => $in->count(),
+                'monetary_net' => $sum($in, fn (array $p) => $p[0]->monetary_net_amount),
+                'distribution_base' => $sum($valid, fn (array $p) => $p[1]->distribution_base_amount),
+                'remuneration' => $sum($valid, fn (array $p) => $p[1]->gross_share_amount),
+                'invoice_vat' => $sum($valid, fn (array $p) => $p[1]->vat_amount),
+                'withholding' => $sum($valid, fn (array $p) => $p[1]->withholding_amount),
+                'net' => $sum($valid, fn (array $p) => $p[1]->net_payable_amount),
+                'platform_contract_share' => $sum($valid, fn (array $p) => $p[1]->aggregator_share_amount),
+            ];
+        })->values()->all();
+    }
+
     public function settingsFor(CarbonInterface $at): ?ReportingSettingsVersion
     {
         return ReportingSettingsVersion::query()->where('is_active', true)
@@ -1467,9 +1674,29 @@ class RightsReportingService
 
             return CreatorContractVersion::query()->create([
                 ...$payload, 'territories' => collect($payload['territories'] ?? [])->map(fn ($code) => strtoupper($code))->unique()->values()->all(),
+                'contract_code' => $this->contractCodeFor($payload),
                 'status' => 'active', 'created_by' => $createdBy,
             ]);
         });
+    }
+
+    /**
+     * A contract code given explicitly (one signed contract covering several films) must belong to
+     * the titular: T0001-C001. Without one, the model gives the next code or the existing one.
+     */
+    protected function contractCodeFor(array $payload): ?string
+    {
+        $given = strtoupper(trim((string) ($payload['contract_code'] ?? '')));
+        if ($given === '') {
+            return null;
+        }
+        $holder = ContentCreator::query()->findOrFail((int) $payload['content_creator_id']);
+        $prefix = ($holder->code ?: sprintf('T%04d', $holder->id)).'-C';
+        if (! preg_match('/^'.preg_quote($prefix, '/').'\\d{3,}$/', $given)) {
+            throw ValidationException::withMessages(['contract_code' => ["Codul contractului trebuie să fie de forma {$prefix}001."]]);
+        }
+
+        return $given;
     }
 
     public function createFiscalProfile(array $payload, ?int $createdBy): CreatorFiscalProfile
@@ -1551,8 +1778,11 @@ class RightsReportingService
                 $this->sendHolderInvite($payload['invite_email'], $payload['invite_name'] ?? $payload['name'], $payload['content_ids'], $actor);
             }
 
+            // One signed contract for every title chosen here: they share its code.
+            $contractCode = $payload['contract']['contract_code'] ?? null;
             foreach ($payload['content_ids'] as $contentId) {
-                $this->createContractVersion([
+                $contractCode = $this->createContractVersion([
+                    'contract_code' => $contractCode,
                     'content_creator_id' => $creator->id,
                     'content_id' => (int) $contentId,
                     'share_percent' => $payload['contract']['share_percent'],
@@ -1562,7 +1792,7 @@ class RightsReportingService
                     'contract_reference' => $payload['contract']['contract_reference'] ?? null,
                     'notes' => $payload['contract']['notes'] ?? null,
                     'exploitation_models' => $payload['contract']['exploitation_models'] ?? null,
-                ], $actor->id);
+                ], $actor->id)->contract_code;
             }
 
             $this->createFiscalProfile([

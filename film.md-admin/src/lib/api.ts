@@ -392,6 +392,18 @@ export const adminApi = {
     });
   },
 
+  showInvitation(token: string) {
+    return request<{ invitation: AdminInvitation }>("GET", `/invites/${encodeURIComponent(token)}`, { withAuth: false });
+  },
+
+  acceptInvitation(token: string, payload: { name: string; password: string; password_confirmation: string }) {
+    return request<LoginSession & { redirect_app: "admin" | "client" }>(
+      "POST",
+      `/invites/${encodeURIComponent(token)}/accept`,
+      { withAuth: false, data: payload },
+    );
+  },
+
   me() {
     return request<{ user: AdminUser }>("GET", "/auth/me");
   },
@@ -667,6 +679,10 @@ export const adminApi = {
 
   updatePage(pageId: number, payload: CmsPagePayload) {
     return request<{ page: CmsPage }>("PATCH", `/admin/pages/${pageId}`, { data: payload });
+  },
+
+  cancelInvitation(invitationId: number) {
+    return request<{ invitation: AdminInvitation }>("POST", `/admin/invitations/${invitationId}/cancel`);
   },
 
   deleteUser(userId: number, reason?: string) {
@@ -1453,6 +1469,8 @@ export interface FinanceReportResponse {
     offer: string | null;
     quality: string | null;
     rental_days: number | null;
+    access_type?: string;
+    access_label?: string;
     country_code: string | null;
     market: string | null;
     payment_method: string | null;
@@ -1496,23 +1514,47 @@ export interface FinanceReportResponse {
   };
 }
 
-export interface RecoveryHolder {
+export type RecoveryHolder = {
   id: number; code: string | null; name: string; company_name: string | null;
   person_type: "PF" | "PJ" | null; tax_residency: string | null;
   vat_status: "payer" | "non_payer" | "not_applicable" | null; vat_deductible: boolean | null;
   invoice_vat_rate: number; withholding_rate: number; tax_identifier: string | null; iban: string | null;
   min_payout: number; fiscal_effective_from: string | null; diagnostics: string[];
+  fiscal_periods?: RecoveryFiscalPeriod[];
+} & Partial<RecoveryAudience>;
+/** Viewers and purchases (persistent pseudonyms per titular). */
+export interface RecoveryAudience {
+  viewers: number; paying_viewers: number; purchases: number; refunded_purchases: number; bonus_only_purchases: number;
+}
+/** A stretch of the period with the same fiscal status, contract shares and legal parameters. */
+export interface RecoveryFiscalPeriod {
+  from: string; to: string; person_type: "PF" | "PJ" | null; tax_residency: string | null;
+  vat_status: "payer" | "non_payer" | "not_applicable" | null; invoice_vat_rate: number; withholding_rate: number; domestic_vat_rate: number;
+  shares: Array<{ contract_code: string | null; content_id: number; film: string | null; share: number }>;
+  purchases: number; monetary_net: number; distribution_base: number; remuneration: number; invoice_vat: number;
+  withholding: number; net: number; platform_contract_share: number;
+}
+export interface RecoveryFiscalVersion {
+  key: string; holder_id: number; effective_from: string | null; effective_until: string | null;
+  person_type: "PF" | "PJ" | null; tax_residency: string | null; vat_status: "payer" | "non_payer" | "not_applicable" | null;
+  vat_deductible: boolean | null; invoice_vat_rate: number; withholding_rate: number;
+}
+export interface RecoveryContractVersion {
+  key: string; code: string; holder_id: number; content_id: number; share: number;
+  effective_from: string | null; effective_until: string | null; contract_reference: string | null;
 }
 export interface RecoveryRow {
   transaction_id: string; purchased_at: string | null; content_id: number | null; film: string | null;
-  holder_id: number | null; contract_reference: string | null; person_type: string | null; tax_residency: string | null;
+  holder_id: number | null; contract_code?: string | null; contract_version_key?: string | null; fiscal_version_key?: string | null;
+  contract_reference: string | null; person_type: string | null; tax_residency: string | null;
   vat_payer: "DA" | "NU" | null; vat_deductible: "DA" | "NU" | null; regime: "RM" | "EXPORT" | null;
   price: number; bonus: number; refund: number; store_commission: number; fx_cost: number; other_deductions: number;
   vat_base: number; vat_rate: number; vat_collected: number; store_vat_base: number; store_vat: number; share: number | null; invoice_vat_rate: number; withholding_rate: number;
   vat_excluded: number; distribution_base: number; remuneration: number; invoice_vat: number; invoice_total: number; vat_deductible_amount: number;
   withholding: number; net: number; aggregator_share: number; aggregator_result: number;
   validation: string; validation_label: string | null; channel: string | null; settlement: "settled" | "pending";
-  status: "completed" | "returned"; viewer: string; offer: string | null; quality: string | null;
+  status: "completed" | "returned"; viewer: string | null; offer: string | null; quality: string | null;
+  access_type?: string; access_duration?: string; access_label?: string; bonus_only?: boolean;
 }
 export interface RecoveryStatement {
   holder: { id: number; code: string | null; name: string }; month: string;
@@ -1532,8 +1574,11 @@ export interface RecoveryReport {
     monetary_net: number; store_commission: number; fx_cost: number; other_deductions: number; deductions: number;
     vat_collected: number; vat_excluded: number; distribution_base: number; remuneration: number; invoice_vat: number;
     invoice_total: number; store_vat: number; vat_deductible: number; withholding: number; net: number; aggregator_share: number | null; aggregator_result: number | null;
-    adjustments_net: number; share_percents: number[]; unvalidated: number; without_contract: number; viewers: number;
-  };
+    adjustments_net: number; share_percents: number[]; unvalidated: number; without_contract: number;
+    platform_contract_share?: number;
+  } & RecoveryAudience;
+  fiscal_versions?: RecoveryFiscalVersion[];
+  contract_versions?: RecoveryContractVersion[];
   films: Array<{
     content_id: number; title: string; holders: string[]; share_percents: number[]; purchases: number; gross_amount: number;
     domestic_amount: number; export_amount: number; bonus_amount: number; refund_amount: number; deductions_amount: number;

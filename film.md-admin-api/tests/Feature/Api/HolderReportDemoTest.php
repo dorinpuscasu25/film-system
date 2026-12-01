@@ -46,11 +46,11 @@ class HolderReportDemoTest extends TestCase
             $this->holder('Ion Regizorul', 'PF', 'not_applicable', null, 12),
             $this->holder('Studio Nou SRL', 'PJ', null, null, 0),
         ];
-        $this->contract($studio, $films[0], 50, 'C-2026-001');
-        $this->contract($studio, $films[1], 40, 'C-2026-002');
-        $this->contract($nord, $films[2], 50, 'C-2026-003');
-        $this->contract($ion, $films[3], 50, 'C-2026-004');
-        $this->contract($nou, $films[4], 50, 'C-2026-005');
+        $this->contract($studio, $films[0], 50, 'Contract nr. 1/2026');
+        $this->contract($studio, $films[1], 40, 'Contract nr. 2/2026');
+        $this->contract($nord, $films[2], 50, 'Contract nr. 3/2026');
+        $this->contract($ion, $films[3], 50, 'Contract nr. 4/2026');
+        $this->contract($nou, $films[4], 50, 'Contract nr. 5/2026');
 
         // October: what is carried into November.
         $this->sale($films[0], '2026-10-10 20:00', 1840, 'moldova', 'Card bancar (Visa / Mastercard)');
@@ -100,6 +100,31 @@ class HolderReportDemoTest extends TestCase
         $this->assertSame(1, $response->json('recovery.waterfall.unvalidated'));
         // Every sale of the DEMO is a 2-day rental (page 4 of the v3 PDF showed them as permanent).
         $this->assertSame([['label' => '2', 'purchases' => 16, 'amount' => 1459]], $response->json('durations'));
+
+        // Contract IDs start from the titular; the paper reference is kept apart.
+        $rows = collect($response->json('recovery.rows'));
+        $studioRows = $rows->where('holder_id', $studio->id);
+        $this->assertEqualsCanonicalizing([$studio->code.'-C001', $studio->code.'-C002'], $studioRows->pluck('contract_code')->unique()->values()->all());
+        $this->assertSame($nord->code.'-C001', $rows->firstWhere('holder_id', $nord->id)['contract_code']);
+        $this->assertSame('Contract nr. 1/2026', $studioRows->firstWhere('contract_code', $studio->code.'-C001')['contract_reference']);
+        // Duration, access and quality apart; never "2 zile HD · HD".
+        $this->assertSame(['48 ore · HD'], $rows->pluck('access_label')->unique()->values()->all());
+        $this->assertSame(['Închiriere'], $rows->pluck('access_type')->unique()->values()->all());
+        // Viewers: every DEMO sale has its own buyer, numbered per titular in the order of the first purchase.
+        // S000001 is the October buyer of Studio Demo: the numbers persist from one month to the next.
+        $this->assertSame(['S000002', 'S000003', 'S000004', 'S000005', 'S000006', 'S000007', 'S000008', 'S000009', 'S000010'],
+            $studioRows->sortBy('viewer')->pluck('viewer')->unique()->values()->all());
+        $this->assertSame('S000001', $rows->where('holder_id', $nord->id)->sortBy('purchased_at')->first()['viewer']);
+        $holders = collect($response->json('recovery.holders'))->keyBy('name');
+        $this->assertSame(9, $holders['Studio Demo SRL']['purchases']);
+        $this->assertSame(1, $holders['Studio Demo SRL']['refunded_purchases']);
+        $this->assertSame(1, $holders['Studio Demo SRL']['bonus_only_purchases']);
+        $this->assertSame(9, $holders['Studio Demo SRL']['viewers']);
+        // Paying viewers leave out the bonus-only purchase and the returned one.
+        $this->assertSame(7, $holders['Studio Demo SRL']['paying_viewers']);
+        // One fiscal period in November: nothing changed for any titular.
+        $this->assertCount(1, $holders['Studio Demo SRL']['fiscal_periods']);
+        $this->assertEqualsWithDelta(286.91, $holders['Studio Demo SRL']['fiscal_periods'][0]['net'], 0.001);
 
         // What Studio Demo SRL sees when it logs in: only its films, its share, its settlement.
         $titular = User::factory()->create(['name' => 'Studio Demo SRL (cont titular)', 'email' => 'studio-demo@example.com', 'status' => 'active']);

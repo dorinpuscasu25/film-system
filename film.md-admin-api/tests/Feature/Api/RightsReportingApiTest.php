@@ -159,7 +159,7 @@ class RightsReportingApiTest extends TestCase
             ->assertJsonPath('recovery.waterfall.withholding', 6)
             ->assertJsonPath('recovery.waterfall.net', 44)
             ->assertJsonPath('recovery.rows.0.regime', 'RM')
-            ->assertJsonPath('recovery.rows.0.viewer', 'S001')
+            ->assertJsonPath('recovery.rows.0.viewer', 'S000001')
             ->assertJsonPath('recovery.rows.0.validation', 'ok');
     }
 

@@ -11,6 +11,7 @@
  */
 import type { FinanceReportResponse, RecoveryHolder, RecoveryRow } from "./api";
 import { triggerDownload } from "./adReport";
+import { REPORT_ISSUER } from "./reportBranding";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- exceljs cell values are loosely typed. */
 type Ws = any;
@@ -160,7 +161,8 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
     const r = F_FIRST + i;
     const holderId = holderOfFilm.get(film.content_id);
     const holder = holderId != null ? holderById.get(holderId) : undefined;
-    const contract = rows.find((row) => row.content_id === film.content_id && row.contract_reference)?.contract_reference ?? null;
+    const contract = rows.find((row) => row.content_id === film.content_id && (row.contract_code || row.contract_reference))?.contract_code
+      ?? rows.find((row) => row.content_id === film.content_id && row.contract_reference)?.contract_reference ?? null;
     put(par, `A${r}`, filmCode(film.content_id), BLUE); put(par, `B${r}`, film.title, BLUE);
     put(par, `C${r}`, holder ? holderCode(holder) : null, BLUE); put(par, `D${r}`, contract, BLUE);
     put(par, `E${r}`, film.share_percents.length ? film.share_percents[0] / 100 : null, BLUE, PCT);
@@ -173,6 +175,47 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
   const fcol = (letter: string) => `${PAR}!$${letter}$${F_FIRST}:$${letter}$${F_LAST}`;
   par.getCell(`A${F_LAST + 2}`).value = "Statutul fiscal nu se deduce: un câmp gol → calcul NEVALIDAT. Titularii nerezidenți (≠ RM) sunt NEVALIDAȚI până la validarea regimului (§17.E). Statutul TVA nu schimbă remunerația: decide doar dacă se adaugă TVA pe factura titularului.";
   par.getCell(`A${F_LAST + 2}`).font = NOTE;
+  // Fiscal and contract versions in force during the period: each calculation row looks its data up
+  // by the version of its date (columns AW / AX), so a change inside the period never moves old rows.
+  const fiscalVersions = recovery.fiscal_versions ?? [];
+  const contractVersions = recovery.contract_versions ?? [];
+  const VROWS = Math.max(10, fiscalVersions.length + SPARE);
+  const KROWS = Math.max(10, contractVersions.length + SPARE);
+  const V0 = F_LAST + 5;
+  par.getCell(`A${V0 - 1}`).value = "Versiuni ale statutului fiscal aplicate în perioadă (istoric, cu dată de intrare în vigoare)";
+  par.getCell(`A${V0 - 1}`).font = { name: F, bold: true, size: 12, color: { argb: NAVY } };
+  header(par, V0, ["Versiune fiscală", "Titular ID", "În vigoare de la", "Până la", "Tip persoană\n(PF / PJ)", "Rezidență fiscală", "Statut TVA", "Cota TVA factură titular", "TVA deductibilă\n(DA / NU)", "Cota impozit reținut"], 1, 40);
+  const V_FIRST = V0 + 1, V_LAST = V0 + VROWS;
+  for (let i = 0; i < VROWS; i++) {
+    const v = fiscalVersions[i];
+    const holder = v ? holderById.get(v.holder_id) : undefined;
+    const values: unknown[] = v ? [
+      v.key, holder ? holderCode(holder) : `T${String(v.holder_id).padStart(4, "0")}`, v.effective_from ? date(v.effective_from) : null, v.effective_until ? date(v.effective_until) : null,
+      v.person_type, v.tax_residency ? (v.tax_residency.toUpperCase() === "MD" ? "RM" : v.tax_residency.toUpperCase()) : null,
+      v.vat_status ? VAT_STATUS[v.vat_status] : null, v.invoice_vat_rate,
+      v.vat_status === "payer" ? (v.vat_deductible == null ? null : v.vat_deductible ? "DA" : "NU") : (v.vat_status ? "NU" : null), v.withholding_rate,
+    ] : Array(10).fill(null);
+    values.forEach((value, j) => put(par, `${colLetter(j + 1)}${V_FIRST + i}`, value, BLUE, ({ 2: "dd.mm.yyyy", 3: "dd.mm.yyyy", 7: PCT, 9: PCT } as Record<number, string>)[j]));
+  }
+  const vcol = (letter: string) => `${PAR}!$${letter}$${V_FIRST}:$${letter}$${V_LAST}`;
+
+  const K0 = V_LAST + 4;
+  par.getCell(`A${K0 - 1}`).value = "Versiuni ale contractelor aplicate în perioadă (procentul contractual, cu dată de intrare în vigoare)";
+  par.getCell(`A${K0 - 1}`).font = { name: F, bold: true, size: 12, color: { argb: NAVY } };
+  header(par, K0, ["Versiune contract", "Contract ID", "Titular ID", "Film ID", "Cota titularului", "În vigoare de la", "Până la", "Referința contractului semnat"], 1, 40);
+  const K_FIRST = K0 + 1, K_LAST = K0 + KROWS;
+  for (let i = 0; i < KROWS; i++) {
+    const v = contractVersions[i];
+    const holder = v ? holderById.get(v.holder_id) : undefined;
+    const values: unknown[] = v ? [
+      v.key, v.code, holder ? holderCode(holder) : `T${String(v.holder_id).padStart(4, "0")}`, filmCode(v.content_id), v.share,
+      v.effective_from ? date(v.effective_from) : null, v.effective_until ? date(v.effective_until) : null, v.contract_reference,
+    ] : Array(8).fill(null);
+    values.forEach((value, j) => put(par, `${colLetter(j + 1)}${K_FIRST + i}`, value, BLUE, ({ 4: PCT, 5: "dd.mm.yyyy", 6: "dd.mm.yyyy" } as Record<number, string>)[j]));
+  }
+  const kcol = (letter: string) => `${PAR}!$${letter}$${K_FIRST}:$${letter}$${K_LAST}`;
+  par.getCell(`A${K_LAST + 2}`).value = "Tranzacțiile și rapoartele închise nu se recalculează retroactiv: o schimbare de statut sau de procent intră în vigoare de la data ei; corecțiile pentru lunile închise se fac prin regularizări documentate.";
+  par.getCell(`A${K_LAST + 2}`).font = NOTE;
   widths(par, { A: 44, B: 24, C: 16, D: 16, E: 22, F: 14, G: 20, H: 14, I: 30, J: 28, K: 14, L: 14, M: 18, N: 14, O: 12, P: 18 });
 
   // =========================================================== Calcul tranzacții
@@ -189,37 +232,46 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
     ["AK", "Comision efectiv magazin aplicații"], ["AL", "Cost efectiv conversie valutară"], ["AM", "Alte deduceri admise"], ["AN", "Ofertă / calitate"],
     ["AO", "BR — valoare sistem"], ["AP", "De achitat — valoare sistem"], ["AQ", "Verificare sistem ↔ Excel"],
     ["AR", "Total factură titular (RT + TVAt)"], ["AS", "Bază cu TVA remisă de magazin (App Store)"],
+    ["AT", "Tip acces"], ["AU", "Durată acces"], ["AV", "Calitate"],
+    ["AW", "Versiune fiscală (statutul în vigoare la data vânzării)"], ["AX", "Versiune contract (procentul în vigoare la data vânzării)"],
+    ["AY", "Cota TVA aplicată vânzării (în vigoare la data ei)"],
   ];
   header(calc, 1, cols.map((c) => c[1]), 1, 58);
-  const lk = (letter: string, r: number) => {
+  // The titular's data: from the fiscal version of the row (AW) when given, else the titular's row.
+  const lk = (letter: string, r: number, versionLetter?: string) => {
     const m = `MATCH($C${r},${H_ID},0)`;
-    return `=IF($C${r}="","",IF(INDEX(${hcol(letter)},${m})="","",INDEX(${hcol(letter)},${m})))`;
+    const byHolder = `IF($C${r}="","",IF(INDEX(${hcol(letter)},${m})="","",INDEX(${hcol(letter)},${m})))`;
+    if (!versionLetter) return `=${byHolder}`;
+    const vm = `MATCH($AW${r},${vcol("A")},0)`;
+    return `=IF($AW${r}="",${byHolder},IF(INDEX(${vcol(versionLetter)},${vm})="","",INDEX(${vcol(versionLetter)},${vm})))`;
   };
   const money = new Set(["I", "J", "K", "L", "M", "N", "P", "R", "S", "T", "V", "W", "Y", "Z", "AA", "AB", "AK", "AL", "AM", "AO", "AP", "AR", "AS"]);
-  const pct = new Set(["O", "Q", "U", "X"]);
+  const pct = new Set(["O", "Q", "U", "X", "AY"]);
   for (let i = 0; i < CROWS; i++) {
     const r = 2 + i;
     const d = rows[i];
     const fm = `MATCH($B${r},${fcol("A")},0)`;
     const hm = `MATCH($C${r},${H_ID},0)`;
+    const vm = `MATCH($AW${r},${vcol("A")},0)`;
+    const km = `MATCH($AX${r},${kcol("A")},0)`;
     const formulas: Record<string, string> = {
-      C: `=IF($B${r}="","",INDEX(${fcol("C")},${fm}))`,
-      D: lk("C", r), E: lk("D", r),
-      F: `=IF($C${r}="","",IF(INDEX(${hcol("E")},${hm})="","",IF(INDEX(${hcol("E")},${hm})="Plătitor","DA","NU")))`,
-      G: lk("G", r),
+      C: `=IF($AX${r}<>"",INDEX(${kcol("C")},${km}),IF($B${r}="","",INDEX(${fcol("C")},${fm})))`,
+      D: lk("C", r, "E"), E: lk("D", r, "F"),
+      F: `=IF($C${r}="","",IF($AW${r}<>"",IF(INDEX(${vcol("G")},${vm})="","",IF(INDEX(${vcol("G")},${vm})="Plătitor","DA","NU")),IF(INDEX(${hcol("E")},${hm})="","",IF(INDEX(${hcol("E")},${hm})="Plătitor","DA","NU"))))`,
+      G: lk("G", r, "I"),
       L: `=I${r}-J${r}-K${r}`, M: `=AK${r}+AL${r}+AM${r}`,
       N: `=I${r}-K${r}-IF(${P_BONUS}="DA",0,J${r})`,
-      O: `=IF(H${r}="RM",${P_VAT},IF(H${r}="EXPORT",0,""))`,
+      O: `=IF(H${r}="RM",IF(AY${r}="",${P_VAT},AY${r}),IF(H${r}="EXPORT",0,""))`,
       // VAT is collected on the base whose VAT the store does not remit itself (AS: App Store, only when so configured).
       P: `=ROUND((N${r}-N(AS${r}))*O${r}/(1+O${r}),2)`,
-      Q: `=IF($B${r}="","",INDEX(${fcol("E")},${fm}))`,
+      Q: `=IF($AX${r}<>"",INDEX(${kcol("E")},${km}),IF($B${r}="","",INDEX(${fcol("E")},${fm})))`,
       // v4: the same base for every titular — the VAT collected is always left out, whatever the titular's VAT status.
       R: `=P${r}`,
       S: `=L${r}-M${r}-R${r}`, T: `=ROUND(S${r}*Q${r},2)`,
-      U: `=IF($C${r}="","",N(INDEX(${hcol("F")},${hm})))`,
+      U: `=IF($C${r}="","",IF($AW${r}<>"",N(INDEX(${vcol("H")},${vm})),N(INDEX(${hcol("F")},${hm}))))`,
       // The titular's invoice VAT is added on top of the remuneration (never extracted from it).
       V: `=ROUND(T${r}*U${r},2)`, W: `=IF(G${r}="DA",V${r},0)`,
-      X: `=IF($C${r}="","",N(INDEX(${hcol("H")},${hm})))`,
+      X: `=IF($C${r}="","",IF($AW${r}<>"",N(INDEX(${vcol("J")},${vm})),N(INDEX(${hcol("H")},${hm}))))`,
       Y: `=ROUND(T${r}*X${r},2)`, Z: `=T${r}+V${r}-Y${r}`, AA: `=S${r}-T${r}`, AB: `=L${r}-M${r}-P${r}-T${r}-V${r}+W${r}`,
       AR: `=IF($A${r}="","",T${r}+V${r})`,
       AC: `=IF($A${r}="","",IF(OR(C${r}="",D${r}="",E${r}="",F${r}="",G${r}="",Q${r}=""),"NEVALIDAT: date fiscale lipsă",`
@@ -227,7 +279,7 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
         + `IF(AND(D${r}="PF",F${r}="DA"),"NEVALIDAT: regim neacoperit (PF plătitor TVA)",IF(AND(G${r}="DA",F${r}<>"DA"),"NEVALIDAT: TVA deductibilă fără statut de plătitor",`
         + `IF(AND(H${r}<>"RM",H${r}<>"EXPORT"),"NEVALIDAT: regim vânzare lipsă",IF(L${r}<0,"NEVALIDAT: bonus + rambursare > preț","OK"))))))))`,
       AE: `=IF($B${r}="","",INDEX(${fcol("B")},${fm}))`,
-      AF: `=IF($B${r}="","",INDEX(${fcol("D")},${fm}))`,
+      AF: `=IF($AX${r}<>"",INDEX(${kcol("B")},${km}),IF($B${r}="","",INDEX(${fcol("D")},${fm})))`,
       AQ: `=IF($A${r}="","",IF($AC${r}<>"OK","—",IF(AND(ROUND(S${r}-AO${r},2)=0,ROUND(Z${r}-AP${r},2)=0),"OK","DIFERENȚĂ")))`,
     };
     if (!d) {
@@ -238,7 +290,9 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
       A: d.transaction_id, B: filmCode(d.content_id), H: d.regime, AD: d.purchased_at ? new Date(d.purchased_at) : null,
       I: d.price, J: d.bonus, K: d.refund, AG: d.channel, AH: d.settlement === "pending" ? "În curs de decontare" : "Decontat",
       AI: d.status === "returned" ? "Returnată" : "Finalizată", AJ: d.viewer, AK: d.store_commission, AL: d.fx_cost, AM: d.other_deductions,
-      AN: [d.offer, d.quality].filter(Boolean).join(" · ") || null, AO: d.distribution_base, AP: d.net, AS: d.store_vat_base ?? 0,
+      AN: d.access_label ?? ([d.offer, d.quality].filter(Boolean).join(" · ") || null), AO: d.distribution_base, AP: d.net, AS: d.store_vat_base ?? 0,
+      AT: d.access_type ?? null, AU: d.access_duration ?? null, AV: d.quality,
+      AW: d.fiscal_version_key ?? null, AX: d.contract_version_key ?? null, AY: d.regime === "RM" ? d.vat_rate : null,
     };
     cols.forEach(([col]) => {
       const ref = `${col}${r}`;
@@ -247,13 +301,13 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
       else put(calc, ref, formulas[col], col === "Z" ? GREEN : ["J", "K", "M", "R"].includes(col) ? RED : BLACK, fmt);
     });
   }
-  calc.addConditionalFormatting({ ref: `A2:AS${C_LAST}`, rules: [{ type: "expression", priority: 1, formulae: [`LEFT($AC2,9)="NEVALIDAT"`], style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFFDE2E2" } } } }] });
+  calc.addConditionalFormatting({ ref: `A2:AY${C_LAST}`, rules: [{ type: "expression", priority: 1, formulae: [`LEFT($AC2,9)="NEVALIDAT"`], style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFFDE2E2" } } } }] });
   calc.addConditionalFormatting({ ref: `AQ2:AQ${C_LAST}`, rules: [{ type: "expression", priority: 2, formulae: [`$AQ2="DIFERENȚĂ"`], style: { font: { color: { argb: "FFC00000" }, bold: true } } }] });
   for (let r = 2; r <= C_LAST; r++) {
     calc.getCell(`H${r}`).dataValidation = { type: "list", allowBlank: true, formulae: ['"RM,EXPORT"'] };
   }
   cols.forEach(([col]) => { calc.getColumn(col).width = 13; });
-  widths(calc, { A: 11, B: 8, C: 9, AC: 34, AD: 16, AE: 18, AG: 22, AH: 20, AN: 20, AQ: 16, AR: 15, AS: 15 });
+  widths(calc, { A: 11, B: 8, C: 9, AC: 34, AD: 16, AE: 18, AF: 14, AG: 22, AH: 20, AJ: 11, AN: 16, AQ: 16, AR: 15, AS: 15, AT: 12, AU: 11, AV: 9, AW: 14, AX: 24, AY: 12 });
 
   // =========================================================== Titulari
   const tit = wb.addWorksheet("Titulari", { views: [{ showGridLines: false, state: "frozen", xSplit: 2, ySplit: 4 }] });
@@ -348,14 +402,17 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
   const kpiTotal = line("Valoarea totală a achizițiilor", `=SUMIFS(${ccol("I")},${ccol("C")},$B$4)`, "Prețul tuturor cumpărărilor filmelor tale, inclusiv partea plătită cu bonus și cumpărările rambursate. NU sunt bani încasați.");
   const kpiMoney = line("Valoarea monetară netă (bani încasați efectiv)", "", "Valoarea achizițiilor minus bonusurile și rambursările.");
   line("Numărul achizițiilor", `=COUNTIFS(${ccol("C")},$B$4)`, "De câte ori au fost cumpărate sau închiriate filmele tale.", "int");
-  line("Numărul spectatorilor", `=SUMPRODUCT((${crng("C")}=$B$4)/(COUNTIFS(${crng("C")},${crng("C")},${crng("AJ")},${crng("AJ")})+(${crng("C")}<>$B$4)))`, "Persoane diferite (fără date personale).", "int");
+  line("Spectatori unici", `=SUMPRODUCT((${crng("C")}=$B$4)/(COUNTIFS(${crng("C")},${crng("C")},${crng("AJ")},${crng("AJ")})+(${crng("C")}<>$B$4)))`, "Persoane diferite, după pseudonimul permanent (fără date personale).", "int");
+  line("Spectatori plătitori unici", `=SUMPRODUCT((${crng("C")}=$B$4)*(${crng("L")}>0)*(${crng("AI")}<>"Returnată")/(COUNTIFS(${crng("C")},${crng("C")},${crng("AJ")},${crng("AJ")},${crng("L")},">0",${crng("AI")},"<>Returnată")+1-(${crng("C")}=$B$4)*(${crng("L")}>0)*(${crng("AI")}<>"Returnată")))`, "Spectatori care au plătit bani (nu doar bonus) și nu au primit banii înapoi.", "int");
+  line("Achiziții rambursate", `=COUNTIFS(${ccol("C")},$B$4,${ccol("K")},">0")`, null, "int");
+  line("Achiziții plătite doar cu bonus", `=SUMPRODUCT((${crng("C")}=$B$4)*(${crng("I")}>0)*(${crng("J")}>=${crng("I")}))`, null, "int");
   line("Numărul filmelor vândute", `=SUMPRODUCT((${fcol("A")}<>"")*(COUNTIFS(${ccol("B")},${fcol("A")},${ccol("C")},$B$4)>0))`, null, "int");
   const kpiRt = line("Remunerația ta fără TVA", "", "Baza de repartizare × procentul din contract. Aceeași, indiferent dacă ești sau nu plătitor TVA.");
   const kpiInv = line("Total factură (remunerație + TVA factură)", "", "Ce facturezi: remunerația plus TVA, dacă ești plătitor TVA; altfel egal cu remunerația.");
   const kpiSt = line("Total de achitat titularului", "", "Total factură minus impozitul reținut la sursă (doar persoane fizice).", "key");
   const kpiPer100 = line("Din fiecare 100 MDL încasați efectiv îți revin", "", "Remunerația fără TVA, după impozitul reținut, raportată la valoarea monetară netă. Nu include TVA din factura ta (o datorezi statului).");
   const kpiAv = line("Suma disponibilă pentru plată", "", "Suma care se poate vira, după prag și decontări.", "key");
-  const kpiCarry = line("Sold reportat (după plățile executate)", "", "Rămâne în contul tău și se adaugă la luna următoare; scade după ce plata e executată.");
+  const kpiCarry = line("Sume reportate pentru perioadele următoare", "", "Rămân în evidența ta până la plată; scad doar după ce plata e executată.");
   r++;
   section("De la vânzări la suma de achitat");
   const wRm = line("   Vânzări în Republica Moldova", `=${selSum("I", `,${ccol("H")},"RM"`)}`, "informativ: valoarea achizițiilor cu TVA în RM", "info");
@@ -369,6 +426,7 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
   const wBr = line("7. BAZA DE REPARTIZARE (BR = V − D − TVAc)", `=${selSum("S")}`, "venitul net fără TVA, care se împarte între tine și platformă", "sub");
   line("8. Cota contractuală a titularului", `=IF(COUNTIFS(${ccol("C")},$B$4,${OK})=0,"",IF(_xlfn.MINIFS(${ccol("Q")},${ccol("C")},$B$4,${OK})=_xlfn.MAXIFS(${ccol("Q")},${ccol("C")},$B$4,${OK}),TEXT(_xlfn.MINIFS(${ccol("Q")},${ccol("C")},$B$4,${OK}),"0%"),"diferă pe filme"))`, "din contractul fiecărui film", "text");
   const wRt = line("9. REMUNERAȚIA TITULARULUI FĂRĂ TVA (RT = BR × CT)", `=${selSum("T")}`, "partea ta; nu depinde de statutul TVA", "sub");
+  line("   Partea contractuală a FILMOTECA.md (RA = BR − RT, informativ)", `=${selSum("AA")}`, "ce revine platformei din baza de repartizare după contract (ex. bază 100, contract 50/50: 50 tu, 50 FILMOTECA.md), indiferent de TVA sau impozit", "info");
   const wTv = line("10. TVA aferentă facturii tale (TVAt = RT × cota)", `=${selSum("V")}`, "se ADAUGĂ peste remunerație, doar dacă ești plătitor TVA; 0 altfel", "plus");
   const wInv = line("11. TOTAL FACTURĂ (RT + TVAt)", `=${selSum("AR")}`, "suma de pe factura ta", "sub");
   const wIr = line("12. Impozit reținut la sursă (IR = RT × cota)", `=-${selSum("Y")}`, "12% pentru persoane fizice, calculat pe remunerație; se virează la buget în numele tău", "minus");
@@ -399,12 +457,12 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
   line("Suma de achitat aferentă perioadei curente", `=B${wSt}`, "pasul 13");
   line("Plăți efectuate în perioadă", `=-${tval("paid")}`, null, "minus");
   line("Total acumulat", `=${tval("total")}`, null, "sub");
-  line("   din care în curs de decontare de la intermediari", `=-${tval("pending")}`, "ex. App Store: devine disponibil după încasarea de la Apple", "minus");
+  line("   din care în curs de decontare de la intermediari", `=-${tval("pending")}`, "sume nedecontate încă de App Store / Google Play: rămân în evidență până la decontare, fără o lună garantată", "minus");
   line("Prag minim de plată", `=${tval("threshold")}`, "art. 6.34; sub prag, suma se reportează");
   const avRow = line("DISPONIBIL PENTRU PLATĂ", `=${tval("available")}`, "se virează până la data de 20 a lunii următoare, după primirea documentelor fiscale", "key");
   line("Plăți executate pentru această lună (după închiderea ei)", `=-${tval("paidAfter")}`, "plățile efectiv virate pentru raportul acestei luni", "minus");
   line("Rest de plată", `=${tval("toPay")}`, "disponibil − plăți executate", "sub");
-  const carryRow = line("Sold reportat în perioada următoare (după plățile executate)", `=${tval("carried")}`, "total acumulat − plățile executate pentru lună; până la plată, întreaga sumă rămâne în sold");
+  const carryRow = line("Sume reportate pentru perioadele următoare (după plățile executate)", `=${tval("carried")}`, "total acumulat − plățile executate pentru lună; până la plată, întreaga sumă rămâne în sold");
   line("   Sold reportat după plata integrală a disponibilului", `=${tval("carriedIfPaid")}`, "informativ: soldul după ce se virează suma disponibilă", "info");
   rez.getCell(`B${kpiMoney}`).value = { formula: `B${wV}` };
   rez.getCell(`B${kpiRt}`).value = { formula: `B${wRt}` };
@@ -502,6 +560,7 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
   const lv = wb.addWorksheet("Lista vânzărilor", { views: [{ showGridLines: false }] });
   title(lv, "Lista vânzărilor", "Fără date personale ale spectatorilor • fiecare rând = un rând din „Calcul tranzacții”");
   const lmap: Array<[string, string, string | undefined]> = [["Data", "AD", "dd.mm.yyyy hh:mm"], ["Transaction ID", "A", undefined], ["Film", "AE", undefined], ["Titular ID", "C", undefined],
+    ["Contract ID", "AF", undefined], ["Ofertă (durată · calitate)", "AN", undefined], ["Spectator (pseudonim)", "AJ", undefined],
     ["Regim", "H", undefined], ["Canal de plată", "AG", undefined], ["Preț", "I", MONEY], ["Bonus", "J", MONEY], ["Rambursare", "K", MONEY], ["Deduceri admise", "M", MONEY],
     ["TVA colectată", "P", MONEY], ["Baza de repartizare", "S", MONEY], ["Cota", "Q", PCT], ["Remunerație fără TVA", "T", MONEY], ["TVA factură", "V", MONEY], ["Impozit reținut", "Y", MONEY], ["De achitat", "Z", MONEY],
     ["Statut", "AI", undefined], ["Decontare", "AH", undefined], ["Validare", "AC", undefined]];
@@ -513,7 +572,7 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
   const LV_TOT = 5 + rows.length;
   put(lv, `A${LV_TOT}`, "TOTAL", BOLD, undefined, { fill: TOT_FILL });
   lmap.forEach(([, , fmt], j) => { if (fmt === MONEY) put(lv, `${colLetter(j + 1)}${LV_TOT}`, `=SUM(${colLetter(j + 1)}5:${colLetter(j + 1)}${LV_TOT - 1})`, BOLD, MONEY, { fill: TOT_FILL }); });
-  widths(lv, { A: 16, B: 11, C: 18, D: 9, E: 9, F: 20, R: 11, S: 18, T: 30 });
+  widths(lv, { A: 16, B: 11, C: 18, D: 9, E: 14, F: 16, G: 12, H: 9, I: 20, U: 11, V: 18, W: 30 });
 
   // =========================================================== Explicații
   const ex = wb.addWorksheet("Explicații", { views: [{ showGridLines: false }] });
@@ -544,7 +603,12 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
     ["Partea contractuală a agregatorului (RA)", "RA = BR − RT. Nu este profitul net al agregatorului."],
     ["Rezultat agregator", "V − D − TVAc − RT − TVAt + TVAd: ce rămâne agregatorului înainte de costurile proprii, cu TVA deductibilă recuperată."],
     ["Disponibil pentru plată", "Sold precedent + suma de achitat curentă − plăți − sume în curs de decontare, dacă depășește pragul minim sau contractul a încetat."],
-    ["Sold reportat", "Total acumulat − plățile executate pentru lună. Până la executarea plății întreaga sumă rămâne în sold; separat se arată soldul după plata integrală a disponibilului."],
+    ["Sume reportate pentru perioadele următoare", "Total acumulat − plățile executate pentru lună. Până la executarea plății întreaga sumă rămâne în sold; separat se arată soldul după plata integrală a disponibilului."],
+    ["Contract ID", "Codul contractului pornește de la titular: T0001-C001, T0001-C002… Toate versiunile aceluiași contract păstrează codul; referința documentului semnat apare separat."],
+    ["Spectator (pseudonim)", "Cod permanent al spectatorului în rapoartele acestui titular (S000001, S000002…, în ordinea primei achiziții). Fiecare titular are numerotarea lui: codul nu identifică persoana și nu poate fi legat de codurile altui titular."],
+    ["Ofertă (durată · calitate)", "Durata accesului și calitatea, de ex. „48 ore · HD” sau „7 zile · 4K”; tipul accesului (închiriere / cumpărare), durata și calitatea sunt și în coloane separate (AT–AV)."],
+    ["În curs de decontare", "Sume din vânzările prin App Store / Google Play pe care magazinul nu le-a decontat încă. Rămân în evidență până la decontare și nu intră în suma disponibilă pentru plată înainte de ea."],
+    ["Versiune fiscală / contract", "Fiecare rând folosește statutul fiscal și procentul contractual în vigoare la data vânzării (coloanele AW, AX și tabelele de versiuni din „Parametri fiscali”). O schimbare în timpul perioadei nu modifică rândurile de dinainte."],
     ["Valoare sistem", "Coloanele AO–AP din „Calcul tranzacții” arată ce a calculat sistemul; AQ semnalează orice diferență față de formulele Excel."],
   ]);
   table(["Regulă de calcul", "Cum se aplică"], [
@@ -557,7 +621,21 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
   widths(ex, { A: 42, B: 120 });
 
   // =========================================================== Teste fiscale
-  addTestsSheet(wb, P_VAT, P_BONUS, { ccol, crng, OK, T_TOT, TC, PF_TOT, LV_TOT, checkFirst, checkLast });
+  addTestsSheet(wb, P_VAT, P_BONUS, { ccol, crng, OK, T_TOT, TC, PF_TOT, LV_TOT, LV_PRICE: colLetter(lmap.findIndex((m) => m[1] === "I") + 1), checkFirst, checkLast });
+
+  // Same identity on every sheet, printed or on screen (header and footer of each page).
+  const generated = new Intl.DateTimeFormat("ro-RO", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date());
+  const period = `${report.period.from.split("-").reverse().join(".")} – ${report.period.to.split("-").reverse().join(".")}`;
+  const xl = (text: string) => text.replace(/&/g, "&&");
+  wb.eachSheet((ws: Ws) => {
+    ws.headerFooter = {
+      oddHeader: `&L&"Arial,Bold"&14FILMOTECA&KB91C1C.md&R&"Arial"&9Perioada raportată: ${xl(period)}`,
+      oddFooter: `&L&"Arial"&7${xl(REPORT_ISSUER)}\nGenerat la ${xl(generated)}&R&"Arial"&8Pagina &P din &N`,
+    };
+  });
+  // Row 3 is free on every report layout: the cells of the sheet keep their addresses.
+  rez.getCell("A3").value = `${REPORT_ISSUER} Generat la ${generated} • perioada raportată ${period}.`;
+  rez.getCell("A3").font = NOTE;
 
   wb.views = [{ activeTab: 0 }] as any;
   const order = ["Rezumat", "Pe filme", "Titulari", "Pe zile", "Cum s-a vândut", "Lista vânzărilor", "Explicații", "Parametri fiscali", "Calcul tranzacții", "Teste fiscale"];
@@ -571,7 +649,7 @@ export async function buildHolderReportWorkbook(report: FinanceReportResponse): 
 
 type TestsContext = {
   ccol: (l: string) => string; crng: (l: string) => string; OK: string; T_TOT: number; TC: Record<string, string>;
-  PF_TOT: number; LV_TOT: number; checkFirst: number; checkLast: number;
+  PF_TOT: number; LV_TOT: number; LV_PRICE: string; checkFirst: number; checkLast: number;
 };
 
 /**
@@ -684,7 +762,7 @@ function addTestsSheet(wb: any, P_VAT: string, P_BONUS: string, ctx: TestsContex
   const recs: Array<[string, string, string, string]> = [
     ["R1", "Σ preț: Calcul = Pe filme", `=SUM(${ccol("I")})`, `='Pe filme'!F${ctx.PF_TOT}`],
     ["R2", "Σ preț: Calcul = Titulari", `=SUM(${ccol("I")})`, `=Titulari!${TC.price}${ctx.T_TOT}`],
-    ["R3", "Σ preț: Calcul = Lista vânzărilor", `=SUM(${ccol("I")})`, `='Lista vânzărilor'!G${ctx.LV_TOT}`],
+    ["R3", "Σ preț: Calcul = Lista vânzărilor", `=SUM(${ccol("I")})`, `='Lista vânzărilor'!${ctx.LV_PRICE}${ctx.LV_TOT}`],
     ["R4", "Σ BR validat: Calcul = Pe filme", `=SUMIFS(${ccol("S")},${OK})`, `='Pe filme'!K${ctx.PF_TOT}`],
     ["R5", "Σ de achitat validat: Pe filme = Titulari", `='Pe filme'!P${ctx.PF_TOT}`, `=Titulari!${TC.net}${ctx.T_TOT}`],
     ["R6", "RT + RA = BR (tranzacții validate)", `=SUMIFS(${ccol("T")},${OK})+SUMIFS(${ccol("AA")},${OK})`, `=SUMIFS(${ccol("S")},${OK})`],

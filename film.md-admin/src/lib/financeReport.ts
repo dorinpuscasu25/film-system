@@ -10,6 +10,7 @@
  */
 import type { FinanceDimensionRow, FinanceReportResponse } from "./api";
 import { countryName } from "./adReport";
+import { REPORT_ISSUER } from "./reportBranding";
 
 type Report = FinanceReportResponse;
 
@@ -43,7 +44,10 @@ const GLOSSARY: Array<[string, string]> = [
   ["Total factură", "Remunerația + TVA factură: suma de pe factura titularului."],
   ["Total de achitat", "Total factură minus impozitul reținut la sursă (doar persoanele fizice; impozitul se calculează pe remunerație)."],
   ["Disponibil pentru plată", "Suma care se poate vira: sold precedent + suma de achitat a perioadei − plăți efectuate − sume în curs de decontare, dacă depășește pragul minim (1.000 MDL)."],
-  ["Sold reportat", "Suma cuvenită care nu a fost încă plătită efectiv (sub prag, nedecontată de intermediari sau neplătită încă) și se adaugă la luna următoare. Scade doar după executarea plății."],
+  ["Sold reportat", "Sume reportate pentru perioadele următoare: suma cuvenită care nu a fost încă plătită efectiv (sub prag, nedecontată de intermediari sau neplătită încă). Rămâne în evidență până la plată și scade doar după executarea ei."],
+  ["În curs de decontare", "Sume din vânzările prin App Store / Google Play pe care magazinul nu le-a decontat încă. Rămân în evidență până la decontarea efectivă și nu intră în suma disponibilă pentru plată înainte de ea; nu există o lună garantată."],
+  ["Partea contractuală a platformei", "Informativ: partea din baza de repartizare care revine FILMOTECA.md după contract (ex. bază 100 MDL, contract 50/50: 50 titularului, 50 FILMOTECA.md), indiferent de TVA sau impozit."],
+  ["Spectator (pseudonim)", "Cod permanent al unui spectator în rapoartele tale (S000001, S000002…), numerotat separat pentru fiecare titular: nu identifică persoana și nu poate fi legat de codurile altui titular."],
   ["Nevalidat", "Tranzacție la care lipsesc date fiscale ale titularului: nu se calculează și nu se plătește până la completare."],
   ["Comision bancă", "Comisionul pentru plățile cu cardul, Apple Pay, Google Pay și MIA. Îl plătește Filmoteca.md; nu se scade din partea titularilor."],
   ["Procent din contract", "Cota titularului din suma de împărțit, așa cum e scrisă în contractul pentru fiecare film."],
@@ -158,6 +162,7 @@ function recoveryFlow(report: Report): FlowStep[] {
   steps.push({ label: holder ? "13. Total de achitat ție" : "13. Total de achitat titularilor", value: w.net, hint: w.unvalidated > 0 ? `fără ${plural(w.unvalidated, "tranzacție nevalidată", "tranzacții nevalidate")} (date fiscale lipsă)` : "total factură − impozit reținut", kind: "result" });
   if (!holder && w.vat_deductible > 0) steps.push({ label: "TVA deductibilă pentru Filmoteca", value: w.vat_deductible, hint: "se evidențiază separat; nu modifică baza de repartizare", kind: "info" });
   if (w.adjustments_net !== 0) steps.push({ label: "Regularizări din lunile închise", value: w.adjustments_net, hint: "ex. cumpărări returnate după închiderea lunii", kind: "info" });
+  if (holder && w.platform_contract_share !== undefined) steps.push({ label: "Partea contractuală a FILMOTECA.md (informativ)", value: w.platform_contract_share, hint: `baza de repartizare − remunerația ta, după contract${shares ? ` (${shares})` : ""}; independentă de TVA sau impozit`, kind: "info" });
   if (!holder && w.aggregator_share !== null) steps.push({ label: "Partea contractuală a Filmoteca.md", value: w.aggregator_share, hint: "baza de repartizare − remunerația titularilor; nu e profit net", kind: "info" });
   return steps;
 }
@@ -349,6 +354,57 @@ export async function downloadFinanceReportExcel(report: Report): Promise<void> 
   await downloadHolderReportWorkbook(report);
 }
 
+export type ChartGranularity = "day" | "week" | "month" | "year";
+export type ChartBucket = { key: string; label: string; from: string; to: string; purchases: number; amount: number };
+
+/** ≤31 days by day, ≤90 by week, up to 3 years by month, longer by year. */
+export function autoGranularity(from: string, to: string): ChartGranularity {
+  const days = Math.round((day(to).getTime() - day(from).getTime()) / 86_400_000) + 1;
+  return days <= 31 ? "day" : days <= 90 ? "week" : days <= 1096 ? "month" : "year";
+}
+
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * Sales of the period grouped for the chart: every day (week, month, year) of the period, empty ones
+ * included, with the number of purchases and their value (price with VAT, bonus included) in MDL.
+ */
+export function salesBuckets(report: Report, granularity: ChartGranularity = autoGranularity(report.period.from, report.period.to)): ChartBucket[] {
+  const days = fillDays(report);
+  const buckets = new Map<string, ChartBucket>();
+  const dm = new Intl.DateTimeFormat("ro-RO", { day: "2-digit", month: "2-digit" });
+  const mo = new Intl.DateTimeFormat("ro-RO", { month: "short", year: "2-digit" });
+  days.forEach((row) => {
+    const d = day(row.label);
+    let start = d;
+    let label: string;
+    if (granularity === "week") {
+      start = new Date(d); start.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      label = dm.format(start < day(report.period.from) ? day(report.period.from) : start);
+    } else if (granularity === "month") {
+      start = new Date(d.getFullYear(), d.getMonth(), 1);
+      label = mo.format(start);
+    } else if (granularity === "year") {
+      start = new Date(d.getFullYear(), 0, 1);
+      label = String(d.getFullYear());
+    } else {
+      label = String(d.getDate());
+    }
+    const key = iso(start);
+    const bucket = buckets.get(key) ?? { key, label, from: row.label, to: row.label, purchases: 0, amount: 0 };
+    bucket.to = row.label; bucket.purchases += row.purchases; bucket.amount = Math.round((bucket.amount + row.amount) * 100) / 100;
+    buckets.set(key, bucket);
+  });
+  return [...buckets.values()];
+}
+
+/** A round axis maximum (1, 2, 2.5, 5 × 10ⁿ) at or above the value. */
+export function niceMax(value: number): number {
+  if (value <= 0) return 1;
+  const magnitude = 10 ** Math.floor(Math.log10(value));
+  return ([1, 2, 2.5, 5, 10].find((step) => step * magnitude >= value) ?? 10) * magnitude;
+}
+
 function fillDays(report: Report): FinanceDimensionRow[] {
   const byDay = new Map(report.timeline.map((row) => [row.label, row]));
   const rows: FinanceDimensionRow[] = [];
@@ -383,6 +439,7 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
   const cur = s.currency;
   const m = (value: number) => `${moneyFormat.format(value)} ${cur}`;
   const usd = (value: number) => `${moneyFormat.format(value)} $`;
+  const generatedAt = new Date();
   const color = (hex: string) => `#${hex}`;
   const PDF_TRANSACTION_LIMIT = 300;
 
@@ -420,28 +477,50 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
     ],
   });
 
-  /** Daily sales as a column chart; empty days stay visible as gaps. */
-  const dailyChart = () => {
-    const width = 515;
-    const height = 110;
-    const days = fillDays(report);
-    const max = Math.max(1, ...days.map((d) => d.amount));
-    const slot = width / Math.max(1, days.length);
-    const barWidth = Math.max(1, slot * 0.7);
-    const shapes: any[] = [{ type: "line", x1: 0, y1: height, x2: width, y2: height, lineWidth: 0.5, lineColor: color(LINE) }];
-    days.forEach((d, i) => {
-      const h = (d.amount / max) * (height - 4);
+  /**
+   * Sales over the period as a column chart: X = every day (week, month) of the period, empty ones
+   * included; Y = value of the purchases in MDL, with a scale.
+   */
+  const granularity = autoGranularity(report.period.from, report.period.to);
+  const GRANULARITY_LABEL: Record<ChartGranularity, string> = { day: "pe zile", week: "pe săptămâni", month: "pe luni", year: "pe ani" };
+  const salesChart = () => {
+    const gutter = 46;
+    const width = 515 - gutter;
+    const height = 120;
+    const buckets = salesBuckets(report, granularity);
+    const top = niceMax(Math.max(0, ...buckets.map((b) => b.amount)));
+    const slot = width / Math.max(1, buckets.length);
+    const barWidth = Math.max(1, slot * 0.68);
+    const ticks = [top, top / 2, 0];
+    const shapes: any[] = ticks.map((t) => {
+      const y = height - (t / top) * height;
+      return { type: "line", x1: 0, y1: y, x2: width, y2: y, lineWidth: t === 0 ? 0.7 : 0.4, lineColor: color(t === 0 ? MUTED : LINE), dash: t === 0 ? undefined : { length: 2 } };
+    });
+    buckets.forEach((b, i) => {
+      const h = (b.amount / top) * height;
       if (h > 0) shapes.push({ type: "rect", x: i * slot + (slot - barWidth) / 2, y: height - h, w: barWidth, h, color: color(BRAND) });
     });
+    const axisFont = buckets.length > 20 ? 5.5 : 6.5;
     return [
-      { canvas: shapes },
       {
         columns: [
-          { text: shortDateFormat.format(day(report.period.from)), fontSize: 7, color: color(MUTED) },
-          { text: `maxim ${m(max)} într-o zi`, fontSize: 7, color: color(MUTED), alignment: "center" },
-          { text: shortDateFormat.format(day(report.period.to)), fontSize: 7, color: color(MUTED), alignment: "right" },
+          {
+            width: gutter,
+            stack: ticks.map((t, i) => ({ text: `${n(t)} ${cur}`, fontSize: 6, color: color(MUTED), alignment: "right", margin: [0, i === 0 ? -3 : 0, 4, i < 2 ? height / 2 - 8 : 0] })),
+          },
+          { width, canvas: shapes },
         ],
-        margin: [0, 3, 0, 0],
+        columnGap: 0,
+      },
+      {
+        columns: [{ width: gutter, text: "" }, ...buckets.map((b) => ({ width: slot, text: b.label, fontSize: axisFont, color: color(MUTED), alignment: "center" }))],
+        columnGap: 0,
+        margin: [0, 2, 0, 0],
+      },
+      {
+        text: `Axa orizontală: ${granularity === "day" ? "zilele perioadei (inclusiv cele fără vânzări)" : granularity === "week" ? "săptămânile perioadei (data de început)" : granularity === "month" ? "lunile perioadei" : "anii perioadei"} · axa verticală: valoarea achizițiilor în ${cur}. ` +
+          `Maxim: ${m(Math.max(0, ...buckets.map((b) => b.amount)))} ${granularity === "day" ? "într-o zi" : granularity === "week" ? "într-o săptămână" : granularity === "month" ? "într-o lună" : "într-un an"}.`,
+        fontSize: 6.5, color: color(MUTED), margin: [gutter, 4, 0, 0],
       },
     ];
   };
@@ -523,7 +602,7 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
       kpi("Total de achitat", m(recovery.waterfall.net), recovery.waterfall.withholding > 0 ? `după impozit reținut ${m(recovery.waterfall.withholding)}` : recovery.waterfall.invoice_vat > 0 ? "remunerație + TVA factură" : "fără impozit reținut", GREEN),
       settlements.length
         ? kpi("Disponibil pentru plată", m(sumOf("available")), `sold reportat după plățile executate ${m(sumOf("carried_over"))}`, GREEN)
-        : kpi("Spectatori", n(recovery.waterfall.viewers), "persoane diferite", INK),
+        : kpi("Spectatori unici", n(recovery.waterfall.viewers), `din care ${n(recovery.waterfall.paying_viewers)} plătitori`, INK),
     ] : [
       kpi("De plătit titularilor", m(s.holder_net_amount), "după impozitul reținut", GREEN),
       report.scope.is_holder
@@ -537,7 +616,7 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
 
   const docDefinition: any = {
     pageSize: "A4",
-    pageMargins: [40, 50, 40, 50],
+    pageMargins: [40, 50, 40, 56],
     info: { title: `Raport financiar ${periodLabel(report)}`, author: "Filmoteca.md" },
     defaultStyle: { font: "Roboto", fontSize: 10, color: color(INK), lineHeight: 1.2 },
     styles: {
@@ -545,14 +624,26 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
       lead: { fontSize: 8.5, color: color(MUTED), margin: [0, 0, 0, 8] },
     },
     footer: (current: number, count: number) => ({
-      columns: [
-        { text: `Filmoteca.md · Raport generat la ${dateFormat.format(new Date())}`, fontSize: 7.5, color: color(MUTED) },
-        { text: `Pagina ${current} din ${count}`, fontSize: 7.5, color: color(MUTED), alignment: "right" },
+      stack: [
+        { text: REPORT_ISSUER, fontSize: 7, color: color(MUTED) },
+        {
+          columns: [
+            { text: `Generat la ${dateTimeFormat.format(generatedAt)} · Perioada raportată: ${shortDateFormat.format(day(report.period.from))} – ${shortDateFormat.format(day(report.period.to))}`, fontSize: 7, color: color(MUTED) },
+            { text: `Pagina ${current} din ${count}`, fontSize: 7, color: color(MUTED), alignment: "right", width: 80 },
+          ],
+          margin: [0, 2, 0, 0],
+        },
       ],
-      margin: [40, 18, 40, 0],
+      margin: [40, 12, 40, 0],
     }),
     content: [
-      { text: report.scope.is_holder ? "RAPORTUL FILMELOR TALE" : "RAPORT FINANCIAR", fontSize: 8.5, bold: true, color: color(BRAND), characterSpacing: 1 },
+      {
+        columns: [
+          { text: [{ text: "FILMOTECA", bold: true, color: color(INK) }, { text: ".md", bold: true, color: color(BRAND) }], fontSize: 16, width: "auto" },
+          { text: report.scope.is_holder ? "RAPORTUL FILMELOR TALE" : "RAPORT FINANCIAR", fontSize: 8.5, bold: true, color: color(BRAND), characterSpacing: 1, alignment: "right", margin: [0, 6, 0, 0] },
+        ],
+        margin: [0, 0, 0, 10],
+      },
       { text: periodLabel(report), fontSize: 22, bold: true, margin: [0, 2, 0, 8] },
       {
         table: {
@@ -580,6 +671,51 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
           fillColor: () => "#FCFCFD",
         },
       },
+
+      ...(recovery ? [
+        ...sectionTitle("Spectatori și achiziții", "Spectatorii sunt numărați după pseudonimul lor permanent; un spectator poate face mai multe achiziții."),
+        {
+          table: {
+            widths: ["*", "*", "*", "*", "*"],
+            body: [
+              [headerCell("Spectatori unici"), headerCell("Spectatori plătitori unici"), headerCell("Achiziții totale"), headerCell("Achiziții rambursate"), headerCell("Plătite doar cu bonus")],
+              [cell(n(recovery.waterfall.viewers)), cell(n(recovery.waterfall.paying_viewers)), cell(n(recovery.waterfall.purchases)), cell(n(recovery.waterfall.refunded_purchases)), cell(n(recovery.waterfall.bonus_only_purchases))],
+            ],
+          },
+          layout: tableLayout,
+        },
+      ] : []),
+
+      ...(showHolders && recovery ? recovery.holders.filter((h) => (h.fiscal_periods ?? []).length > 1).flatMap((h) => [
+        ...sectionTitle(
+          `Perioade fiscale${recovery.holders.length > 1 ? ` — ${h.name}` : ""}`,
+          "În perioada raportată s-a schimbat statutul fiscal, procentul din contract sau un parametru legal. Fiecare perioadă se calculează cu datele în vigoare atunci; tranzacțiile nu se recalculează retroactiv.",
+        ),
+        {
+          table: {
+            headerRows: 1,
+            widths: [78, "*", 48, 40, 36, 38, 56, 56],
+            body: [
+              [headerCell("Perioada", "left"), headerCell("Statut fiscal și contract", "left"), headerCell("TVA vânzări"), headerCell("TVA factură"), headerCell("Impozit"), headerCell("Achiziții"), headerCell("Remunerație fără TVA"), headerCell("De achitat")],
+              ...(h.fiscal_periods ?? []).map((fp) => [
+                cell(`${shortDateFormat.format(day(fp.from))} – ${shortDateFormat.format(day(fp.to))}`, "left"),
+                cell([
+                  fp.person_type ?? "Necompletat",
+                  fp.vat_status ? VAT_LABEL[fp.vat_status] : "statut TVA necompletat",
+                  fp.shares.map((sh) => `${sh.contract_code ?? ""} ${sh.film ?? ""} ${percentFormat.format(sh.share * 100).replace(/,0$/, "")}%`.trim()).join("; "),
+                ].filter(Boolean).join(" · "), "left", { fontSize: 7 }),
+                cell(pct(fp.domestic_vat_rate * 100)),
+                cell(pct(fp.invoice_vat_rate * 100)),
+                cell(pct(fp.withholding_rate * 100)),
+                cell(n(fp.purchases)),
+                cell(m(fp.remuneration)),
+                cell(m(fp.net), "right", { bold: true }),
+              ]),
+            ],
+          },
+          layout: tableLayout,
+        },
+      ]) : []),
 
       ...sectionTitle("Pe scurt"),
       { ul: financeHighlights(report), fontSize: 9.5, margin: [0, 2, 0, 0], lineHeight: 1.35 },
@@ -641,12 +777,12 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
                       ["Suma de achitat aferentă perioadei", settlements[0].current_net, false],
                       ["Plăți efectuate în perioadă", -settlements[0].paid_in_month, false],
                       ["Total acumulat", settlements[0].total, true],
-                      ["din care în curs de decontare (App Store)", -settlements[0].pending_settlement, false],
+                      ["din care în curs de decontare (nedecontate încă de magazin)", -settlements[0].pending_settlement, false],
                       [`Prag minim de plată${settlements[0].contract_ended ? " (contract încetat — nu se aplică)" : ""}`, settlements[0].min_payout, false],
                       ["DISPONIBIL PENTRU PLATĂ", settlements[0].available, true],
                       ["Plăți executate pentru această lună", -(settlements[0].paid_for_month ?? 0), false],
                       ["Rest de plată", settlements[0].remaining_to_pay ?? settlements[0].available, true],
-                      ["Sold reportat în luna următoare (după plățile executate)", settlements[0].carried_over, true],
+                      ["Sume reportate pentru perioadele următoare (după plățile executate)", settlements[0].carried_over, true],
                       ["Sold reportat după plata integrală a sumei disponibile", settlements[0].carried_over_after_payment ?? settlements[0].carried_over, false],
                     ] as Array<[string, number, boolean]>).map(([label, value, strong]) => [
                       { text: label, fontSize: 8.5, bold: strong },
@@ -743,7 +879,7 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
           ]),
 
       // Kept together so the heading never ends a page without its chart.
-      { stack: [...sectionTitle("Vânzări pe zile"), ...dailyChart()], unbreakable: true },
+      { stack: [...sectionTitle(`Vânzări ${GRANULARITY_LABEL[granularity]}`, `Valoarea achizițiilor (prețul cu TVA, inclusiv partea plătită cu bonus) ${GRANULARITY_LABEL[granularity]}, în ${cur}. Nu este suma de plată: aceasta se calculează mai sus.`), ...salesChart()], unbreakable: true },
 
       ...sectionTitle("Vânzări pe filme", recovery ? "Ce a adus fiecare film și cât din asta revine titularilor. TVA factură se adaugă peste remunerație doar pentru titularii plătitori de TVA." : "Ce a adus fiecare film și cât din asta revine titularilor."),
       recovery ? (recovery.films.length === 0 ? empty() : {
@@ -886,7 +1022,7 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
                 [headerCell("Data", "left"), headerCell("Film", "left"), headerCell("Țara", "left"), headerCell("Preț"), headerCell("TVA vânzare"), headerCell("Remunerație fără TVA")],
                 ...transactions.map((t) => [
                   cell(t.purchased_at ? dateTimeFormat.format(new Date(t.purchased_at)) : "—", "left"),
-                  { stack: [{ text: t.film ?? "—", fontSize: 8 }, { text: [t.rental_days ? `închiriere ${t.rental_days} ${t.rental_days === 1 ? "zi" : "zile"}` : null, t.offer, t.quality].filter(Boolean).join(" · "), fontSize: 6.5, color: color(MUTED) }] },
+                  { stack: [{ text: t.film ?? "—", fontSize: 8 }, { text: t.access_label ? `${t.access_type ?? ""} · ${t.access_label}`.replace(/^ · /, "") : [t.rental_days ? `închiriere ${t.rental_days} ${t.rental_days === 1 ? "zi" : "zile"}` : null, t.quality].filter(Boolean).join(" · "), fontSize: 6.5, color: color(MUTED) }] },
                   cell(countryLabel(t.country_code), "left"),
                   cell(m(t.gross_amount)),
                   cell(m(t.vat_amount)),
