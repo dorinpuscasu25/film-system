@@ -17,8 +17,8 @@ use App\Services\Backups\BackupRestorer;
 use App\Services\Backups\BackupRunner;
 use App\Services\Backups\BackupStepException;
 use App\Services\BunnyStatsService;
+use App\Services\CleanedFormatRestoreService;
 use App\Services\ContentSearchService;
-use App\Services\FormatCleanupService;
 use App\Services\FundingLedgerBackfill;
 use App\Services\ImdbRatingService;
 use App\Services\MediaUploadService;
@@ -197,18 +197,37 @@ Artisan::command('reporting:rebuild-funding {--all-sales : Recalculate every sal
     $this->info(sprintf('Reporting: %d sales recalculated with the contract formula (%s).', $sales['recalculated'], RightsReportingService::CALCULATION_VERSION));
 })->purpose('Rebuild wallet funding lots from history and recalculate reporting sales (contract cap. 6)');
 
-Artisan::command('content:cleanup-unused-formats {--days=30} {--delete-remote}', function (FormatCleanupService $cleanup) {
-    $result = $cleanup->run((int) $this->option('days'), (bool) $this->option('delete-remote'));
+Artisan::command('content:restore-cleaned-formats {--apply : Reactivate the formats (default: only list them)}', function (CleanedFormatRestoreService $restorer, ContentSearchService $search, StorefrontCacheService $storefrontCache) {
+    // Repair for the titles the removed weekly format cleanup switched off (see CleanedFormatRestoreService).
+    $formats = $restorer->restorableFormats();
+    if ($formats->isEmpty()) {
+        $this->info('Niciun format dezactivat de cleanup de reactivat.');
 
-    $this->info(sprintf(
-        'Format cleanup: %d candidates, %d deactivated, %d remote videos deleted.',
-        $result['candidates'],
-        $result['deactivated'],
-        $result['deleted_remote'],
-    ));
+        return self::SUCCESS;
+    }
+
+    $this->table(['Format', 'Titlu', 'Status titlu', 'Tip', 'Calitate', 'Bunny video'], $formats->map(fn ($format): array => [
+        $format->id,
+        $format->content?->title,
+        $format->content?->status,
+        $format->format_type,
+        $format->quality,
+        $format->bunny_video_id,
+    ])->all());
+
+    if (! $this->option('apply')) {
+        $this->warn("Dry-run: {$formats->count()} format(e) ar fi reactivate. Rulează din nou cu --apply.");
+
+        return self::SUCCESS;
+    }
+
+    $restored = $restorer->restore($formats);
+    $search->syncContentIds($formats->pluck('content_id')->all());
+    $storefrontCache->clear();
+    $this->info("Reactivate: {$restored} format(e) în {$formats->pluck('content_id')->unique()->count()} titlu(ri).");
 
     return self::SUCCESS;
-})->purpose('Deactivate content formats with zero views in the lookback window');
+})->purpose('Reactivate the Bunny formats the former unused-format cleanup switched off on titles still in the catalog');
 
 Artisan::command(
     'media:migrate-cdn-urls {--from= : Legacy public CDN base URL} {--to= : New public CDN base URL} {--apply : Persist the replacements}',
@@ -423,7 +442,6 @@ Schedule::command('payments:poll-topups --limit=50')->everyMinute()->withoutOver
 Schedule::command('payments:health')->everyTenMinutes()->withoutOverlapping();
 Schedule::command('analytics:recalculate-costs')->hourly();
 Schedule::command('bunny:pull-stats')->dailyAt('01:30');
-Schedule::command('content:cleanup-unused-formats --days=30')->weekly()->sundays()->at('02:00');
 Schedule::command('imdb:sync-ratings')->dailyAt('05:15')->withoutOverlapping();
 Schedule::command('backups:schedule')->everyMinute()->withoutOverlapping();
 Schedule::command('backups:monitor')->hourly();

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { BadgeCheckIcon, EditIcon, MailIcon, PlusIcon, TrashIcon, WalletIcon } from "lucide-react";
+import { BadgeCheckIcon, EditIcon, MailIcon, PlusIcon, TrashIcon, WalletIcon, XIcon } from "lucide-react";
 import { DataTable } from "../components/shared/DataTable";
 import { Badge } from "../components/shared/Badge";
 import { Modal } from "../components/shared/Modal";
@@ -47,6 +47,17 @@ interface WalletFormState {
   reason: string;
 }
 
+function isInvitationOpen(invitation: AdminInvitation) {
+  return invitation.status === "pending" && (!invitation.expires_at || new Date(invitation.expires_at) > new Date());
+}
+
+function invitationBadge(invitation: AdminInvitation): { label: string; variant: "published" | "ready" | "archived" } {
+  if (invitation.status === "accepted") return { label: "Acceptată", variant: "published" };
+  if (invitation.status === "cancelled") return { label: "Anulată", variant: "archived" };
+  if (!isInvitationOpen(invitation)) return { label: "Expirată", variant: "archived" };
+  return { label: "În așteptare", variant: "ready" };
+}
+
 function formatDate(value: string | null) {
   if (!value) return "N/A";
   return new Date(value).toLocaleString();
@@ -79,7 +90,6 @@ function formatMoney(amount: number, currency = "MDL") {
 
 export function Users() {
   const { can, currentUser } = useAdmin();
-  const [deletingUserId, setDeletingUserId] = useState<number | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invitations, setInvitations] = useState<AdminInvitation[]>([]);
   const [roles, setRoles] = useState<AdminRole[]>([]);
@@ -111,8 +121,9 @@ export function Users() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [verifyingUserId, setVerifyingUserId] = useState<number | null>(null);
   const [selectedUserKeys, setSelectedUserKeys] = useState<Set<string>>(new Set());
-  const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
-  const [bulkDeleteConfirmation, setBulkDeleteConfirmation] = useState("");
+  // Accounts shown in the delete confirmation: one row's trash button, or the selection.
+  const [deleteTargets, setDeleteTargets] = useState<AdminUser[] | null>(null);
+  const [cancellingInvitationId, setCancellingInvitationId] = useState<number | null>(null);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [bulkDeleteSkipped, setBulkDeleteSkipped] = useState<BulkDeleteUsersResult["skipped"]>([]);
 
@@ -150,6 +161,7 @@ export function Users() {
   const canBulkDelete = can("users.delete");
   const isUserSelectable = (user: AdminUser) => canBulkDelete && currentUser?.id !== user.id;
   const selectedUsers = users.filter((user) => selectedUserKeys.has(String(user.id)) && isUserSelectable(user));
+  const deleteCount = deleteTargets?.length ?? 0;
 
   // Drop selections for rows that are no longer listed (deleted, reloaded).
   useEffect(() => {
@@ -318,10 +330,10 @@ export function Users() {
               <Button
                 variant="ghost"
                 size="icon"
-                disabled={deletingUserId === user.id}
+                disabled={isBulkDeleting}
                 onClick={(event) => {
                   event.stopPropagation();
-                  void handleDeleteUser(user);
+                  openDelete([user]);
                 }}
                 title="Șterge utilizatorul"
               >
@@ -386,46 +398,35 @@ export function Users() {
     }
   }
 
-  async function handleDeleteUser(user: AdminUser) {
-    const typed = window.prompt(
-      `Ștergi definitiv contul ${user.email}?\n\n` +
-        "Datele personale, profilurile, sesiunile și accesul se șterg imediat, iar soldul rămas se anulează. " +
-        "Tranzacțiile și plățile rămân anonimizate pentru contabilitate. Acțiunea nu poate fi anulată.\n\n" +
-        "Scrie adresa de email pentru confirmare:",
-    );
-    if (typed === null) return;
-    if (typed.trim().toLowerCase() !== user.email.toLowerCase()) {
-      setError("Adresa introdusă nu coincide. Contul nu a fost șters.");
-      return;
-    }
-
-    setDeletingUserId(user.id);
-    setError(null);
-    setSuccessMessage(null);
-    setInviteResultUrl(null);
-
-    try {
-      await adminApi.deleteUser(user.id);
-      setUsers((current) => current.filter((item) => item.id !== user.id));
-      setSuccessMessage(`Contul ${user.email} a fost șters.`);
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Nu am putut șterge utilizatorul.");
-    } finally {
-      setDeletingUserId(null);
-    }
-  }
-
-  function openBulkDelete() {
-    setBulkDeleteConfirmation("");
+  function openDelete(targets: AdminUser[]) {
+    if (targets.length === 0) return;
     setError(null);
     setSuccessMessage(null);
     setInviteResultUrl(null);
     setBulkDeleteSkipped([]);
-    setIsBulkDeleteOpen(true);
+    setDeleteTargets(targets);
   }
 
+  async function handleCancelInvitation(invitation: AdminInvitation) {
+    setCancellingInvitationId(invitation.id);
+    setError(null);
+    setSuccessMessage(null);
+    setInviteResultUrl(null);
+    try {
+      const response = await adminApi.cancelInvitation(invitation.id);
+      setInvitations((current) => current.map((item) => (item.id === invitation.id ? response.invitation : item)));
+      setSuccessMessage(`Invitația pentru ${invitation.email} a fost anulată. Linkul din email nu mai funcționează.`);
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Nu am putut anula invitația.");
+    } finally {
+      setCancellingInvitationId(null);
+    }
+  }
+
+  // Single and bulk delete both go through the bulk endpoint: same rules, and refusals
+  // (own account, last administrator, ...) come back as skipped rows with a reason.
   async function handleBulkDelete() {
-    const ids = selectedUsers.map((user) => user.id);
+    const ids = (deleteTargets ?? []).map((user) => user.id);
     if (ids.length === 0) return;
 
     setIsBulkDeleting(true);
@@ -453,7 +454,7 @@ export function Users() {
       ]);
       const emailsById = new Map(users.map((user) => [user.id, user.email]));
       setUsers((current) => current.filter((user) => !removed.has(user.id)));
-      setSelectedUserKeys(new Set());
+      setSelectedUserKeys((current) => new Set([...current].filter((key) => !removed.has(Number(key)))));
       setBulkDeleteSkipped(skipped.map((item) => ({ ...item, email: item.email ?? emailsById.get(item.id) ?? null })));
       if (deletedIds.length > 0) {
         setSuccessMessage(
@@ -461,7 +462,7 @@ export function Users() {
         );
       }
       setIsBulkDeleting(false);
-      setIsBulkDeleteOpen(false);
+      setDeleteTargets(null);
     }
   }
 
@@ -613,7 +614,7 @@ export function Users() {
                 <Button variant="outline" size="sm" onClick={() => setSelectedUserKeys(new Set())} disabled={isBulkDeleting}>
                   Deselectează
                 </Button>
-                <Button variant="destructive" size="sm" onClick={openBulkDelete} disabled={isBulkDeleting}>
+                <Button variant="destructive" size="sm" onClick={() => openDelete(selectedUsers)} disabled={isBulkDeleting}>
                   <TrashIcon className="h-4 w-4" />
                   Șterge selectații ({selectedUsers.length})
                 </Button>
@@ -645,11 +646,20 @@ export function Users() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                    <Badge variant={invitation.status === "accepted" ? "published" : "ready"}>
-                      {invitation.status === "accepted" ? "Acceptată" : "În așteptare"}
-                    </Badge>
+                    <Badge variant={invitationBadge(invitation).variant}>{invitationBadge(invitation).label}</Badge>
                     <span>Creată: {formatDate(invitation.created_at)}</span>
                     <span>Expiră: {formatDate(invitation.expires_at)}</span>
+                    {can("users.invite") && isInvitationOpen(invitation) ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={cancellingInvitationId === invitation.id}
+                        onClick={() => void handleCancelInvitation(invitation)}
+                      >
+                        <XIcon className="h-4 w-4" />
+                        {cancellingInvitationId === invitation.id ? "Se anulează..." : "Anulează"}
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               ))
@@ -659,17 +669,17 @@ export function Users() {
       </Card>
 
       <Modal
-        isOpen={isBulkDeleteOpen}
+        isOpen={deleteTargets !== null}
         onClose={() => {
-          if (!isBulkDeleting) setIsBulkDeleteOpen(false);
+          if (!isBulkDeleting) setDeleteTargets(null);
         }}
-        title={`Ștergi ${pluralConturi(selectedUsers.length)}?`}
+        title={deleteCount === 1 ? "Ștergi contul?" : `Ștergi ${pluralConturi(deleteCount)}?`}
         footer={
           <>
             <Button
               className="w-full sm:w-auto"
               variant="outline"
-              onClick={() => setIsBulkDeleteOpen(false)}
+              onClick={() => setDeleteTargets(null)}
               disabled={isBulkDeleting}
             >
               Anulează
@@ -678,18 +688,18 @@ export function Users() {
               className="w-full sm:w-auto"
               variant="destructive"
               onClick={() => void handleBulkDelete()}
-              disabled={isBulkDeleting || bulkDeleteConfirmation.trim() !== String(selectedUsers.length)}
+              disabled={isBulkDeleting}
             >
-              {isBulkDeleting ? "Se șterg..." : `Șterge ${pluralConturi(selectedUsers.length)}`}
+              {isBulkDeleting ? "Se șterge..." : deleteCount === 1 ? "Șterge contul" : `Șterge ${pluralConturi(deleteCount)}`}
             </Button>
           </>
         }
       >
         <div className="space-y-4">
           <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4 text-center">
-            <div className="text-3xl font-bold tabular-nums text-destructive">{selectedUsers.length}</div>
+            <div className="text-3xl font-bold tabular-nums text-destructive">{deleteCount}</div>
             <div className="text-sm text-muted-foreground">
-              {selectedUsers.length === 1 ? "cont va fi șters definitiv" : "conturi vor fi șterse definitiv"}
+              {deleteCount === 1 ? "cont va fi șters definitiv" : "conturi vor fi șterse definitiv"}
             </div>
           </div>
           <p className="text-sm text-muted-foreground">
@@ -697,7 +707,7 @@ export function Users() {
             Tranzacțiile și plățile rămân anonimizate pentru contabilitate. Acțiunea nu poate fi anulată.
           </p>
           <ul className="max-h-48 divide-y overflow-y-auto rounded-md border text-sm">
-            {selectedUsers.map((user) => (
+            {(deleteTargets ?? []).map((user) => (
               <li key={user.id} className="flex items-center justify-between gap-3 px-3 py-2">
                 <span className="min-w-0">
                   <span className="block truncate font-medium">{user.name}</span>
@@ -707,14 +717,6 @@ export function Users() {
               </li>
             ))}
           </ul>
-          <FormField
-            label={`Scrie ${selectedUsers.length} pentru confirmare`}
-            id="bulk-delete-confirmation"
-            inputMode="numeric"
-            value={bulkDeleteConfirmation}
-            onChange={(event) => setBulkDeleteConfirmation(event.target.value)}
-            autoComplete="off"
-          />
         </div>
       </Modal>
 

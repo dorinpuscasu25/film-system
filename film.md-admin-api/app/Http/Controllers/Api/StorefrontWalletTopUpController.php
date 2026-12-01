@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Models\ContentEntitlement;
 use App\Models\PaymentTopUp;
+use App\Models\SavedPaymentCard;
 use App\Services\BillingAddressService;
 use App\Services\PayFilmotecaPaymentService;
 use App\Services\Payments\CyberSource\CyberSourcePaymentService;
@@ -46,6 +47,10 @@ class StorefrontWalletTopUpController extends ApiController
                 ])
                 ->values(),
             'default' => collect($methods)->filter()->keys()->first(),
+            // Cards kept as CyberSource tokens (offered only with the CyberSource card provider).
+            'saved_cards_enabled' => ($methods[PaymentTopUp::METHOD_CARD] ?? false)
+                && $this->gateway->cardProvider() === PaymentTopUp::PROVIDER_CYBERSOURCE
+                && $this->cyberSource->savedCardsEnabled(),
         ]);
     }
 
@@ -122,6 +127,9 @@ class StorefrontWalletTopUpController extends ApiController
                 'billing_address' => ['required', 'array'],
                 ...BillingAddressService::rules('billing_address.'),
                 'locale' => ['nullable', 'string', Rule::in(['ro', 'en', 'ru'])],
+                // CyberSource only: pay with a card kept earlier, or keep the new one.
+                'saved_card_id' => ['nullable', 'string', 'uuid'],
+                'save_card' => ['nullable', 'boolean'],
                 // Place of supply (art. 111 Cod fiscal). The web always asks; other clients may not yet.
                 'access_location' => ['nullable', 'string', Rule::in(ContentEntitlement::ACCESS_LOCATIONS)],
             ]);
@@ -199,6 +207,23 @@ class StorefrontWalletTopUpController extends ApiController
 
         if ($data['phone'] !== null && $user->payment_phone !== $data['phone']) {
             $user->update(['payment_phone' => $data['phone']]);
+        }
+
+        if (filled($data['saved_card_id'] ?? null)) {
+            $card = SavedPaymentCard::query()
+                ->where('uuid', $data['saved_card_id'])
+                ->where('user_id', $user->id)
+                ->active()
+                ->first();
+
+            if ($card === null || $method !== PaymentTopUp::METHOD_CARD || $this->gateway->cardProvider() !== PaymentTopUp::PROVIDER_CYBERSOURCE) {
+                return response()->json([
+                    'message' => 'Cardul salvat nu mai este disponibil.',
+                    'errors' => ['saved_card_id' => ['Cardul salvat nu mai este disponibil.']],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            $data['saved_card'] = $card;
         }
 
         $billingAddress = $this->billingAddresses->upsertDefault($user, $data['billing_address']);

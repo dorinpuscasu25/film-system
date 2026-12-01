@@ -262,4 +262,52 @@ class AuthApiTest extends TestCase
             'status' => 'pending',
         ]);
     }
+    public function test_admin_can_cancel_a_pending_invitation_and_its_link_stops_working(): void
+    {
+        $admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();
+        $viewerRole = Role::query()->where('name', 'Viewer')->firstOrFail();
+        [, $plainToken] = PersonalAccessToken::issue($admin, 'test-admin');
+        $headers = ['Authorization' => 'Bearer '.$plainToken];
+
+        $acceptUrl = $this->postJson('/api/v1/admin/users/invite', [
+            'email' => 'cancel-me@example.com',
+            'role_ids' => [$viewerRole->id],
+            'expires_in_hours' => 24,
+        ], $headers)->assertCreated()->json('accept_url');
+        $inviteToken = (string) str($acceptUrl)->after('token=');
+        $invitationId = \App\Models\Invitation::query()->where('email', 'cancel-me@example.com')->value('id');
+
+        $this->getJson('/api/v1/invites/'.$inviteToken)->assertOk();
+
+        $this->postJson("/api/v1/admin/invitations/{$invitationId}/cancel", [], $headers)
+            ->assertOk()
+            ->assertJsonPath('invitation.status', 'cancelled');
+
+        $this->getJson('/api/v1/invites/'.$inviteToken)->assertNotFound();
+        $this->postJson('/api/v1/invites/'.$inviteToken.'/accept', [
+            'name' => 'Too Late',
+            'password' => 'Str0ng!Passw0rd#',
+            'password_confirmation' => 'Str0ng!Passw0rd#',
+        ])->assertNotFound();
+        $this->assertDatabaseMissing('users', ['email' => 'cancel-me@example.com']);
+    }
+
+    public function test_an_accepted_invitation_cannot_be_cancelled(): void
+    {
+        $admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();
+        [, $plainToken] = PersonalAccessToken::issue($admin, 'test-admin');
+        $invitation = \App\Models\Invitation::query()->create([
+            'email' => 'done@example.com',
+            'token_hash' => hash('sha256', 'accepted-token'),
+            'role_ids' => [],
+            'status' => 'accepted',
+            'invited_by' => $admin->id,
+            'expires_at' => now()->addDay(),
+            'accepted_at' => now(),
+        ]);
+
+        $this->postJson("/api/v1/admin/invitations/{$invitation->id}/cancel", [], ['Authorization' => 'Bearer '.$plainToken])
+            ->assertUnprocessable();
+        $this->assertSame('accepted', $invitation->fresh()->status);
+    }
 }

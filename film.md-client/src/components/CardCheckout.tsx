@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { CheckCircle2Icon, Loader2Icon, RefreshCwIcon } from 'lucide-react';
+import { CheckCircle2Icon, CreditCardIcon, Loader2Icon, RefreshCwIcon } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
   fetchStorefrontWalletTopUp,
   submitStorefrontCardResult,
   type StorefrontTopUpPayload,
 } from '../lib/session';
+import { savedCardLabel } from '../lib/savedCards';
 
 /** Minimal surface of the CyberSource Unified Checkout v1 library (window.VAS). */
 interface UnifiedCheckoutClient {
@@ -77,6 +78,8 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
   const screenId = `uc-screen-${baseId}`;
   const [phase, setPhase] = useState<Phase>('loading');
   const [topUp, setTopUp] = useState(initialTopUp);
+  // Saving a card takes two forms in a row: 0.00 verification, then the payment with the new token.
+  const [session, setSession] = useState(initialTopUp.card_session ?? null);
   const [message, setMessage] = useState<string | null>(null);
   const paidReported = useRef(false);
   const tRef = useRef(t);
@@ -84,7 +87,6 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
 
   useEffect(() => {
     const t = tRef.current;
-    const session = initialTopUp.card_session;
     let cancelled = false;
     let client: UnifiedCheckoutClient | null = null;
     let checkout: UnifiedCheckoutCheckout | null = null;
@@ -117,8 +119,15 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
 
         setPhase('confirming');
         const response = await submitStorefrontCardResult(initialTopUp.id, resultJwt);
-        if (!cancelled) {
-          setTopUp(response.top_up);
+        if (cancelled) {
+          return;
+        }
+        setTopUp(response.top_up);
+        const next = response.top_up.card_session;
+        if (next?.session_jwt && next.session_jwt !== session.session_jwt && response.top_up.status === 'processing') {
+          // The card is saved: mount the payment form for its token.
+          setPhase('loading');
+          setSession(next);
         }
       } catch (error) {
         if (cancelled) {
@@ -136,7 +145,7 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
       checkout?.destroy();
       client?.destroy();
     };
-  }, [initialTopUp, screenId, selectionId]);
+  }, [initialTopUp.id, session, screenId, selectionId]);
 
   // The server may still be confirming (gateway not searchable yet): poll until it decides.
   useEffect(() => {
@@ -161,12 +170,19 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
 
     const timer = window.setInterval(() => {
       fetchStorefrontWalletTopUp(topUp.id)
-        .then((response) => setTopUp(response.top_up))
+        .then((response) => {
+          setTopUp(response.top_up);
+          const next = response.top_up.card_session;
+          if (next?.session_jwt && next.session_jwt !== session?.session_jwt && response.top_up.status === 'processing') {
+            setPhase('loading');
+            setSession(next);
+          }
+        })
         .catch(() => undefined);
     }, POLL_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [onPaid, phase, t, topUp]);
+  }, [onPaid, phase, session, t, topUp]);
 
   if (phase === 'paid') {
     return (
@@ -196,11 +212,28 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
     );
   }
 
+  const stage = session?.stage ?? 'pay';
+  const savedCard = session?.saved_card ?? null;
+
   return (
     <div className="rounded-2xl border border-white/10 bg-surfaceHover/60 p-5">
       <p className="mb-4 text-center text-2xl font-bold text-white">
         {topUp.currency} {Number(topUp.amount).toFixed(2)}
       </p>
+
+      {session?.flow === 'add_card' ? (
+        <p className="mb-3 text-center text-xs font-semibold uppercase tracking-wide text-gray-400">
+          {stage === 'add_card' ? t('wallet.card_step_save') : t('wallet.card_step_pay')}
+        </p>
+      ) : null}
+      {stage === 'add_card' ? (
+        <p className="mb-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-300">{t('wallet.card_save_notice')}</p>
+      ) : savedCard ? (
+        <p className="mb-4 flex items-center justify-center gap-2 text-sm text-gray-300">
+          <CreditCardIcon className="h-4 w-4" />
+          {t('wallet.card_paying_with', { card: savedCardLabel(savedCard) })}
+        </p>
+      ) : null}
 
       {phase !== 'form' ? (
         <div className="flex items-center justify-center gap-2 py-6 text-sm text-gray-300">

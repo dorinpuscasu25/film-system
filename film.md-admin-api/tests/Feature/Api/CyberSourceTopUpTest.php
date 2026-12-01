@@ -6,6 +6,7 @@ use App\Models\PaymentRefund;
 use App\Models\PaymentTopUp;
 use App\Models\PersonalAccessToken;
 use App\Models\Role;
+use App\Models\SavedPaymentCard;
 use App\Models\User;
 use App\Models\WalletTransaction;
 use App\Services\AccountProfileService;
@@ -35,6 +36,12 @@ class CyberSourceTopUpTest extends TestCase
     private const ORIGIN = 'https://filmoteca.test';
 
     private const PAYMENT_ID = '7690095163406343404806';
+
+    private const VERIFICATION_ID = '7690095163406343404999';
+
+    private const CUSTOMER_ID = '48E87BFF591FF0B6E063AF598E0AFDB2';
+
+    private const INSTRUMENT_ID = '48E87B6C7951E315E063AF598E0A26BB';
 
     protected User $user;
 
@@ -414,9 +421,230 @@ class CyberSourceTopUpTest extends TestCase
         $this->assertNull($topUp->fresh()->credited_at);
     }
 
-    private function createTopUp(float $amount, array $headers = []): TestResponse
+    public function test_a_visa_payment_without_xid_is_not_full_3ds_for_the_bank(): void
+    {
+        config(['services.cybersource.capture' => false]);
+        $topUp = $this->createdTopUp(200);
+        $this->transport->transactions[self::PAYMENT_ID] = $this->realTransaction($topUp, authRCode: '1', eci: '5', cavv: 'AJkBBkhgQQAAAE4gSEJydQAAAAA=', xid: null);
+
+        $this->submitResult($topUp, status: 'COMPLETED')->assertOk()->assertJsonPath('top_up.status', 'failed');
+
+        $this->assertSame('released_without_full_3ds', $topUp->fresh()->provider_status);
+        $this->assertNotNull($this->transport->lastRequest('POST', '/pts/v2/payments/'.self::PAYMENT_ID.'/reversals'));
+    }
+
+    public function test_a_mastercard_payment_needs_no_xid(): void
+    {
+        $topUp = $this->createdTopUp(150);
+        $this->transport->transactions[self::PAYMENT_ID] = $this->transaction($topUp, '150.00', eci: '02', type: '002', xid: null);
+
+        $this->submitResult($topUp)->assertOk()->assertJsonPath('top_up.status', 'paid');
+    }
+
+    public function test_attempted_3ds_is_no_longer_accepted(): void
+    {
+        config(['services.cybersource.accept_attempted_3ds' => false]);
+        $topUp = $this->createdTopUp(150);
+        $this->transport->transactions[self::PAYMENT_ID] = $this->transaction($topUp, '150.00', eci: '06');
+
+        $this->submitResult($topUp)->assertOk()->assertJsonPath('top_up.status', 'failed');
+    }
+
+    // ---------------------------------------------------------------- saved cards (scenario B, CIT only)
+
+    public function test_saving_a_card_verifies_it_for_0_and_then_pays_with_its_token(): void
+    {
+        $response = $this->createTopUp(150, [], ['save_card' => true])
+            ->assertCreated()
+            ->assertJsonPath('top_up.card_session.stage', 'add_card')
+            ->assertJsonPath('top_up.card_session.flow', 'add_card');
+        $topUp = PaymentTopUp::query()->where('uuid', $response->json('top_up.id'))->sole();
+        $card = SavedPaymentCard::query()->sole();
+
+        // Session 1: 0.00 Account Verification + TOKEN_CREATE, no 3DS (R2, R6).
+        $session = $this->transport->lastRequest('POST', '/uc/v1/sessions');
+        $this->assertSame('0.00', $session['data']['orderInformation']['amountDetails']['totalAmount']);
+        $this->assertSame('NONE', $session['completeMandate']['consumerAuthentication']);
+        $this->assertTrue($session['completeMandate']['tms']['tokenCreate']);
+        $this->assertSame($topUp->provider_reference.'-AV1', $session['data']['clientReferenceInformation']['code']);
+        $this->assertSame(SavedPaymentCard::STATUS_PENDING, $card->status);
+
+        $this->transport->transactions[self::VERIFICATION_ID] = $this->verification($card->provider_reference);
+
+        $this->postJson('/api/v1/storefront/wallet/top-ups/'.$topUp->uuid.'/card-result', [
+            'result_jwt' => $this->signedJwt(['id' => self::VERIFICATION_ID, 'status' => 'AUTHORIZED']),
+        ], $this->auth())
+            ->assertOk()
+            ->assertJsonPath('top_up.status', 'processing')
+            ->assertJsonPath('top_up.card_session.stage', 'pay')
+            ->assertJsonPath('top_up.card_session.saved_card.last4', '2503')
+            ->assertJsonPath('top_up.card_session.saved_card.brand', 'visa');
+
+        $card->refresh();
+        $this->assertSame(SavedPaymentCard::STATUS_ACTIVE, $card->status);
+        $this->assertSame(self::CUSTOMER_ID, $card->customer_id);
+        $this->assertSame(self::INSTRUMENT_ID, $card->payment_instrument_id);
+        $this->assertSame('12', $card->expiration_month);
+        $this->assertSame('2029', $card->expiration_year);
+        // Retrieve token right after it was created.
+        $this->assertNotNull($this->transport->lastRequest('GET', '/tms/v2/customers/'.self::CUSTOMER_ID.'/payment-instruments/'.self::INSTRUMENT_ID));
+
+        // Session 2: the payment with the token, 3-D Secure, AUTH (captured before crediting).
+        $pay = $this->transport->lastRequest('POST', '/uc/v1/sessions');
+        $this->assertSame(['TMS_TOKEN'], $pay['allowedPaymentTypes']);
+        $this->assertSame(['customer' => ['id' => self::CUSTOMER_ID]], $pay['paymentConfigurations']['TMS_TOKEN']);
+        $this->assertSame('3DS', $pay['completeMandate']['consumerAuthentication']);
+        $this->assertSame('AUTH', $pay['completeMandate']['type']);
+        $this->assertSame($topUp->provider_reference, $pay['data']['clientReferenceInformation']['code']);
+        $this->assertSame('150.00', $pay['data']['orderInformation']['amountDetails']['totalAmount']);
+
+        $tx = $this->transaction($topUp, '150.00', eci: '05');
+        $tx['paymentInformation'] = ['paymentInstrument' => ['id' => self::INSTRUMENT_ID], 'customer' => ['id' => self::CUSTOMER_ID]];
+        $this->transport->transactions[self::PAYMENT_ID] = $tx;
+
+        $this->submitResult($topUp)->assertOk()->assertJsonPath('top_up.status', 'paid');
+
+        $this->assertNotNull($this->transport->lastRequest('POST', '/pts/v2/payments/'.self::PAYMENT_ID.'/captures'));
+        $this->assertEqualsWithDelta($this->startingBalance + 150, $this->balance(), 0.001);
+        $this->assertNotNull($card->fresh()->last_used_at);
+        $this->assertSame($card->id, $topUp->fresh()->saved_payment_card_id);
+    }
+
+    public function test_a_declined_verification_saves_nothing_and_charges_nothing(): void
+    {
+        $topUp = PaymentTopUp::query()->where('uuid', $this->createTopUp(150, [], ['save_card' => true])->json('top_up.id'))->sole();
+        $card = SavedPaymentCard::query()->sole();
+        $tx = $this->verification($card->provider_reference);
+        $tx['applicationInformation'] = ['status' => 'DECLINED'];
+        $tx['errorInformation'] = ['reason' => 'PROCESSOR_DECLINED'];
+        $this->transport->transactions[self::VERIFICATION_ID] = $tx;
+
+        $this->postJson('/api/v1/storefront/wallet/top-ups/'.$topUp->uuid.'/card-result', [
+            'result_jwt' => $this->signedJwt(['id' => self::VERIFICATION_ID, 'status' => 'DECLINED']),
+        ], $this->auth())->assertOk()->assertJsonPath('top_up.status', 'failed');
+
+        $this->assertSame(SavedPaymentCard::STATUS_FAILED, $card->fresh()->status);
+        $this->assertSame(1, count(array_filter($this->transport->requests, fn ($r) => $r[0] === 'POST' && $r[1] === '/uc/v1/sessions')));
+    }
+
+    public function test_a_later_top_up_pays_with_the_saved_card_after_making_it_the_default(): void
+    {
+        $first = $this->activeCard(self::INSTRUMENT_ID, '2503', default: true);
+        $second = $this->activeCard('9B1F0000000000000000000000000002', '2151', default: false, type: '002');
+
+        $this->getJson('/api/v1/storefront/wallet/cards', $this->auth())
+            ->assertOk()
+            ->assertJsonCount(2, 'cards')
+            ->assertJsonPath('cards.0.id', $first->uuid);
+
+        $response = $this->createTopUp(80, [], ['saved_card_id' => $second->uuid])
+            ->assertCreated()
+            ->assertJsonPath('top_up.card_session.stage', 'pay')
+            ->assertJsonPath('top_up.card_session.saved_card.last4', '2151');
+
+        // Update token: the chosen card becomes the customer's default instrument.
+        $patch = $this->transport->lastRequest('PATCH', '/tms/v2/customers/'.self::CUSTOMER_ID.'/payment-instruments/'.$second->payment_instrument_id);
+        $this->assertSame(['default' => true], $patch);
+        $this->assertTrue($second->fresh()->is_default);
+        $this->assertFalse($first->fresh()->is_default);
+
+        $session = $this->transport->lastRequest('POST', '/uc/v1/sessions');
+        $this->assertSame(['TMS_TOKEN'], $session['allowedPaymentTypes']);
+        $this->assertSame('80.00', $session['data']['orderInformation']['amountDetails']['totalAmount']);
+        $this->assertSame($second->id, PaymentTopUp::query()->where('uuid', $response->json('top_up.id'))->sole()->saved_payment_card_id);
+    }
+
+    public function test_someone_elses_card_cannot_be_used_or_deleted(): void
+    {
+        $other = User::query()->create([
+            'name' => 'Alt Client', 'email' => 'other-card@example.com', 'password' => 'password',
+            'preferred_locale' => 'ro', 'status' => 'active', 'email_verified_at' => now(),
+        ]);
+        $card = $this->activeCard(self::INSTRUMENT_ID, '2503', default: true, user: $other);
+
+        $this->createTopUp(80, [], ['saved_card_id' => $card->uuid])->assertUnprocessable()->assertJsonValidationErrors('saved_card_id');
+        $this->deleteJson('/api/v1/storefront/wallet/cards/'.$card->uuid, [], $this->auth())->assertNotFound();
+        $this->assertSame(SavedPaymentCard::STATUS_ACTIVE, $card->fresh()->status);
+    }
+
+    public function test_deleting_the_default_card_hands_the_default_on_and_deletes_the_token(): void
+    {
+        $first = $this->activeCard(self::INSTRUMENT_ID, '2503', default: true);
+        $second = $this->activeCard('9B1F0000000000000000000000000002', '2151', default: false, type: '002');
+
+        $this->deleteJson('/api/v1/storefront/wallet/cards/'.$first->uuid, [], $this->auth())
+            ->assertOk()
+            ->assertJsonCount(1, 'cards')
+            ->assertJsonPath('cards.0.id', $second->uuid)
+            ->assertJsonPath('cards.0.is_default', true);
+
+        $this->assertNotNull($this->transport->lastRequest('PATCH', '/tms/v2/customers/'.self::CUSTOMER_ID.'/payment-instruments/'.$second->payment_instrument_id));
+        $this->assertNotNull($this->transport->lastRequest('DELETE', '/tms/v2/customers/'.self::CUSTOMER_ID.'/payment-instruments/'.self::INSTRUMENT_ID));
+        $this->assertSame(SavedPaymentCard::STATUS_DELETED, $first->fresh()->status);
+    }
+
+    public function test_a_card_is_kept_when_cybersource_refuses_to_delete_it(): void
+    {
+        $card = $this->activeCard(self::INSTRUMENT_ID, '2503', default: true);
+        $this->transport->failDeletes = true;
+
+        $this->deleteJson('/api/v1/storefront/wallet/cards/'.$card->uuid, [], $this->auth())->assertUnprocessable();
+
+        $this->assertSame(SavedPaymentCard::STATUS_ACTIVE, $card->fresh()->status);
+    }
+
+    public function test_deleting_the_account_deletes_the_tms_customer(): void
+    {
+        $card = $this->activeCard(self::INSTRUMENT_ID, '2503', default: true);
+
+        app(\App\Services\AccountDeletionService::class)->delete($this->user->fresh(), 'test');
+
+        $this->assertNotNull($this->transport->lastRequest('DELETE', '/tms/v2/customers/'.self::CUSTOMER_ID));
+        $this->assertSame(SavedPaymentCard::STATUS_DELETED, $card->fresh()->status);
+    }
+
+    private function activeCard(string $instrumentId, string $last4, bool $default, string $type = '001', ?User $user = null): SavedPaymentCard
+    {
+        return SavedPaymentCard::query()->create([
+            'uuid' => (string) \Illuminate\Support\Str::uuid(),
+            'user_id' => ($user ?? $this->user)->id,
+            'provider' => 'cybersource',
+            'status' => SavedPaymentCard::STATUS_ACTIVE,
+            'provider_reference' => 'FLM-AV-'.$instrumentId,
+            'customer_id' => self::CUSTOMER_ID,
+            'payment_instrument_id' => $instrumentId,
+            'card_brand' => $type === '002' ? 'mastercard' : 'visa',
+            'card_last4' => $last4,
+            'expiration_month' => '12',
+            'expiration_year' => '2029',
+            'is_default' => $default,
+            'verified_at' => now(),
+        ]);
+    }
+
+    /** GET /tss/v2/transactions/{id} of an approved 0.00 Account Verification with TOKEN_CREATE. */
+    private function verification(string $reference): array
+    {
+        return [
+            'id' => self::VERIFICATION_ID,
+            'clientReferenceInformation' => ['code' => $reference],
+            'applicationInformation' => ['status' => 'AUTHORIZED'],
+            'orderInformation' => ['amountDetails' => ['totalAmount' => '0.00', 'authorizedAmount' => '0.00', 'currency' => 'MDL']],
+            'paymentAccountInformation' => ['card' => ['type' => '001']],
+            'paymentInformation' => ['card' => ['suffix' => '2503', 'expirationMonth' => '12', 'expirationYear' => '2029', 'type' => '001']],
+            'tokenInformation' => [
+                'customer' => ['id' => self::CUSTOMER_ID],
+                'paymentInstrument' => ['id' => self::INSTRUMENT_ID],
+                'instrumentIdentifier' => ['id' => '7032140000060772503', 'state' => 'ACTIVE'],
+            ],
+            'processorInformation' => ['networkTransactionId' => '016153570198200', 'responseCode' => '00'],
+        ];
+    }
+
+    private function createTopUp(float $amount, array $headers = [], array $extra = []): TestResponse
     {
         return $this->postJson('/api/v1/storefront/wallet/top-ups', [
+            ...$extra,
             'method' => 'card',
             'amount' => $amount,
             'billing_address' => [
@@ -449,21 +677,25 @@ class CyberSourceTopUpTest extends TestCase
         ], $this->auth());
     }
 
-    private function transaction(PaymentTopUp $topUp, string $amount, string $status = 'AUTHORIZED', ?string $eci = '05', ?string $cavv = 'AAABBEg0VhI0VniQEjRWAAAAAAA=', string $type = '001'): array
+    private function transaction(PaymentTopUp $topUp, string $amount, string $status = 'AUTHORIZED', ?string $eci = '05', ?string $cavv = 'AAABBEg0VhI0VniQEjRWAAAAAAA=', string $type = '001', ?string $xid = 'default'): array
     {
+        $xid = $xid === 'default' ? ($cavv !== null ? 'MDAwMDAwMDAwMDAwMDAwMDAwMDA=' : null) : $xid;
+
         return [
             'id' => self::PAYMENT_ID,
             'clientReferenceInformation' => ['code' => $topUp->provider_reference],
             'applicationInformation' => ['status' => $status],
             'orderInformation' => ['amountDetails' => ['totalAmount' => $amount, 'authorizedAmount' => $amount, 'currency' => 'MDL']],
-            'consumerAuthenticationInformation' => array_filter(['eciRaw' => $eci, 'cavv' => $cavv]),
+            'consumerAuthenticationInformation' => array_filter(['eciRaw' => $eci, 'cavv' => $cavv, 'xid' => $xid]),
             'paymentAccountInformation' => ['card' => ['type' => $type]],
             'processorInformation' => ['retrievalReferenceNumber' => '602115262637', 'networkTransactionId' => '016153570198200'],
         ];
     }
 
-    private function realTransaction(PaymentTopUp $topUp, string $authRCode, string $eci, ?string $cavv): array
+    private function realTransaction(PaymentTopUp $topUp, string $authRCode, string $eci, ?string $cavv, ?string $xid = 'default'): array
     {
+        $xid = $xid === 'default' ? ($cavv !== null ? 'MDAwMDAwMDAwMDAwMDAwMDAwMDA=' : null) : $xid;
+
         return [
             'id' => self::PAYMENT_ID,
             'applicationInformation' => [
@@ -474,7 +706,7 @@ class CyberSourceTopUpTest extends TestCase
                 ],
             ],
             'clientReferenceInformation' => ['code' => $topUp->provider_reference, 'applicationName' => 'unifiedCheckout'],
-            'consumerAuthenticationInformation' => array_filter(['eciRaw' => $eci, 'cavv' => $cavv, 'paSpecificationVersion' => '2.2.0']),
+            'consumerAuthenticationInformation' => array_filter(['eciRaw' => $eci, 'cavv' => $cavv, 'xid' => $xid, 'paSpecificationVersion' => '2.2.0']),
             'orderInformation' => ['amountDetails' => ['totalAmount' => '200', 'currency' => 'MDL', 'authorizedAmount' => '200']],
             'paymentInformation' => ['card' => ['type' => '001', 'suffix' => '2701']],
             'processingInformation' => ['commerceIndicator' => '5', 'commerceIndicatorLabel' => 'vbv'],
@@ -541,6 +773,9 @@ class FakeCyberSourceTransport implements Transport
     /** true: the payment was already settled, so CyberSource refuses voids. */
     public bool $rejectVoids = false;
 
+    /** true: TMS refuses DELETE of payment instruments. */
+    public bool $failDeletes = false;
+
     public function __construct(private string $base, private string $sessionJwt) {}
 
     public function baseUrl(): string
@@ -591,6 +826,26 @@ class FakeCyberSourceTransport implements Transport
 
         if ($method === 'POST' && str_ends_with($path, '/captures')) {
             return [201, ['id' => 'capture-1', 'status' => 'PENDING']];
+        }
+
+        if (str_starts_with($path, '/tms/v2/customers/')) {
+            if ($method === 'DELETE') {
+                return $this->failDeletes ? [409, ['errors' => [['type' => 'conflict']]]] : [204, null];
+            }
+
+            if ($method === 'PATCH') {
+                return [200, ['id' => basename($path), 'default' => true, 'state' => 'ACTIVE']];
+            }
+
+            if ($method === 'GET' && str_contains($path, '/payment-instruments/')) {
+                return [200, [
+                    'id' => basename($path),
+                    'default' => true,
+                    'state' => 'ACTIVE',
+                    'card' => ['expirationMonth' => '12', 'expirationYear' => '2029', 'type' => '001'],
+                    '_embedded' => ['instrumentIdentifier' => ['id' => '7032140000060772503', 'card' => ['number' => '400000XXXXXX2503']]],
+                ]];
+            }
         }
 
         return [404, ['reason' => 'NOT_FAKED']];

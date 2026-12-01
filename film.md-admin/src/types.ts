@@ -63,7 +63,7 @@ export interface AdminInvitation {
   id: number;
   email: string;
   name: string | null;
-  status: "pending" | "accepted" | "expired";
+  status: "pending" | "accepted" | "expired" | "cancelled";
   role_ids: number[];
   role_names: string[];
   assigned_content_ids: number[];

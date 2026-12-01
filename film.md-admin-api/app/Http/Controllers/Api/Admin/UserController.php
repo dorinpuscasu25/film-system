@@ -158,6 +158,36 @@ class UserController extends ApiController
         ], Response::HTTP_CREATED);
     }
 
+    /**
+     * Withdraws a pending invitation: its emailed link stops working (show/accept only take
+     * pending invitations). An invitation that was already accepted cannot be withdrawn.
+     */
+    public function cancelInvitation(Request $request, Invitation $invitation): JsonResponse
+    {
+        if ($invitation->status === 'accepted') {
+            return response()->json([
+                'message' => 'Invitația a fost deja acceptată și nu mai poate fi anulată.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        if ($invitation->status !== 'cancelled') {
+            $invitation->forceFill(['status' => 'cancelled'])->save();
+
+            $this->auditLog->record(
+                'user.invitation_cancelled',
+                'invitation',
+                $invitation->id,
+                ['email' => $invitation->email],
+                $request->user(),
+                $request,
+            );
+        }
+
+        return response()->json([
+            'invitation' => $this->invitationData($invitation->fresh()),
+        ]);
+    }
+
     public function update(Request $request, User $user): JsonResponse
     {
         $validated = $request->validate([

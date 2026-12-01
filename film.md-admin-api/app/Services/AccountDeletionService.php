@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
+use App\Services\Payments\CyberSource\SavedCardService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -21,6 +22,8 @@ use Illuminate\Support\Str;
  * hard-deleted, because most commerce tables reference it with
  * `cascadeOnDelete()` — removing the row would destroy wallet transactions,
  * entitlements, top-ups and refunds that we are legally required to retain.
+ *
+ * Saved cards are removed at CyberSource (TMS customer deleted) right after the commit.
  *
  * Retained (anonymised through the user row): wallets, wallet_transactions,
  * content_entitlements, payment_top_ups, payment_refunds, playback_sessions,
@@ -123,6 +126,11 @@ class AccountDeletionService
 
         // Billing details.
         DB::table('billing_addresses')->where('user_id', $userId)->delete();
+
+        // Saved cards: the CyberSource TMS customer (all its card tokens) goes once the deletion commits.
+        if (DB::table('saved_payment_cards')->where('user_id', $userId)->exists()) {
+            DB::afterCommit(fn () => app(SavedCardService::class)->forgetUser($user));
+        }
 
         // Public and behavioural traces.
         DB::table('content_reviews')->where('user_id', $userId)->delete();

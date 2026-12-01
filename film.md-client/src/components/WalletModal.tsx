@@ -1,15 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CreditCardIcon, Edit3Icon, HistoryIcon, Loader2Icon, MapPinIcon, QrCodeIcon, XIcon } from 'lucide-react';
+import { CreditCardIcon, Edit3Icon, HistoryIcon, Loader2Icon, MapPinIcon, QrCodeIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js';
 import { useWallet } from '../contexts/WalletContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
-import { cancelStorefrontWalletTopUp, fetchPublicPlatformSettings, fetchStorefrontTopUpMethods } from '../lib/session';
+import {
+  cancelStorefrontWalletTopUp,
+  deleteStorefrontSavedCard,
+  fetchPublicPlatformSettings,
+  fetchStorefrontSavedCards,
+  fetchStorefrontTopUpMethods,
+} from '../lib/session';
+import { savedCardLabel } from '../lib/savedCards';
 import type {
   StorefrontAccessLocation,
   StorefrontBillingAddressPayload,
+  StorefrontSavedCard,
   StorefrontTopUpMethod,
   StorefrontTopUpPayload,
 } from '../lib/session';
@@ -66,6 +74,12 @@ export function WalletModal({ isOpen, onClose, returnContext }: WalletModalProps
   const [method, setMethod] = useState<StorefrontTopUpMethod>('card');
   const [miaTopUp, setMiaTopUp] = useState<StorefrontTopUpPayload | null>(null);
   const [cardTopUp, setCardTopUp] = useState<StorefrontTopUpPayload | null>(null);
+  // Saved cards (Victoriabank / CyberSource tokens): 'new' = type a card in the form.
+  const [savedCardsEnabled, setSavedCardsEnabled] = useState(false);
+  const [savedCards, setSavedCards] = useState<StorefrontSavedCard[]>([]);
+  const [selectedCardId, setSelectedCardId] = useState<string>('new');
+  const [saveCard, setSaveCard] = useState(false);
+  const [deletingCardId, setDeletingCardId] = useState<string | null>(null);
   // Only the legacy pay.filmoteca.md card checkout asks for a phone number.
   const [cardRequiresPhone, setCardRequiresPhone] = useState(true);
   const isCard = method === 'card';
@@ -137,9 +151,24 @@ export function WalletModal({ isOpen, onClose, returnContext }: WalletModalProps
     setAccessLocation(null);
     setMiaTopUp(null);
     setCardTopUp(null);
+    setSaveCard(false);
+    setSelectedCardId('new');
 
     fetchStorefrontTopUpMethods()
       .then((response) => {
+        const cardsEnabled = Boolean(response.saved_cards_enabled);
+        setSavedCardsEnabled(cardsEnabled);
+        if (cardsEnabled) {
+          fetchStorefrontSavedCards()
+            .then(({ cards }) => {
+              setSavedCards(cards);
+              const preferred = cards.find((card) => card.is_default && !card.expired) ?? cards.find((card) => !card.expired);
+              setSelectedCardId(preferred?.id ?? 'new');
+            })
+            .catch(() => setSavedCards([]));
+        } else {
+          setSavedCards([]);
+        }
         const enabled = { card: false, mia: false } as Record<StorefrontTopUpMethod, boolean>;
         response.methods.forEach((item) => {
           enabled[item.id] = item.enabled;
@@ -183,6 +212,28 @@ export function WalletModal({ isOpen, onClose, returnContext }: WalletModalProps
     setIsEditingBillingAddress(!billingAddress);
   }, [isOpen, billingAddress, user?.name, paymentInProgress, billingTouched]);
 
+  const useSavedCard = isCard && savedCardsEnabled && selectedCardId !== 'new' && savedCards.some((card) => card.id === selectedCardId);
+
+  const removeSavedCard = async (card: StorefrontSavedCard) => {
+    if (!window.confirm(t('wallet.card_delete_confirm', { card: savedCardLabel(card) }))) {
+      return;
+    }
+
+    setDeletingCardId(card.id);
+    setErrorMessage(null);
+    try {
+      const { cards } = await deleteStorefrontSavedCard(card.id);
+      setSavedCards(cards);
+      if (selectedCardId === card.id) {
+        setSelectedCardId(cards.find((item) => item.is_default && !item.expired)?.id ?? 'new');
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : t('wallet.card_delete_failed'));
+    } finally {
+      setDeletingCardId(null);
+    }
+  };
+
   const handleSubmit = async () => {
     if (!acceptedTerms) {
       setErrorMessage(t('wallet.terms_required'));
@@ -224,6 +275,8 @@ export function WalletModal({ isOpen, onClose, returnContext }: WalletModalProps
         phone: needsPhone ? normalizedPhone ?? undefined : undefined,
         billingAddress: normalizeBillingAddress(billingDraft),
         accessLocation,
+        savedCardId: useSavedCard ? selectedCardId : null,
+        saveCard: isCard && savedCardsEnabled && !useSavedCard && saveCard,
       });
 
       if (method === 'mia') {
@@ -446,6 +499,77 @@ export function WalletModal({ isOpen, onClose, returnContext }: WalletModalProps
                   className="w-full rounded-lg border border-white/10 bg-surface px-4 py-3 text-white outline-none transition placeholder:text-gray-500 focus:border-accent"
                 />
               </label>
+
+              {isCard && savedCardsEnabled ? (
+                <div className="mb-5" role="radiogroup" aria-label={t('wallet.saved_cards_title')}>
+                  {savedCards.length > 0 ? (
+                    <span className="mb-2 block text-sm text-gray-400">{t('wallet.saved_cards_title')}</span>
+                  ) : null}
+                  <div className="space-y-2">
+                    {savedCards.map((card) => (
+                      <div
+                        key={card.id}
+                        className={`flex items-center gap-3 rounded-lg border px-3 py-2 transition ${
+                          selectedCardId === card.id ? 'border-white bg-white/10' : 'border-white/10 bg-black/20'
+                        } ${card.expired ? 'opacity-60' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selectedCardId === card.id}
+                          disabled={card.expired}
+                          onClick={() => setSelectedCardId(card.id)}
+                          className="flex flex-1 items-center gap-3 text-left text-sm text-white disabled:cursor-not-allowed"
+                        >
+                          <CreditCardIcon className="h-4 w-4 shrink-0" />
+                          <span className="font-semibold">{savedCardLabel(card)}</span>
+                          <span className="text-xs text-gray-400">
+                            {card.expired
+                              ? t('wallet.card_expired')
+                              : card.expiration_month && card.expiration_year
+                                ? `${card.expiration_month}/${card.expiration_year.slice(-2)}`
+                                : null}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void removeSavedCard(card)}
+                          disabled={deletingCardId !== null}
+                          aria-label={t('wallet.card_delete', { card: savedCardLabel(card) })}
+                          className="rounded-md p-1.5 text-gray-400 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
+                        >
+                          {deletingCardId === card.id ? <Loader2Icon className="h-4 w-4 animate-spin" /> : <Trash2Icon className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    ))}
+                    {savedCards.length > 0 ? (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={selectedCardId === 'new'}
+                        onClick={() => setSelectedCardId('new')}
+                        className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm text-white transition ${
+                          selectedCardId === 'new' ? 'border-white bg-white/10' : 'border-white/10 bg-black/20 hover:bg-white/10'
+                        }`}
+                      >
+                        <CreditCardIcon className="h-4 w-4" />
+                        {t('wallet.card_new')}
+                      </button>
+                    ) : null}
+                  </div>
+                  {selectedCardId === 'new' ? (
+                    <label className="mt-3 flex cursor-pointer items-start gap-3 text-sm text-gray-300">
+                      <input
+                        type="checkbox"
+                        checked={saveCard}
+                        onChange={(event) => setSaveCard(event.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-white/20 bg-surface accent-white"
+                      />
+                      <span>{t('wallet.card_save_label')}</span>
+                    </label>
+                  ) : null}
+                </div>
+              ) : null}
 
               {needsPhone ? (
               <label className="mb-5 block">

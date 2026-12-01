@@ -62,6 +62,7 @@ use App\Http\Controllers\Api\StorefrontDeviceController;
 use App\Http\Controllers\Api\StorefrontParentalController;
 use App\Http\Controllers\Api\StorefrontProfileController;
 use App\Http\Controllers\Api\StorefrontTrackingController;
+use App\Http\Controllers\Api\StorefrontSavedCardController;
 use App\Http\Controllers\Api\StorefrontWalletTopUpController;
 use App\Http\Controllers\Api\StorefrontWatchPartyController;
 use Illuminate\Support\Facades\Route;
@@ -186,6 +187,10 @@ Route::prefix('v1')->group(function (): void {
             Route::get('wallet/top-ups/{topUp}', [StorefrontWalletTopUpController::class, 'show'])->middleware('permission:wallet.top_up');
             Route::post('wallet/top-ups/{topUp}/cancel', [StorefrontWalletTopUpController::class, 'cancel'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);
             Route::post('wallet/top-ups/{topUp}/card-result', [StorefrontWalletTopUpController::class, 'cardResult'])->middleware(['permission:wallet.top_up', 'throttle:30,1']);
+            // Cards kept as CyberSource TMS tokens: list (retrieve), make default (update), delete.
+            Route::get('wallet/cards', [StorefrontSavedCardController::class, 'index'])->middleware('permission:wallet.top_up');
+            Route::post('wallet/cards/{card}/default', [StorefrontSavedCardController::class, 'makeDefault'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);
+            Route::delete('wallet/cards/{card}', [StorefrontSavedCardController::class, 'destroy'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);
             // iOS-only: StoreKit credit pack redemption. Web/Android/TV keep using wallet/top-ups above.
             Route::get('wallet/apple-iap/packs', [StorefrontAppleIapController::class, 'packs']);
             Route::post('wallet/apple-iap/redeem', [StorefrontAppleIapController::class, 'redeem'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);
@@ -319,6 +324,7 @@ Route::prefix('v1')->group(function (): void {
 
             Route::get('users', [UserController::class, 'index'])->middleware('permission:users.view');
             Route::post('users/invite', [UserController::class, 'invite'])->middleware('permission:users.invite');
+            Route::post('invitations/{invitation}/cancel', [UserController::class, 'cancelInvitation'])->middleware('permission:users.invite');
             Route::patch('users/{user}/verify-email', [UserController::class, 'verifyEmail'])->middleware('permission:users.edit');
             Route::patch('users/{user}/wallet', [UserController::class, 'adjustWallet'])->middleware('permission:users.edit');
             Route::patch('users/{user}', [UserController::class, 'update'])->middleware('permission:users.edit');

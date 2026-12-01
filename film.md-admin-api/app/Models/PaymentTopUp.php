@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'card_last4',
     'provider_reference',
     'billing_address_id',
+    'saved_payment_card_id',
     'subscriber_id',
     'amount',
     'currency',
@@ -95,6 +96,11 @@ class PaymentTopUp extends Model
     public function billingAddress(): BelongsTo
     {
         return $this->belongsTo(BillingAddress::class);
+    }
+
+    public function savedCard(): BelongsTo
+    {
+        return $this->belongsTo(SavedPaymentCard::class, 'saved_payment_card_id');
     }
 
     public function refunds(): HasMany

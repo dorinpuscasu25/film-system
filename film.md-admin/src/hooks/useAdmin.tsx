@@ -207,6 +207,8 @@ interface AdminContextType {
   verifyLoginCode: (challengeToken: string, code: string) => Promise<LoginChallenge | null>;
   resendLoginCode: (challengeToken: string) => Promise<LoginChallenge>;
   changePasswordOnLogin: (challengeToken: string, password: string, passwordConfirmation: string) => Promise<void>;
+  /** Accepts an emailed invitation; signs in when the new account can use the admin panel. */
+  acceptInvitation: (token: string, name: string, password: string, passwordConfirmation: string) => Promise<'admin' | 'client'>;
   logout: () => Promise<void>;
   refreshCurrentUser: () => Promise<void>;
   can: (permission: string) => boolean;
@@ -302,7 +304,7 @@ export function AdminProvider({ children }: {children: ReactNode;}) {
   };
   const firstAvailablePath = () => adminPathForPage(firstAvailablePage(currentUser));
 
-  function applySession(response: { token: string; user: AdminUser }) {
+  function applySession(response: { token: string; user: AdminUser }, forceLanding = false) {
     localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, response.token);
     setAccessToken(response.token);
     setCurrentUser(response.user);
@@ -310,7 +312,7 @@ export function AdminProvider({ children }: {children: ReactNode;}) {
     const nextPage = firstAvailablePage(response.user);
     setCurrentPage(nextPage);
     setBreadcrumbs(defaultBreadcrumb(nextPage));
-    if (routerLocation.pathname === '/' || routerLocation.pathname === '/login') {
+    if (forceLanding || routerLocation.pathname === '/' || routerLocation.pathname === '/login') {
       routerNavigate(adminPathForPage(nextPage), { replace: true });
     } else {
       routerNavigate(`${routerLocation.pathname}${routerLocation.search}`, { replace: true });
@@ -350,6 +352,19 @@ export function AdminProvider({ children }: {children: ReactNode;}) {
     await handleLoginResult(() => adminApi.changePasswordOnLogin(challengeToken, password, passwordConfirmation));
   }
 
+  async function acceptInvitation(token: string, name: string, password: string, passwordConfirmation: string) {
+    const response = await adminApi.acceptInvitation(token, {
+      name,
+      password,
+      password_confirmation: passwordConfirmation,
+    });
+    if (response.redirect_app === 'admin') {
+      applySession(response, true);
+      setIsBooting(false);
+    }
+    return response.redirect_app;
+  }
+
   async function logout() {
     try {
       await adminApi.logout();
@@ -384,6 +399,7 @@ export function AdminProvider({ children }: {children: ReactNode;}) {
         verifyLoginCode,
         resendLoginCode,
         changePasswordOnLogin,
+        acceptInvitation,
         logout,
         refreshCurrentUser,
         can,

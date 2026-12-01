@@ -1,9 +1,10 @@
 import React, { useLayoutEffect } from 'react';
-import { Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { AdminProvider, useAdmin } from './hooks/useAdmin';
 import type { AdminPage } from './hooks/useAdmin';
 import { AdminLayout } from './components/AdminLayout';
 import { LoginPage } from './pages/LoginPage';
+import { AcceptInvitePage } from './pages/AcceptInvitePage';
 // Pages
 import { AccountSettings } from './pages/AccountSettings';
 import { Dashboard } from './pages/Dashboard';
@@ -115,6 +116,12 @@ function MenuEditorRoute() {
 
 function AdminRouter() {
   const { isAuthenticated, isBooting } = useAdmin();
+  const location = useLocation();
+
+  // The invitation email links here; it must open even with no session (or someone else's).
+  if (location.pathname === '/accept-invite') {
+    return <AcceptInvitePage />;
+  }
 
   if (isBooting) {
     return (

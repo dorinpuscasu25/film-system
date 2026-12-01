@@ -161,7 +161,13 @@ return [
         // (guide §15, provisional until the bank confirms). false = such payments are reversed.
         'wallet_cryptogram_as_3ds' => (bool) env('CYBERSOURCE_WALLET_CRYPTOGRAM_AS_3DS', true),
         // Accept 3-D Secure "attempted" (ECI 06 Visa / 01 Mastercard)? null = the bank's rule file policy.
-        'accept_attempted_3ds' => env('CYBERSOURCE_ACCEPT_ATTEMPTED_3DS') === null ? null : (bool) env('CYBERSOURCE_ACCEPT_ATTEMPTED_3DS'),
+        // Victoriabank asks for full 3-D Secure (2026-12-01): attempted is not accepted unless set to true.
+        'accept_attempted_3ds' => (bool) env('CYBERSOURCE_ACCEPT_ATTEMPTED_3DS', false),
+        // Victoriabank: a Visa payment counts as full 3-D Secure only with its XID (Mastercard: AAV/CAVV).
+        'require_visa_xid' => (bool) env('CYBERSOURCE_REQUIRE_VISA_XID', true),
+        // Saved cards (bank scenario B, customer-initiated only): 0.00 verification + token, then
+        // later top-ups with the token and 3-D Secure. Needs Token Management enabled on the MID.
+        'saved_cards' => (bool) env('CYBERSOURCE_SAVED_CARDS', true),
         // Webhook subscription digital-signature key (v-c-signature).
         'webhook_key_id' => env('CYBERSOURCE_WEBHOOK_KEY_ID'),
         'webhook_key' => env('CYBERSOURCE_WEBHOOK_KEY'),

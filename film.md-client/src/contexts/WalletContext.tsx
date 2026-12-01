@@ -24,7 +24,7 @@ interface WalletContextType {
   isLoading: boolean;
   addFunds: (
     amount: number,
-    options: { method?: StorefrontTopUpMethod; phone?: string; billingAddress: StorefrontBillingAddressPayload; accessLocation?: StorefrontAccessLocation | null },
+    options: { method?: StorefrontTopUpMethod; phone?: string; billingAddress: StorefrontBillingAddressPayload; accessLocation?: StorefrontAccessLocation | null; savedCardId?: string | null; saveCard?: boolean },
   ) => Promise<StorefrontTopUpPayload>;
   saveBillingAddress: (address: StorefrontBillingAddressPayload) => Promise<StorefrontBillingAddressPayload>;
   purchaseAccess: (offerId: string, options?: { accessLocation?: StorefrontAccessLocation | null }) => Promise<void>;
@@ -152,7 +152,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   const addFunds = async (
     amount: number,
-    options: { method?: StorefrontTopUpMethod; phone?: string; billingAddress: StorefrontBillingAddressPayload; accessLocation?: StorefrontAccessLocation | null },
+    options: { method?: StorefrontTopUpMethod; phone?: string; billingAddress: StorefrontBillingAddressPayload; accessLocation?: StorefrontAccessLocation | null; savedCardId?: string | null; saveCard?: boolean },
   ) => {
     if (activeProfile?.isKids) {
       throw new Error(t("wallet.kids_restricted"));
@@ -167,6 +167,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       billing_address: options.billingAddress,
       locale: currentLanguage.code,
       access_location: options.accessLocation ?? null,
+      saved_card_id: options.savedCardId ?? undefined,
+      save_card: options.saveCard || undefined,
     });
 
     if (options.phone) {

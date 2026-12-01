@@ -166,3 +166,16 @@ Recomandare: începem cu etapa 0, apoi **MIA și CyberSource în paralel** — M
 ## 9. Ce lipsește încă din documentație
 
 Nu au fost deschise încă `VB-CyberSource-Comerciant.zip` (SDK PHP/Node, payload-uri P01–P40, `ai-kit`, `certificare/`) și `VB-CyberSource-Simulator.zip`. Sunt necesare la etapa 2 și 4.
+
+## 10. Carduri salvate + cerințele băncii (01.12.2026)
+
+Cerut de Victoriabank: tranzacții full 3DS corecte (Visa cu XID, Mastercard cu AAV/CAVV), CIT cu card salvat („clientul doar apasă să depună bani”, ca la 999.md), gestionarea tokenurilor (retrieve / update / delete), Apple Pay și Google Pay. Fără MIT (nu avem abonamente).
+
+- **3DS strict**: `CYBERSOURCE_ACCEPT_ATTEMPTED_3DS=false` (ECI 06/01 nu mai trec) și `CYBERSOURCE_REQUIRE_VISA_XID=true` (Visa fără XID → reversal).
+- **Salvare card** (`save_card: true` la top-up): sesiunea UC 1 = verificare 0,00 + `TOKEN_CREATE` (referința `<ref>-AV1`, fără 3DS, R2/R6) → tokenul se citește imediat (GET payment instrument) → în același top-up se deschide sesiunea UC 2 = plată cu tokenul + 3DS (R3/R4), AUTH + captură `-CP1`. Sesiunea directă (scenariul A) nu are voie să creeze tokenuri, de aceea sunt doi pași.
+- **Plată cu card salvat** (`saved_card_id`): cardul ales devine `default` la clientul TMS (PATCH = update token), apoi sesiunea UC 2.
+- **Ștergere**: `DELETE /storefront/wallet/cards/{uuid}` → DELETE payment instrument (dacă e cel implicit, rolul trece întâi pe alt card). Ștergerea contului șterge clientul TMS.
+- Cod: `SavedCardService`, `SavedPaymentCard`, `StorefrontSavedCardController`, migrarea `2026_12_01_100000_create_saved_payment_cards_table`; web: `WalletModal` (lista cardurilor, „Alt card”, bifa „Salvează cardul”), `CardCheckout` (trece singur de la pasul 1 la pasul 2).
+- Apple Pay / Google Pay: `CYBERSOURCE_PAYMENT_TYPES=PANENTRY,APPLEPAY,GOOGLEPAY` după ce banca le activează pe MID; Apple Pay cere și verificarea domeniului în Business Center.
+
+Scenarii de rulat pentru bancă în CyberSource TEST: plată directă Visa challenge (`4000000000002503`) + Mastercard challenge; salvare card Visa/MC + prima plată cu tokenul (challenge); a doua plată cu cardul salvat; schimbare card implicit; ștergere card; Apple Pay / Google Pay după activare.

@@ -138,6 +138,11 @@ export interface StorefrontTopUpPayload {
     session_jwt: string;
     client_library: string | null;
     client_library_integrity: string | null;
+    /** add_card: the form saves the card (0.00, nothing charged); pay: the payment itself. */
+    stage?: "add_card" | "pay";
+    flow?: "direct" | "add_card" | "saved_card";
+    /** The saved card this payment uses (pay stage of add_card / saved_card). */
+    saved_card?: StorefrontSavedCard | null;
   } | null;
   /** MIA only, while the QR can still be paid. */
   qr?: {
@@ -158,6 +163,21 @@ export type StorefrontTopUpMethod = "card" | "mia";
 export interface StorefrontTopUpMethodsPayload {
   methods: Array<{ id: StorefrontTopUpMethod; enabled: boolean; provider?: string; requires_phone?: boolean }>;
   default: StorefrontTopUpMethod | null;
+  /** Cards kept as Victoriabank / CyberSource tokens for later top-ups. */
+  saved_cards_enabled?: boolean;
+}
+
+/** A card saved as a CyberSource token: only brand, last 4 digits and expiry ever reach us. */
+export interface StorefrontSavedCard {
+  id: string;
+  brand: "visa" | "mastercard" | string | null;
+  last4: string | null;
+  expiration_month: string | null;
+  expiration_year: string | null;
+  expired: boolean;
+  is_default: boolean;
+  last_used_at: string | null;
+  created_at: string | null;
 }
 
 export interface StorefrontTopUpResponsePayload {
@@ -647,6 +667,16 @@ export async function submitStorefrontCardResult(topUpId: string, resultJwt: str
   }, undefined, true);
 }
 
+export async function fetchStorefrontSavedCards() {
+  return requestJson<{ cards: StorefrontSavedCard[] }>("/storefront/wallet/cards", {}, undefined, true);
+}
+
+export async function deleteStorefrontSavedCard(cardId: string) {
+  return requestJson<{ cards: StorefrontSavedCard[] }>(`/storefront/wallet/cards/${cardId}`, {
+    method: "DELETE",
+  }, undefined, true);
+}
+
 export async function cancelStorefrontWalletTopUp(topUpId: string) {
   return requestJson<StorefrontTopUpResponsePayload>(`/storefront/wallet/top-ups/${topUpId}/cancel`, {
     method: "POST",
@@ -663,6 +693,10 @@ export async function createStorefrontWalletTopUp(payload: {
   locale?: "en" | "ro" | "ru";
   /** Place of supply (art. 111 Cod fiscal), declared before paying. */
   access_location?: StorefrontAccessLocation | null;
+  /** Pay with a saved card (CyberSource token). */
+  saved_card_id?: string | null;
+  /** Keep the new card for later top-ups (0.00 verification first, then the payment). */
+  save_card?: boolean;
 }) {
   return requestJson<StorefrontTopUpResponsePayload>("/storefront/wallet/top-ups", {
     method: "POST",
