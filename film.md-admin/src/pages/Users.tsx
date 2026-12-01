@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { BadgeCheckIcon, EditIcon, MailIcon, PlusIcon, TrashIcon, WalletIcon, XIcon } from "lucide-react";
+import { BadgeCheckIcon, EditIcon, MailIcon, PlusIcon, TrashIcon, UsersIcon, WalletIcon, XIcon } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { DataTable } from "../components/shared/DataTable";
 import { Badge } from "../components/shared/Badge";
 import { Modal } from "../components/shared/Modal";
@@ -15,7 +16,9 @@ import {
   BulkDeleteUsersSkipReason,
 } from "../types";
 import { Button } from "../components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
+import { Card, CardContent } from "../components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { cn } from "../lib/utils";
 
 interface EditFormState {
   id: number | null;
@@ -51,11 +54,39 @@ function isInvitationOpen(invitation: AdminInvitation) {
   return invitation.status === "pending" && (!invitation.expires_at || new Date(invitation.expires_at) > new Date());
 }
 
-function invitationBadge(invitation: AdminInvitation): { label: string; variant: "published" | "ready" | "archived" } {
-  if (invitation.status === "accepted") return { label: "Acceptată", variant: "published" };
-  if (invitation.status === "cancelled") return { label: "Anulată", variant: "archived" };
-  if (!isInvitationOpen(invitation)) return { label: "Expirată", variant: "archived" };
-  return { label: "În așteptare", variant: "ready" };
+type InvitationState = "open" | "expired" | "accepted" | "cancelled";
+
+/** The state shown to the admin: a pending invitation past its date is expired, whatever the row says. */
+function invitationState(invitation: AdminInvitation): InvitationState {
+  if (invitation.status === "accepted") return "accepted";
+  if (invitation.status === "cancelled") return "cancelled";
+  return isInvitationOpen(invitation) ? "open" : "expired";
+}
+
+/** Accepted invitations are final; every other one can still be cancelled (an expired link is closed for good). */
+function isInvitationCancellable(invitation: AdminInvitation) {
+  const state = invitationState(invitation);
+  return state === "open" || state === "expired";
+}
+
+const INVITATION_STATES: Record<InvitationState, { label: string; variant: "published" | "ready" | "archived" | "draft" }> = {
+  open: { label: "În așteptare", variant: "ready" },
+  expired: { label: "Expirată", variant: "draft" },
+  accepted: { label: "Acceptată", variant: "published" },
+  cancelled: { label: "Anulată", variant: "archived" },
+};
+
+function invitationBadge(invitation: AdminInvitation) {
+  return INVITATION_STATES[invitationState(invitation)];
+}
+
+const shortDateTime = new Intl.DateTimeFormat("ro-RO", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+function formatShortDate(value: string | null) {
+  return value ? shortDateTime.format(new Date(value)) : "—";
+}
+
+function pluralInvitatii(count: number) {
+  return count === 1 ? "1 invitație" : `${count} invitații`;
 }
 
 function formatDate(value: string | null) {
@@ -123,7 +154,12 @@ export function Users() {
   const [selectedUserKeys, setSelectedUserKeys] = useState<Set<string>>(new Set());
   // Accounts shown in the delete confirmation: one row's trash button, or the selection.
   const [deleteTargets, setDeleteTargets] = useState<AdminUser[] | null>(null);
-  const [cancellingInvitationId, setCancellingInvitationId] = useState<number | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get("tab") === "invitations" ? "invitations" : "users";
+  const [invitationFilter, setInvitationFilter] = useState<InvitationState | "all">("all");
+  const [selectedInvitationKeys, setSelectedInvitationKeys] = useState<Set<string>>(new Set());
+  const [cancelTargets, setCancelTargets] = useState<AdminInvitation[] | null>(null);
+  const [isBulkCancelling, setIsBulkCancelling] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [bulkDeleteSkipped, setBulkDeleteSkipped] = useState<BulkDeleteUsersResult["skipped"]>([]);
 
@@ -171,6 +207,121 @@ export function Users() {
       return next.size === current.size ? current : next;
     });
   }, [users]);
+
+  const canInvite = can("users.invite");
+  const invitationCounts = useMemo(() => {
+    const counts: Record<InvitationState | "all", number> = { all: invitations.length, open: 0, expired: 0, accepted: 0, cancelled: 0 };
+    invitations.forEach((invitation) => { counts[invitationState(invitation)] += 1; });
+    return counts;
+  }, [invitations]);
+  const visibleInvitations = useMemo(
+    () => invitationFilter === "all" ? invitations : invitations.filter((invitation) => invitationState(invitation) === invitationFilter),
+    [invitations, invitationFilter],
+  );
+  const isInvitationSelectable = (invitation: AdminInvitation) => canInvite && isInvitationCancellable(invitation);
+  const selectedInvitations = visibleInvitations.filter((invitation) => selectedInvitationKeys.has(String(invitation.id)) && isInvitationSelectable(invitation));
+  const cancelCount = cancelTargets?.length ?? 0;
+
+  // A selection never hides rows: drop keys that are no longer cancellable or no longer shown.
+  useEffect(() => {
+    setSelectedInvitationKeys((current) => {
+      const allowed = new Set(visibleInvitations.filter(isInvitationCancellable).map((invitation) => String(invitation.id)));
+      const next = new Set([...current].filter((key) => allowed.has(key)));
+      return next.size === current.size ? current : next;
+    });
+  }, [visibleInvitations]);
+
+  function setActiveTab(tab: string) {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (tab === "invitations") next.set("tab", "invitations"); else next.delete("tab");
+      return next;
+    }, { replace: true });
+  }
+
+  const invitationColumns = [
+    {
+      key: "email",
+      header: "Invitat",
+      sortValue: (invitation: AdminInvitation) => invitation.email,
+      render: (invitation: AdminInvitation) => (
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border bg-muted">
+            <MailIcon className="h-4 w-4 text-muted-foreground" />
+          </div>
+          <div className="min-w-0">
+            <div className="truncate font-medium">{invitation.email}</div>
+            {invitation.name ? <div className="truncate text-xs text-muted-foreground">{invitation.name}</div> : null}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "roles",
+      header: "Roluri",
+      sortValue: (invitation: AdminInvitation) => invitation.role_names.join(", "),
+      render: (invitation: AdminInvitation) => (
+        <div className="flex max-w-[14rem] flex-wrap gap-1.5">
+          {invitation.role_names.length > 0
+            ? invitation.role_names.map((role) => <Badge key={role} variant="draft">{role}</Badge>)
+            : <span className="text-xs text-muted-foreground">Fără roluri</span>}
+        </div>
+      ),
+    },
+    {
+      key: "scope",
+      header: "Filme",
+      render: (invitation: AdminInvitation) => (
+        <span className="whitespace-nowrap text-xs text-muted-foreground">
+          {invitation.assigned_content_ids.length > 0 ? `${invitation.assigned_content_ids.length} atribuite` : "Toate filmele"}
+        </span>
+      ),
+    },
+    {
+      key: "status",
+      header: "Stare",
+      sortValue: (invitation: AdminInvitation) => invitationBadge(invitation).label,
+      render: (invitation: AdminInvitation) => <Badge className="whitespace-nowrap" variant={invitationBadge(invitation).variant}>{invitationBadge(invitation).label}</Badge>,
+    },
+    {
+      key: "created_at",
+      header: "Trimisă",
+      sortValue: (invitation: AdminInvitation) => invitation.created_at,
+      render: (invitation: AdminInvitation) => <span className="whitespace-nowrap text-sm tabular-nums">{formatShortDate(invitation.created_at)}</span>,
+    },
+    {
+      key: "expires_at",
+      header: "Expiră / acceptată",
+      sortValue: (invitation: AdminInvitation) => invitation.accepted_at ?? invitation.expires_at,
+      render: (invitation: AdminInvitation) => (
+        <span className="whitespace-nowrap text-sm tabular-nums text-muted-foreground">
+          {invitation.accepted_at ? `Acceptată ${formatShortDate(invitation.accepted_at)}` : formatShortDate(invitation.expires_at)}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "",
+      render: (invitation: AdminInvitation) =>
+        isInvitationSelectable(invitation) ? (
+          <div className="flex justify-end">
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={isBulkCancelling}
+              onClick={(event) => {
+                event.stopPropagation();
+                openBulkCancel([invitation]);
+              }}
+              title="Anulează invitația: linkul din email nu mai funcționează"
+              aria-label={`Anulează invitația pentru ${invitation.email}`}
+            >
+              <XIcon className="h-4 w-4 text-red-500" />
+            </Button>
+          </div>
+        ) : null,
+    },
+  ];
 
   const roleOptions = useMemo(
     () => roles.map((role) => ({ label: role.name, value: role.id })),
@@ -407,19 +558,46 @@ export function Users() {
     setDeleteTargets(targets);
   }
 
-  async function handleCancelInvitation(invitation: AdminInvitation) {
-    setCancellingInvitationId(invitation.id);
+  // One invitation or many: the same confirmation and the bulk endpoint (accepted ones are skipped).
+  function openBulkCancel(targets: AdminInvitation[]) {
+    if (targets.length === 0) return;
     setError(null);
     setSuccessMessage(null);
     setInviteResultUrl(null);
+    setCancelTargets(targets);
+  }
+
+  async function handleBulkCancel() {
+    const ids = (cancelTargets ?? []).map((invitation) => invitation.id);
+    if (ids.length === 0) return;
+    setIsBulkCancelling(true);
+    setError(null);
+    const updated = new Map<number, AdminInvitation>();
+    const skipped: string[] = [];
     try {
-      const response = await adminApi.cancelInvitation(invitation.id);
-      setInvitations((current) => current.map((item) => (item.id === invitation.id ? response.invitation : item)));
-      setSuccessMessage(`Invitația pentru ${invitation.email} a fost anulată. Linkul din email nu mai funcționează.`);
+      for (let offset = 0; offset < ids.length; offset += BULK_DELETE_USERS_LIMIT) {
+        const response = await adminApi.bulkCancelInvitations(ids.slice(offset, offset + BULK_DELETE_USERS_LIMIT));
+        response.invitations.forEach((invitation) => updated.set(invitation.id, invitation));
+        response.skipped.forEach((item) => skipped.push(`${item.email ?? `#${item.id}`} (${item.reason === "accepted" ? "deja acceptată" : "nu mai există"})`));
+      }
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Nu am putut anula invitația.");
+      setError(
+        (submitError instanceof Error ? submitError.message : "Nu am putut anula invitațiile selectate.")
+          + (updated.size > 0 ? ` ${pluralInvitatii(updated.size)} au fost totuși anulate înainte de eroare.` : ""),
+      );
     } finally {
-      setCancellingInvitationId(null);
+      setInvitations((current) => current.map((item) => updated.get(item.id) ?? item));
+      setSelectedInvitationKeys(new Set());
+      if (updated.size > 0) {
+        setSuccessMessage(
+          `${updated.size === 1 ? "1 invitație a fost anulată" : `${updated.size} invitații au fost anulate`}; linkurile din email nu mai funcționează.`
+            + (skipped.length > 0 ? ` Sărite: ${skipped.join(", ")}.` : ""),
+        );
+      } else if (skipped.length > 0) {
+        setError(`Nicio invitație nu a fost anulată. Sărite: ${skipped.join(", ")}.`);
+      }
+      setIsBulkCancelling(false);
+      setCancelTargets(null);
     }
   }
 
@@ -546,7 +724,7 @@ export function Users() {
         <div className="page-header">
           <h1 className="page-title">Utilizatori și acces</h1>
           <p className="page-description">
-            Gestionează utilizatori activi, invitații și rolurile pe care le primesc.
+            Conturile platformei, invitațiile trimise și rolurile pe care le primesc.
           </p>
         </div>
 
@@ -595,78 +773,156 @@ export function Users() {
         </div>
       ) : null}
 
-      {isLoading ? (
-        <Card>
-          <CardContent className="p-10 text-center text-muted-foreground">Se încarcă utilizatorii...</CardContent>
-        </Card>
-      ) : (
-        <DataTable
-          data={users}
-          columns={userColumns}
-          keyExtractor={(user) => String(user.id)}
-          searchPlaceholder="Caută după nume, email sau rol..."
-          selectedKeys={selectedUserKeys}
-          onSelectedKeysChange={setSelectedUserKeys}
-          isRowSelectable={isUserSelectable}
-          actions={
-            canBulkDelete && selectedUsers.length > 0 ? (
-              <>
-                <Button variant="outline" size="sm" onClick={() => setSelectedUserKeys(new Set())} disabled={isBulkDeleting}>
-                  Deselectează
-                </Button>
-                <Button variant="destructive" size="sm" onClick={() => openDelete(selectedUsers)} disabled={isBulkDeleting}>
-                  <TrashIcon className="h-4 w-4" />
-                  Șterge selectații ({selectedUsers.length})
-                </Button>
-              </>
-            ) : null
-          }
-        />
-      )}
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="h-auto rounded-none border-b bg-transparent p-0">
+          {([
+            ["users", "Utilizatori", UsersIcon, users.length],
+            ["invitations", "Invitații", MailIcon, invitationCounts.open],
+          ] as const).map(([value, label, Icon, count]) => (
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="-mb-px gap-2 rounded-none border-b-2 border-transparent px-4 py-2.5 data-[state=active]:border-foreground data-[state=active]:shadow-none"
+            >
+              <Icon className="h-4 w-4" />
+              {label}
+              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
+                {isLoading ? "…" : count}
+              </span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Invitații</CardTitle>
-          <CardDescription>Invite-urile generate și starea lor curentă.</CardDescription>
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="divide-y">
-            {invitations.length === 0 ? (
-              <div className="px-6 py-8 text-sm text-muted-foreground">Nu există invitații încă.</div>
-            ) : (
-              invitations.map((invitation) => (
-                <div key={invitation.id} className="flex flex-col gap-3 px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
-                  <div>
-                    <div className="flex items-center gap-2 text-sm font-medium">
-                      <MailIcon className="h-4 w-4 text-muted-foreground" />
-                      {invitation.email}
-                    </div>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Roluri: {invitation.role_names.join(", ") || "Fără roluri"}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                    <Badge variant={invitationBadge(invitation).variant}>{invitationBadge(invitation).label}</Badge>
-                    <span>Creată: {formatDate(invitation.created_at)}</span>
-                    <span>Expiră: {formatDate(invitation.expires_at)}</span>
-                    {can("users.invite") && isInvitationOpen(invitation) ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={cancellingInvitationId === invitation.id}
-                        onClick={() => void handleCancelInvitation(invitation)}
-                      >
-                        <XIcon className="h-4 w-4" />
-                        {cancellingInvitationId === invitation.id ? "Se anulează..." : "Anulează"}
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              ))
-            )}
+        <TabsContent value="users" className="mt-4">
+          {isLoading ? (
+            <Card>
+              <CardContent className="p-10 text-center text-muted-foreground">Se încarcă utilizatorii...</CardContent>
+            </Card>
+          ) : (
+            <DataTable
+              data={users}
+              columns={userColumns}
+              keyExtractor={(user) => String(user.id)}
+              searchPlaceholder="Caută după nume, email sau rol..."
+              selectedKeys={selectedUserKeys}
+              onSelectedKeysChange={setSelectedUserKeys}
+              isRowSelectable={isUserSelectable}
+              actions={
+                canBulkDelete && selectedUsers.length > 0 ? (
+                  <>
+                    <Button variant="outline" size="sm" onClick={() => setSelectedUserKeys(new Set())} disabled={isBulkDeleting}>
+                      Deselectează
+                    </Button>
+                    <Button variant="destructive" size="sm" onClick={() => openDelete(selectedUsers)} disabled={isBulkDeleting}>
+                      <TrashIcon className="h-4 w-4" />
+                      Șterge selectații ({selectedUsers.length})
+                    </Button>
+                  </>
+                ) : null
+              }
+            />
+          )}
+        </TabsContent>
+
+        <TabsContent value="invitations" className="mt-4 space-y-3">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrează invitațiile după stare">
+            {([
+              ["all", "Toate"],
+              ["open", INVITATION_STATES.open.label],
+              ["expired", "Expirate"],
+              ["accepted", "Acceptate"],
+              ["cancelled", "Anulate"],
+            ] as Array<[InvitationState | "all", string]>).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={invitationFilter === value}
+                onClick={() => setInvitationFilter(value)}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-sm font-medium transition",
+                  invitationFilter === value ? "border-foreground bg-foreground text-background" : "border-border bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                )}
+              >
+                {label}
+                <span className="tabular-nums opacity-70">{invitationCounts[value]}</span>
+              </button>
+            ))}
           </div>
-        </CardContent>
-      </Card>
+          {isLoading ? (
+            <Card>
+              <CardContent className="p-10 text-center text-muted-foreground">Se încarcă invitațiile...</CardContent>
+            </Card>
+          ) : invitations.length === 0 ? (
+            <Card>
+              <CardContent className="flex flex-col items-center gap-3 p-10 text-center text-sm text-muted-foreground">
+                <MailIcon className="h-6 w-6" />
+                Nu există invitații încă.
+                {canInvite ? (
+                  <Button size="sm" onClick={() => setIsInviteModalOpen(true)}>
+                    <PlusIcon className="h-4 w-4" />
+                    Invită utilizator
+                  </Button>
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : (
+            <DataTable
+              data={visibleInvitations}
+              columns={invitationColumns}
+              keyExtractor={(invitation) => String(invitation.id)}
+              searchPlaceholder="Caută după email, nume sau rol..."
+              selectedKeys={selectedInvitationKeys}
+              onSelectedKeysChange={setSelectedInvitationKeys}
+              isRowSelectable={isInvitationSelectable}
+              actions={
+                canInvite && selectedInvitations.length > 0 ? (
+                  <>
+                    <Button variant="outline" size="sm" onClick={() => setSelectedInvitationKeys(new Set())} disabled={isBulkCancelling}>
+                      Deselectează
+                    </Button>
+                    <Button variant="destructive" size="sm" onClick={() => openBulkCancel(selectedInvitations)} disabled={isBulkCancelling}>
+                      <XIcon className="h-4 w-4" />
+                      Anulează selectate ({selectedInvitations.length})
+                    </Button>
+                  </>
+                ) : null
+              }
+            />
+          )}
+        </TabsContent>
+      </Tabs>
+
+      <Modal
+        isOpen={cancelTargets !== null}
+        onClose={() => {
+          if (!isBulkCancelling) setCancelTargets(null);
+        }}
+        title={cancelCount === 1 ? "Anulezi invitația?" : `Anulezi ${pluralInvitatii(cancelCount)}?`}
+        footer={
+          <>
+            <Button className="w-full sm:w-auto" variant="outline" onClick={() => setCancelTargets(null)} disabled={isBulkCancelling}>
+              Renunță
+            </Button>
+            <Button className="w-full sm:w-auto" variant="destructive" onClick={() => void handleBulkCancel()} disabled={isBulkCancelling}>
+              {isBulkCancelling ? "Se anulează..." : cancelCount === 1 ? "Anulează invitația" : `Anulează ${pluralInvitatii(cancelCount)}`}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm">
+          <p className="text-muted-foreground">
+            Linkurile din email nu vor mai funcționa. Persoanele pot fi invitate din nou oricând.
+          </p>
+          <ul className="max-h-56 space-y-1 overflow-y-auto rounded-md border bg-muted/40 p-3">
+            {(cancelTargets ?? []).map((invitation) => (
+              <li key={invitation.id} className="flex items-center justify-between gap-3">
+                <span className="break-all">{invitation.email}</span>
+                <Badge variant={invitationBadge(invitation).variant}>{invitationBadge(invitation).label}</Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Modal>
 
       <Modal
         isOpen={deleteTargets !== null}

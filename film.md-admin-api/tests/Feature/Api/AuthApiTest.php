@@ -292,6 +292,31 @@ class AuthApiTest extends TestCase
         $this->assertDatabaseMissing('users', ['email' => 'cancel-me@example.com']);
     }
 
+    public function test_admin_can_cancel_several_invitations_at_once_and_accepted_ones_are_skipped(): void
+    {
+        $admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();
+        [, $plainToken] = PersonalAccessToken::issue($admin, 'test-admin');
+        $make = fn (string $email, string $status, string $expires) => \App\Models\Invitation::query()->create([
+            'email' => $email, 'token_hash' => hash('sha256', $email), 'role_ids' => [], 'status' => $status,
+            'invited_by' => $admin->id, 'expires_at' => now()->modify($expires), 'accepted_at' => $status === 'accepted' ? now() : null,
+        ]);
+        $pending = $make('pending@example.com', 'pending', '+1 day');
+        $expired = $make('expired@example.com', 'pending', '-1 day');
+        $accepted = $make('accepted@example.com', 'accepted', '+1 day');
+        $cancelled = $make('cancelled@example.com', 'cancelled', '+1 day');
+
+        $this->postJson('/api/v1/admin/invitations/bulk-cancel', ['ids' => [$pending->id, $expired->id, $accepted->id, $cancelled->id, 999999]], ['Authorization' => 'Bearer '.$plainToken])
+            ->assertOk()
+            ->assertJsonPath('cancelled_ids', [$pending->id, $expired->id, $cancelled->id])
+            ->assertJsonPath('skipped.0.reason', 'accepted')
+            ->assertJsonPath('skipped.1.reason', 'not_found')
+            ->assertJsonPath('invitations.0.status', 'cancelled');
+
+        $this->assertSame('cancelled', $pending->fresh()->status);
+        $this->assertSame('cancelled', $expired->fresh()->status);
+        $this->assertSame('accepted', $accepted->fresh()->status);
+    }
+
     public function test_an_accepted_invitation_cannot_be_cancelled(): void
     {
         $admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();

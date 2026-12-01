@@ -685,6 +685,15 @@ export const adminApi = {
     return request<{ invitation: AdminInvitation }>("POST", `/admin/invitations/${invitationId}/cancel`);
   },
 
+  /** Cancels up to BULK_DELETE_USERS_LIMIT invitations; accepted ones come back in `skipped`. */
+  bulkCancelInvitations(ids: number[]) {
+    return request<{
+      cancelled_ids: number[];
+      skipped: Array<{ id: number; email: string | null; reason: "accepted" | "not_found" }>;
+      invitations: AdminInvitation[];
+    }>("POST", "/admin/invitations/bulk-cancel", { data: { ids } });
+  },
+
   deleteUser(userId: number, reason?: string) {
     return request<void>("DELETE", `/admin/users/${userId}`, { data: reason ? { reason } : {} });
   },

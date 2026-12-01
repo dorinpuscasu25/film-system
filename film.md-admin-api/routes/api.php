@@ -324,6 +324,7 @@ Route::prefix('v1')->group(function (): void {
 
             Route::get('users', [UserController::class, 'index'])->middleware('permission:users.view');
             Route::post('users/invite', [UserController::class, 'invite'])->middleware('permission:users.invite');
+            Route::post('invitations/bulk-cancel', [UserController::class, 'bulkCancelInvitations'])->middleware(['permission:users.invite', 'throttle:20,1']);
             Route::post('invitations/{invitation}/cancel', [UserController::class, 'cancelInvitation'])->middleware('permission:users.invite');
             Route::patch('users/{user}/verify-email', [UserController::class, 'verifyEmail'])->middleware('permission:users.edit');
             Route::patch('users/{user}/wallet', [UserController::class, 'adjustWallet'])->middleware('permission:users.edit');

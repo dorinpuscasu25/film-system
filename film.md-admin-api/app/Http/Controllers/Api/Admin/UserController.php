@@ -188,6 +188,52 @@ class UserController extends ApiController
         ]);
     }
 
+    /**
+     * Cancels several invitations at once. Pending and expired ones are cancelled (their links stop
+     * working); accepted ones are skipped with a reason, already cancelled ones are left as they are.
+     */
+    public function bulkCancelInvitations(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:'.self::BULK_DELETE_LIMIT],
+            'ids.*' => ['required', 'integer', 'min:1'],
+        ]);
+        $ids = collect($validated['ids'])->map(fn (mixed $id): int => (int) $id)->unique()->values();
+
+        $result = DB::transaction(function () use ($ids, $request): array {
+            $invitations = Invitation::query()->whereKey($ids->all())->lockForUpdate()->get()->keyBy('id');
+            $cancelled = [];
+            $skipped = [];
+            foreach ($ids as $id) {
+                $invitation = $invitations->get($id);
+                if ($invitation === null) {
+                    $skipped[] = ['id' => $id, 'email' => null, 'reason' => 'not_found'];
+
+                    continue;
+                }
+                if ($invitation->status === 'accepted') {
+                    $skipped[] = ['id' => $id, 'email' => $invitation->email, 'reason' => 'accepted'];
+
+                    continue;
+                }
+                if ($invitation->status !== 'cancelled') {
+                    $invitation->forceFill(['status' => 'cancelled'])->save();
+                    $this->auditLog->record('user.invitation_cancelled', 'invitation', $invitation->id, ['email' => $invitation->email, 'bulk' => true], $request->user(), $request);
+                }
+                $cancelled[] = $invitation->id;
+            }
+
+            return ['cancelled' => $cancelled, 'skipped' => $skipped];
+        });
+
+        return response()->json([
+            'cancelled_ids' => $result['cancelled'],
+            'skipped' => $result['skipped'],
+            'invitations' => Invitation::query()->whereKey($result['cancelled'])->get()
+                ->map(fn (Invitation $invitation) => $this->invitationData($invitation))->values(),
+        ]);
+    }
+
     public function update(Request $request, User $user): JsonResponse
     {
         $validated = $request->validate([
