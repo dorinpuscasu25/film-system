@@ -398,8 +398,7 @@ export function ContentCreators() {
           </>
         }
       >
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="space-y-6">
+        <div className="space-y-6">
             {formError ? (
               <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{formError}</p>
             ) : null}
@@ -431,6 +430,18 @@ export function ContentCreators() {
               <Field label={t("creators.form.legal_address")} error={fieldError("legal_address")} className="md:col-span-2">
                 <Input value={form.legal_address} onChange={(event) => set("legal_address", event.target.value)} placeholder="str. Ștefan cel Mare 1, MD-2001, Chișinău" />
               </Field>
+            </Section>
+
+            <Section title={t("creators.form.content_ids")}>
+              <div className="md:col-span-2">
+                <ContentMultiSelect
+                  items={contentOptions}
+                  selectedIds={form.content_ids}
+                  onChange={(content_ids) => set("content_ids", content_ids)}
+                  holderByContent={holderByContent}
+                  currentHolderId={editing?.id ?? null}
+                />
+              </div>
             </Section>
 
             <Section title="TVA">
@@ -489,9 +500,9 @@ export function ContentCreators() {
             </Section>
 
             <Section title="Contact">
-              <div className="space-y-2 md:col-span-2">
+              <div className="flex flex-col gap-2 md:col-span-2">
                 <Label>Persoana de contact</Label>
-                <div className="inline-flex flex-wrap rounded-md border p-0.5 text-sm" role="radiogroup" aria-label="Persoana de contact">
+                <div className="flex w-fit flex-wrap rounded-md border p-0.5 text-sm" role="radiogroup" aria-label="Persoana de contact">
                   {([["account", accountPerson ? `Utilizatorul contului (${accountPerson.label})` : "Utilizatorul contului"], ["other", "Altcineva"]] as const).map(([value, label]) => (
                     <button
                       key={value}
@@ -539,17 +550,6 @@ export function ContentCreators() {
                 <Switch checked={form.is_active} onCheckedChange={(checked) => set("is_active", checked)} />
               </label>
             </Section>
-          </div>
-
-          <Field label={t("creators.form.content_ids")}>
-            <ContentMultiSelect
-              items={contentOptions}
-              selectedIds={form.content_ids}
-              onChange={(content_ids) => set("content_ids", content_ids)}
-              holderByContent={holderByContent}
-              currentHolderId={editing?.id ?? null}
-            />
-          </Field>
         </div>
       </Modal>
 
