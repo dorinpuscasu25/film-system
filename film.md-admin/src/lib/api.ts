@@ -45,6 +45,7 @@ import {
   PaymentTopUpsResponse,
   PlaybackOpsResponse,
   RightsHolder,
+  HolderAccessResult,
   TaxonomyIndexResponse,
   TaxonomyPayload,
   ManualRefundPayload,
@@ -1083,7 +1084,21 @@ export const adminApi = {
     return request<{ items: RightsHolder[] }>("GET", "/admin/content-creators");
   },
   createContentCreator(payload: Record<string, unknown>) {
-    return request<{ creator: unknown }>("POST", "/admin/content-creators", { data: payload });
+    return request<{ creator: unknown } & HolderAccessResult>("POST", "/admin/content-creators", { data: payload });
+  },
+  /** Creates the titular's account: emailed invitation, or a direct link if the email already has an account. */
+  inviteHolderAccess(id: number, payload: { email?: string | null; name?: string | null } = {}) {
+    return request<HolderAccessResult>("POST", `/admin/content-creators/${id}/access/invite`, { data: payload });
+  },
+  resendHolderAccess(id: number) {
+    return request<HolderAccessResult>("POST", `/admin/content-creators/${id}/access/resend`);
+  },
+  linkHolderAccess(id: number, userId: number) {
+    return request<HolderAccessResult>("POST", `/admin/content-creators/${id}/access/link`, { data: { user_id: userId } });
+  },
+  /** Unlinks the account (kept) and cancels a pending invitation. */
+  unlinkHolderAccess(id: number) {
+    return request<HolderAccessResult>("DELETE", `/admin/content-creators/${id}/access`);
   },
   updateContentCreator(id: number, payload: Record<string, unknown>) {
     return request<{ creator: unknown }>("PATCH", `/admin/content-creators/${id}`, { data: payload });

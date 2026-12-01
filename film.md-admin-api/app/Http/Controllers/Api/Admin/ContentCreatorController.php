@@ -8,8 +8,10 @@ use App\Http\Controllers\Api\ApiController;
 use App\Models\Content;
 use App\Models\ContentCreator;
 use App\Models\CreatorMonthlyStatement;
+use App\Models\Invitation;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\HolderAccessService;
 use App\Services\RightsHolderService;
 use App\Support\FiscalStatus;
 use Illuminate\Http\JsonResponse;
@@ -28,6 +30,7 @@ class ContentCreatorController extends ApiController
     public function __construct(
         protected AuditLogService $auditLog,
         protected RightsHolderService $rightsHolders,
+        protected HolderAccessService $access,
     ) {}
 
     /** Fields the admin edits directly, in the order the form shows them. */
@@ -46,9 +49,12 @@ class ContentCreatorController extends ApiController
     public function index(): JsonResponse
     {
         $creators = ContentCreator::query()
-            ->with(['user:id,name,email', 'contents:id,original_title'])
+            ->with(['user:id,name,email,status,last_seen_at', 'contents:id,original_title'])
             ->orderBy('name')
             ->get();
+        // The latest pending invitation of every titular without an account, in one query.
+        $pending = Invitation::query()->whereIn('content_creator_id', $creators->whereNull('user_id')->pluck('id'))
+            ->where('status', 'pending')->orderBy('id')->get()->keyBy('content_creator_id');
 
         return response()->json([
             'items' => $creators->map(fn (ContentCreator $c) => [
@@ -59,6 +65,7 @@ class ContentCreatorController extends ApiController
                     'name' => $c->user->name,
                     'email' => $c->user->email,
                 ] : null,
+                'access' => $this->access->accessData($c, $c->user_id === null ? $pending->get($c->id) : null),
                 'content_count' => $c->contents->count(),
                 'contents' => $c->contents->map(fn (Content $ct) => [
                     'id' => $ct->id,
@@ -82,13 +89,25 @@ class ContentCreatorController extends ApiController
                 $creator->assignTitles($payload['content_ids']);
             }
             $this->rightsHolders->syncFiscalProfile($creator, $request->user()?->id);
+            if (! empty($payload['user_id'])) {
+                $this->access->link($creator, User::query()->findOrFail($payload['user_id']), $request->user());
+            }
 
             return $creator;
         });
 
         $this->auditLog->record('content_creator.created', 'content_creator', $creator->id, [], $request->user(), $request);
+        // "Creează cont și trimite invitație": after the titular exists, so the invitation points to it.
+        $access = null;
+        if (($payload['access_mode'] ?? null) === 'invite' && empty($payload['user_id'])) {
+            $access = $this->access->invite($creator, (string) ($payload['access_email'] ?? $creator->email), $creator->contact_person ?: $creator->name, $request->user());
+        }
 
-        return response()->json(['creator' => $creator->fresh(['contents', 'user'])], Response::HTTP_CREATED);
+        return response()->json([
+            'creator' => $creator->fresh(['contents', 'user']),
+            'access' => $this->access->accessData($creator->fresh()),
+            'access_result' => $access ? ['mode' => $access['mode'], 'accept_url' => $access['accept_url']] : null,
+        ], Response::HTTP_CREATED);
     }
 
     public function update(Request $request, ContentCreator $creator): JsonResponse
@@ -96,7 +115,6 @@ class ContentCreatorController extends ApiController
         $payload = $this->validatePayload($request);
         DB::transaction(function () use ($payload, $creator, $request): void {
             $creator->fill([
-                'user_id' => array_key_exists('user_id', $payload) ? $payload['user_id'] : $creator->user_id,
                 ...$this->holderAttributes($payload, $creator),
                 'platform_fee_percent' => $payload['platform_fee_percent'] ?? $creator->platform_fee_percent,
                 'is_active' => $payload['is_active'] ?? $creator->is_active,
@@ -105,6 +123,12 @@ class ContentCreatorController extends ApiController
                 $creator->assignTitles($payload['content_ids'] ?? []);
             }
             $this->rightsHolders->syncFiscalProfile($creator, $request->user()?->id);
+            // The account is managed from the "Cont de acces" card; an explicit user_id is still honoured.
+            if (array_key_exists('user_id', $payload) && (int) ($payload['user_id'] ?? 0) !== (int) $creator->user_id) {
+                $payload['user_id']
+                    ? $this->access->link($creator, User::query()->findOrFail($payload['user_id']), $request->user())
+                    : $this->access->unlink($creator, $request->user());
+            }
         });
 
         $this->auditLog->record('content_creator.updated', 'content_creator', $creator->id, [], $request->user(), $request);
@@ -119,6 +143,48 @@ class ContentCreatorController extends ApiController
         $this->auditLog->record('content_creator.deleted', 'content_creator', $id, [], $request->user(), $request);
 
         return response()->json([], Response::HTTP_NO_CONTENT);
+    }
+
+    /** Creates the titular's account: an emailed invitation, or a direct link when the email already has an account. */
+    public function inviteAccess(Request $request, ContentCreator $creator): JsonResponse
+    {
+        $payload = $request->validate(['email' => ['nullable', 'email', 'max:255'], 'name' => ['nullable', 'string', 'max:255']]);
+        $email = $payload['email'] ?? $creator->email;
+        if (! $email) {
+            return response()->json(['message' => 'Completează emailul titularului.', 'errors' => ['email' => ['Completează emailul titularului.']]], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $result = $this->access->invite($creator, $email, $payload['name'] ?? ($creator->contact_person ?: $creator->name), $request->user());
+
+        return $this->accessResponse($creator, $result);
+    }
+
+    public function resendAccess(Request $request, ContentCreator $creator): JsonResponse
+    {
+        return $this->accessResponse($creator, $this->access->resend($creator, $request->user()));
+    }
+
+    public function linkAccess(Request $request, ContentCreator $creator): JsonResponse
+    {
+        $payload = $request->validate(['user_id' => ['required', 'integer', 'exists:users,id']]);
+        $this->access->link($creator, User::query()->findOrFail($payload['user_id']), $request->user());
+
+        return $this->accessResponse($creator, ['mode' => 'linked', 'accept_url' => null]);
+    }
+
+    /** Unlinks the account (it is not deleted) and cancels a pending invitation. */
+    public function unlinkAccess(Request $request, ContentCreator $creator): JsonResponse
+    {
+        $this->access->unlink($creator, $request->user());
+
+        return $this->accessResponse($creator, ['mode' => 'unlinked', 'accept_url' => null]);
+    }
+
+    private function accessResponse(ContentCreator $creator, array $result): JsonResponse
+    {
+        return response()->json([
+            'access' => $this->access->accessData($creator->fresh()),
+            'access_result' => ['mode' => $result['mode'], 'accept_url' => $result['accept_url'] ?? null],
+        ]);
     }
 
     public function statements(ContentCreator $creator): JsonResponse
@@ -196,6 +262,9 @@ class ContentCreatorController extends ApiController
     {
         return $request->validate([
             'user_id' => ['nullable', 'integer', 'exists:users,id'],
+            // On create: invite = account + emailed invitation, user = link user_id, none = no login.
+            'access_mode' => ['sometimes', 'nullable', Rule::in(['invite', 'user', 'none'])],
+            'access_email' => ['nullable', 'email', 'max:255', 'required_if:access_mode,invite'],
             'name' => ['required', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
             'company_name' => ['nullable', 'string', 'max:255'],

@@ -6,12 +6,17 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['email', 'name', 'token_hash', 'role_ids', 'assigned_content_ids', 'status', 'invited_by', 'expires_at', 'accepted_at'])]
+#[Fillable(['email', 'name', 'token_hash', 'role_ids', 'assigned_content_ids', 'status', 'invited_by', 'content_creator_id', 'expires_at', 'accepted_at'])]
 class Invitation extends Model
 {
     public function inviter(): BelongsTo
     {
         return $this->belongsTo(User::class, 'invited_by');
+    }
+
+    public function contentCreator(): BelongsTo
+    {
+        return $this->belongsTo(ContentCreator::class);
     }
 
     public static function findValidToken(string $plainToken): ?self

@@ -32,6 +32,9 @@ export interface BulkDeleteUsersResult {
 
 export interface AdminUser {
   id: number;
+  holders?: HolderRef[];
+  phone?: string | null;
+  billing_address?: { full_name?: string | null; city?: string | null; postal_code?: string | null; address_line1?: string | null; address_line2?: string | null } | null;
   name: string;
   email: string;
   email_verified_at: string | null;
@@ -61,6 +64,7 @@ export interface AdminUser {
 
 export interface AdminInvitation {
   id: number;
+  content_creator?: HolderRef | null;
   email: string;
   name: string | null;
   status: "pending" | "accepted" | "expired" | "cancelled";
@@ -1340,8 +1344,27 @@ export interface RightsHolder {
   platform_fee_percent: number;
   is_active: boolean;
   user: { id: number; name: string; email: string } | null;
+  /** The titular's login account: linked user, or the pending invitation. */
+  access?: HolderAccess;
   content_count: number;
   contents: Array<{ id: number; title: string }>;
+}
+
+export interface HolderAccess {
+  user: { id: number; name: string; email: string; status: string; last_seen_at: string | null } | null;
+  invitation: { id: number; email: string; created_at: string | null; expires_at: string | null; is_expired: boolean } | null;
+}
+
+export interface HolderAccessResult {
+  access: HolderAccess;
+  access_result: { mode: "invited" | "linked" | "unlinked"; accept_url: string | null } | null;
+}
+
+/** A titular an account logs in for, or an invitation was sent for. */
+export interface HolderRef {
+  id: number;
+  code: string | null;
+  name: string;
 }
 
 export interface AdminOffer {

@@ -283,6 +283,10 @@ Route::prefix('v1')->group(function (): void {
             Route::post('content-creators', [ContentCreatorController::class, 'store'])->middleware('permission:users.invite');
             Route::patch('content-creators/{creator}', [ContentCreatorController::class, 'update'])->middleware('permission:users.edit');
             Route::delete('content-creators/{creator}', [ContentCreatorController::class, 'destroy'])->middleware('permission:users.edit');
+            Route::post('content-creators/{creator}/access/invite', [ContentCreatorController::class, 'inviteAccess'])->middleware(['permission:users.invite', 'throttle:20,1']);
+            Route::post('content-creators/{creator}/access/resend', [ContentCreatorController::class, 'resendAccess'])->middleware(['permission:users.invite', 'throttle:20,1']);
+            Route::post('content-creators/{creator}/access/link', [ContentCreatorController::class, 'linkAccess'])->middleware('permission:users.edit');
+            Route::delete('content-creators/{creator}/access', [ContentCreatorController::class, 'unlinkAccess'])->middleware('permission:users.edit');
             Route::get('content-creators/{creator}/statements', [ContentCreatorController::class, 'statements'])->middleware('permission:commerce.view_billing');
 
             // Per-campaign stats (caiet §3 enhanced)

@@ -8,6 +8,7 @@ use App\Models\PersonalAccessToken;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\AccountProfileService;
+use App\Services\HolderAccessService;
 use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -94,12 +95,9 @@ class InvitationController extends ApiController
             $user->roles()->syncWithoutDetaching($roleIds);
             $user->syncAssignedContentIds($invitation->assigned_content_ids ?? []);
 
-            // A titular invited from the reporting "onboard holder" flow has a ContentCreator
-            // row waiting for this exact email, created before the person had an account.
-            \App\Models\ContentCreator::query()
-                ->whereNull('user_id')
-                ->whereRaw('LOWER(email) = ?', [strtolower($invitation->email)])
-                ->update(['user_id' => $user->id]);
+            // An invitation sent for a titular links the new account to it (by the titular it was
+            // sent for; older invitations by a titular waiting for this email).
+            app(HolderAccessService::class)->linkAcceptedInvitation($invitation, $user);
 
             $invitation->forceFill([
                 'status' => 'accepted',

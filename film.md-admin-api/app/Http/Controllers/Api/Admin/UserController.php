@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\ApiController;
 use App\Mail\UserInvitationMail;
 use App\Models\Content;
 use App\Models\EmailVerificationCode;
+use App\Models\ContentCreator;
 use App\Models\Invitation;
 use App\Models\Role;
 use App\Models\User;
@@ -58,9 +59,13 @@ class UserController extends ApiController
             ->get();
 
         $invitations = Invitation::query()
+            ->with('contentCreator:id,code,name')
             ->latest()
-            ->limit(25)
+            ->limit(500)
             ->get();
+        // The titular(s) each account logs in for (producer portal).
+        $holders = ContentCreator::query()->whereIn('user_id', $users->pluck('id'))->get(['id', 'code', 'name', 'user_id'])->groupBy('user_id');
+        $holderData = fn (ContentCreator $holder): array => ['id' => $holder->id, 'code' => $holder->code, 'name' => $holder->name];
 
         $invitationRoles = Role::query()
             ->whereIn('id', $invitations->flatMap(fn (Invitation $invitation) => $invitation->role_ids ?? [])->unique())
@@ -68,13 +73,19 @@ class UserController extends ApiController
             ->keyBy('id');
 
         return response()->json([
-            'users' => $users->map(fn (User $user) => $this->userData($user)),
-            'invitations' => $invitations->map(function (Invitation $invitation) use ($invitationRoles): array {
+            'users' => $users->map(fn (User $user) => [
+                ...$this->userData($user),
+                'holders' => ($holders->get($user->id) ?? collect())->map($holderData)->values(),
+            ]),
+            'invitations' => $invitations->map(function (Invitation $invitation) use ($invitationRoles, $holderData): array {
                 $roles = collect($invitation->role_ids ?? [])
                     ->map(fn (mixed $roleId) => $invitationRoles->get((int) $roleId))
                     ->filter();
 
-                return $this->invitationData($invitation, $roles);
+                return [
+                    ...$this->invitationData($invitation, $roles),
+                    'content_creator' => $invitation->contentCreator ? $holderData($invitation->contentCreator) : null,
+                ];
             }),
             'content_options' => Content::query()
                 ->orderBy('original_title')

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { BadgeCheckIcon, EditIcon, MailIcon, PlusIcon, TrashIcon, UsersIcon, WalletIcon, XIcon } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { DataTable } from "../components/shared/DataTable";
 import { Badge } from "../components/shared/Badge";
 import { Modal } from "../components/shared/Modal";
@@ -252,6 +252,11 @@ export function Users() {
           <div className="min-w-0">
             <div className="truncate font-medium">{invitation.email}</div>
             {invitation.name ? <div className="truncate text-xs text-muted-foreground">{invitation.name}</div> : null}
+            {invitation.content_creator ? (
+              <div className="mt-0.5 truncate text-[11px] font-medium text-violet-700">
+                pentru titularul {invitation.content_creator.code ?? `#${invitation.content_creator.id}`} · {invitation.content_creator.name}
+              </div>
+            ) : null}
           </div>
         </div>
       ),
@@ -343,6 +348,15 @@ export function Users() {
             <div className={`mt-1 text-xs ${user.email_verified_at ? "text-emerald-700" : "text-amber-700"}`}>
               {user.email_verified_at ? "Email confirmat" : "Email neconfirmat"}
             </div>
+            {(user.holders ?? []).length > 0 ? (
+              <Link to="/creators" className="mt-1 inline-flex flex-wrap gap-1" title="Contul titularului (portal producător)">
+                {(user.holders ?? []).map((holder) => (
+                  <span key={holder.id} className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-800">
+                    Titular {holder.code ?? `#${holder.id}`} · {holder.name}
+                  </span>
+                ))}
+              </Link>
+            ) : null}
           </div>
         </div>
       ),
@@ -373,7 +387,7 @@ export function Users() {
             ))
           ) : (
             <span className="text-xs text-muted-foreground">
-              {user.content_scope_assigned ? "Niciun film atribuit" : "Toate filmele"}
+              {(user.holders ?? []).length > 0 ? "Filmele titularului" : user.content_scope_assigned ? "Niciun film atribuit" : "Toate filmele"}
             </span>
           )}
           {user.assigned_contents.length > 4 ? (

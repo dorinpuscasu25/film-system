@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckIcon, ChevronsUpDownIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronsUpDownIcon, ClockIcon, LinkIcon, MailIcon, PlusIcon, SearchIcon, SendIcon, UnlinkIcon, UserCheckIcon, UserXIcon, XIcon } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Badge } from "../components/shared/Badge";
 import { Modal } from "../components/shared/Modal";
 import { Button } from "../components/ui/button";
@@ -10,11 +11,16 @@ import { Label } from "../components/ui/label";
 import { Switch } from "../components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { adminApi, type ApiRequestError } from "../lib/api";
-import type { AdminContent, AdminUser, RightsHolder } from "../types";
+import type { AdminContent, AdminUser, HolderAccess, HolderAccessResult, RightsHolder } from "../types";
 import { FiscalStatusFields, VAT_STATUS_LABELS, fiscalStatusPayload, type VatStatus } from "../components/FiscalStatusFields";
+
+/** How a new titular logs in: invited (account created on acceptance), an existing account, or none. */
+type AccessMode = "invite" | "user" | "none";
 
 type HolderForm = {
   user_id: string | number;
+  access_mode: AccessMode;
+  access_email: string;
   name: string;
   email: string;
   company_name: string;
@@ -38,6 +44,8 @@ type HolderForm = {
 
 const EMPTY_FORM: HolderForm = {
   user_id: "",
+  access_mode: "invite",
+  access_email: "",
   name: "",
   email: "",
   company_name: "",
@@ -78,6 +86,8 @@ export function ContentCreators() {
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [form, setForm] = useState<HolderForm>(EMPTY_FORM);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [contactSource, setContactSource] = useState<"account" | "other">("other");
 
   async function load() {
     setLoading(true);
@@ -102,6 +112,9 @@ export function ContentCreators() {
   function openForm(next: HolderForm, holder: RightsHolder | null) {
     setEditing(holder);
     setForm(next);
+    // Already the account's person? Then the contact follows the account.
+    const linkedEmail = (holder?.access?.user ?? holder?.user)?.email?.toLowerCase();
+    setContactSource(linkedEmail && next.email.trim().toLowerCase() === linkedEmail ? "account" : "other");
     setErrors({});
     setFormError(null);
     setShowForm(true);
@@ -115,6 +128,8 @@ export function ContentCreators() {
     openForm(
       {
         user_id: holder.user?.id ?? "",
+        access_mode: holder.user ? "user" : "none",
+        access_email: holder.email ?? "",
         name: holder.name,
         email: holder.email ?? "",
         company_name: holder.company_name ?? "",
@@ -143,8 +158,16 @@ export function ContentCreators() {
     setIsSubmitting(true);
     setErrors({});
     setFormError(null);
+    // On create the account is chosen in "Cont de acces"; on edit it is managed by the access card.
+    const accessPayload: Record<string, unknown> = editing
+      ? {}
+      : {
+          access_mode: form.access_mode,
+          access_email: form.access_mode === "invite" ? form.access_email.trim() || form.email.trim() || null : null,
+          user_id: form.access_mode === "user" && form.user_id ? Number(form.user_id) : null,
+        };
     const payload: Record<string, unknown> = {
-      user_id: form.user_id ? Number(form.user_id) : null,
+      ...accessPayload,
       name: form.name,
       email: form.email || null,
       company_name: form.company_name || null,
@@ -166,8 +189,13 @@ export function ContentCreators() {
     };
 
     try {
-      if (editing) await adminApi.updateContentCreator(editing.id, payload);
-      else await adminApi.createContentCreator(payload);
+      if (editing) {
+        await adminApi.updateContentCreator(editing.id, payload);
+        setNotice(`Titularul ${form.name} a fost salvat.`);
+      } else {
+        const response = await adminApi.createContentCreator(payload);
+        setNotice(accessNotice(form.name, response));
+      }
       setShowForm(false);
       await load();
     } catch (error) {
@@ -177,6 +205,15 @@ export function ContentCreators() {
     } finally {
       setIsSubmitting(false);
     }
+  }
+
+  /** An access action from the card (invite, resend, link, unlink) updates the row in place. */
+  function applyAccess(holderId: number, result: HolderAccessResult, message: string) {
+    const user = result.access.user ? { id: result.access.user.id, name: result.access.user.name, email: result.access.user.email } : null;
+    setItems((current) => current.map((item) => (item.id === holderId ? { ...item, access: result.access, user } : item)));
+    setEditing((current) => (current && current.id === holderId ? { ...current, access: result.access, user } : current));
+    setNotice(message);
+    if (result.access_result?.mode === "linked") void adminApi.getUsers().then((response) => setUserOptions(response.users));
   }
 
   async function remove(id: number) {
@@ -210,6 +247,43 @@ export function ContentCreators() {
   }, [items]);
 
   const set = <K extends keyof HolderForm>(key: K, value: HolderForm[K]) => setForm((current) => ({ ...current, [key]: value }));
+
+  /**
+   * The person behind the titular's account, to use as contact: the linked user (edit), the user
+   * picked or the invited email (create).
+   */
+  const accountPerson = useMemo(() => {
+    const byId = (id: number | null | undefined) => (id ? userOptions.find((user) => user.id === id) ?? null : null);
+    if (editing) {
+      const linked = editing.access?.user ?? editing.user;
+      if (!linked) return null;
+      const full = byId(linked.id);
+      return { label: linked.email, name: linked.name, email: linked.email, phone: full?.phone ?? null, user: full };
+    }
+    if (form.access_mode === "user") {
+      const user = byId(form.user_id ? Number(form.user_id) : null);
+      return user ? { label: user.email, name: user.name, email: user.email, phone: user.phone ?? null, user } : null;
+    }
+    if (form.access_mode === "invite" && form.access_email.trim()) {
+      return { label: form.access_email.trim(), name: "", email: form.access_email.trim(), phone: null, user: null };
+    }
+    return null;
+  }, [editing, form.access_mode, form.access_email, form.user_id, userOptions]);
+
+  /** Fills the contact from the account: name, email, phone; the legal address only when empty. */
+  function fillContactFromAccount() {
+    if (!accountPerson) return;
+    const address = accountPerson.user?.billing_address;
+    const addressLine = address ? [address.address_line1, address.address_line2, address.postal_code, address.city].filter(Boolean).join(", ") : "";
+    setForm((current) => ({
+      ...current,
+      contact_person: accountPerson.name || address?.full_name || current.contact_person,
+      email: accountPerson.email || current.email,
+      phone: accountPerson.phone || current.phone,
+      legal_address: current.legal_address || addressLine,
+    }));
+    setContactSource("account");
+  }
   const fieldError = (key: string) => errors[key]?.[0];
 
   return (
@@ -225,6 +299,13 @@ export function ContentCreators() {
         </Button>
       </div>
 
+      {notice ? (
+        <div className="mb-4 flex items-start justify-between gap-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <p>{notice}</p>
+          <button type="button" className="text-xs underline" onClick={() => setNotice(null)}>Închide</button>
+        </div>
+      ) : null}
+
       {loading ? (
         <div>{t("common.loading")}</div>
       ) : (
@@ -238,6 +319,7 @@ export function ContentCreators() {
                   <TableHead>TVA</TableHead>
                   <TableHead>IBAN</TableHead>
                   <TableHead className="text-right">Filme</TableHead>
+                  <TableHead>Cont de acces</TableHead>
                   <TableHead>{t("common.status")}</TableHead>
                   <TableHead className="text-right">{t("common.actions")}</TableHead>
                 </TableRow>
@@ -261,6 +343,7 @@ export function ContentCreators() {
                       {holder.iban ? `•••• ${holder.iban.slice(-4)}` : "—"}
                     </TableCell>
                     <TableCell className="text-right">{holder.content_count}</TableCell>
+                    <TableCell><AccessSummary access={holder.access} /></TableCell>
                     <TableCell>
                       <Badge variant={holder.is_active ? "active" : "inactive"}>
                         {holder.is_active ? t("common.active") : t("common.inactive")}
@@ -288,7 +371,7 @@ export function ContentCreators() {
                 ))}
                 {items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={8} className="py-10 text-center text-sm text-muted-foreground">
                       Niciun titular încă.
                     </TableCell>
                   </TableRow>
@@ -378,7 +461,58 @@ export function ContentCreators() {
               </Field>
             </Section>
 
-            <Section title="Contact și acces">
+            <Section title="Cont de acces">
+              <div className="md:col-span-2">
+                {editing ? (
+                  <AccessCard holder={editing} users={availableUserOptions} defaultEmail={form.email} onUpdated={applyAccess} />
+                ) : (
+                  <AccessChoice
+                    mode={form.access_mode}
+                    email={form.access_email}
+                    fallbackEmail={form.email}
+                    users={availableUserOptions}
+                    userId={form.user_id ? Number(form.user_id) : null}
+                    errors={{ email: fieldError("access_email") ?? fieldError("email"), user: fieldError("user_id") }}
+                    onChange={(patch) => {
+                      // Picking an account fills an empty contact with its person (still editable).
+                      const picked = patch.user_id ? userOptions.find((user) => user.id === Number(patch.user_id)) : undefined;
+                      setForm((current) => {
+                        const next = { ...current, ...patch };
+                        if (!picked || current.contact_person.trim() || current.email.trim()) return next;
+                        return { ...next, contact_person: picked.name, email: picked.email, phone: current.phone || picked.phone || "" };
+                      });
+                      if (picked && !form.contact_person.trim() && !form.email.trim()) setContactSource("account");
+                    }}
+                  />
+                )}
+              </div>
+            </Section>
+
+            <Section title="Contact">
+              <div className="space-y-2 md:col-span-2">
+                <Label>Persoana de contact</Label>
+                <div className="inline-flex flex-wrap rounded-md border p-0.5 text-sm" role="radiogroup" aria-label="Persoana de contact">
+                  {([["account", accountPerson ? `Utilizatorul contului (${accountPerson.label})` : "Utilizatorul contului"], ["other", "Altcineva"]] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={contactSource === value}
+                      disabled={value === "account" && !accountPerson}
+                      title={value === "account" && !accountPerson ? "Alege întâi un cont în „Cont de acces”." : undefined}
+                      onClick={() => (value === "account" ? fillContactFromAccount() : setContactSource("other"))}
+                      className={`rounded px-3 py-1 disabled:cursor-not-allowed disabled:opacity-50 ${contactSource === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {contactSource === "account" && accountPerson
+                    ? "Datele de mai jos sunt precompletate din contul ales; le poți corecta."
+                    : "O persoană separată de contul de acces (ex. contabilul sau directorul)."}
+                </p>
+              </div>
               <Field label={t("creators.form.contact_person")} error={fieldError("contact_person")}>
                 <Input value={form.contact_person} onChange={(event) => set("contact_person", event.target.value)} />
               </Field>
@@ -387,20 +521,6 @@ export function ContentCreators() {
               </Field>
               <Field label={t("creators.form.email")} error={fieldError("email")}>
                 <Input type="email" value={form.email} onChange={(event) => set("email", event.target.value)} />
-              </Field>
-              <Field label={t("creators.form.user")} error={fieldError("user_id")}>
-                <UserSelect
-                  users={availableUserOptions}
-                  selectedId={form.user_id ? Number(form.user_id) : null}
-                  onChange={(user) =>
-                    setForm((current) => ({
-                      ...current,
-                      user_id: user?.id ?? "",
-                      name: user && !current.name.trim() ? user.name : current.name,
-                      email: user && !current.email.trim() ? user.email : current.email,
-                    }))
-                  }
-                />
               </Field>
               <Field label={t("creators.form.platform_fee_percent")} error={fieldError("platform_fee_percent")}>
                 <Input
@@ -468,6 +588,242 @@ export function ContentCreators() {
           </Table>
         )}
       </Modal>
+    </div>
+  );
+}
+
+const accessDate = new Intl.DateTimeFormat("ro-RO", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const fmtDate = (value: string | null | undefined) => (value ? accessDate.format(new Date(value)) : "—");
+
+function accessNotice(name: string, response: HolderAccessResult): string {
+  const mode = response.access_result?.mode;
+  if (mode === "invited") return `Titularul ${name} a fost creat. Invitația a plecat pe ${response.access.invitation?.email}; contul se creează și se leagă când o acceptă.`;
+  if (mode === "linked") return `Titularul ${name} a fost creat și legat de contul existent ${response.access.user?.email} (are acum rolul Producer).`;
+  return response.access.user ? `Titularul ${name} a fost creat și legat de ${response.access.user.email}.` : `Titularul ${name} a fost creat, fără cont de acces.`;
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  const apiError = error as ApiRequestError;
+  return Object.values(apiError?.errors ?? {})[0]?.[0] ?? apiError?.message ?? fallback;
+}
+
+/** The account state in the list: linked, invited (pending or expired) or none. */
+function AccessSummary({ access }: { access?: HolderAccess }) {
+  if (access?.user) {
+    return (
+      <div className="flex items-center gap-2 text-xs">
+        <UserCheckIcon className="h-4 w-4 shrink-0 text-emerald-600" />
+        <span className="truncate" title={access.user.email}>{access.user.email}</span>
+      </div>
+    );
+  }
+  if (access?.invitation) {
+    return (
+      <div className={`flex items-center gap-2 text-xs ${access.invitation.is_expired ? "text-destructive" : "text-amber-700"}`}>
+        <ClockIcon className="h-4 w-4 shrink-0" />
+        <span className="whitespace-nowrap">{access.invitation.is_expired ? "Invitație expirată" : "Invitație trimisă"}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <UserXIcon className="h-4 w-4 shrink-0" />
+      Fără cont
+    </div>
+  );
+}
+
+const ACCESS_OPTIONS: Array<{ value: AccessMode; title: string; description: string }> = [
+  { value: "invite", title: "Creează cont și trimite invitație", description: "Titularul primește un email, își alege parola și vede doar filmele și rapoartele lui." },
+  { value: "user", title: "Leagă de un utilizator existent", description: "Contul primește rolul Producer și acces la datele acestui titular." },
+  { value: "none", title: "Fără cont", description: "Doar evidență și rapoarte trimise de echipă; contul se poate crea oricând." },
+];
+
+/** "Cont de acces" when adding a titular. */
+function AccessChoice({
+  mode, email, fallbackEmail, users, userId, errors, onChange,
+}: {
+  mode: AccessMode;
+  email: string;
+  fallbackEmail: string;
+  users: AdminUser[];
+  userId: number | null;
+  errors: { email?: string; user?: string };
+  onChange: (patch: Partial<HolderForm>) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-2" role="radiogroup" aria-label="Cont de acces">
+        {ACCESS_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={mode === option.value}
+            onClick={() => onChange({ access_mode: option.value })}
+            className={`rounded-lg border p-3 text-left transition ${mode === option.value ? "border-foreground bg-muted/60 ring-1 ring-foreground" : "hover:border-foreground/40"}`}
+          >
+            <span className="flex items-center gap-2 text-sm font-medium">
+              <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${mode === option.value ? "border-foreground" : "border-input"}`}>
+                {mode === option.value ? <span className="h-2 w-2 rounded-full bg-foreground" /> : null}
+              </span>
+              {option.title}
+            </span>
+            <span className="mt-1 block text-xs text-muted-foreground">{option.description}</span>
+          </button>
+        ))}
+      </div>
+      {mode === "invite" ? (
+        <Field label="Emailul pe care se trimite invitația" error={errors.email} hint="Dacă există deja un cont cu acest email, titularul se leagă direct de el, fără invitație.">
+          <Input type="email" value={email} placeholder={fallbackEmail || "nume@companie.md"} onChange={(event) => onChange({ access_email: event.target.value })} />
+        </Field>
+      ) : null}
+      {mode === "user" ? (
+        <Field label="Utilizator" error={errors.user}>
+          <UserSelect users={users} selectedId={userId} onChange={(user) => onChange({ user_id: user?.id ?? "" })} />
+        </Field>
+      ) : null}
+    </div>
+  );
+}
+
+/** "Cont de acces" when editing: the current state and its actions, applied right away. */
+function AccessCard({
+  holder, users, defaultEmail, onUpdated,
+}: {
+  holder: RightsHolder;
+  users: AdminUser[];
+  defaultEmail: string;
+  onUpdated: (holderId: number, result: HolderAccessResult, message: string) => void;
+}) {
+  const access = holder.access ?? { user: null, invitation: null };
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [email, setEmail] = useState(defaultEmail);
+  const [linkUserId, setLinkUserId] = useState<number | null>(null);
+  const [mode, setMode] = useState<"invite" | "user">("invite");
+
+  async function run(key: string, action: () => Promise<HolderAccessResult>, message: (result: HolderAccessResult) => string, confirmText?: string) {
+    if (confirmText && !window.confirm(confirmText)) return;
+    setBusy(key);
+    setError(null);
+    try {
+      const result = await action();
+      onUpdated(holder.id, result, message(result));
+    } catch (actionError) {
+      setError(errorMessage(actionError, "Acțiunea nu a reușit."));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const invite = () => run("invite", () => adminApi.inviteHolderAccess(holder.id, { email: email.trim() || null }), (result) =>
+    result.access_result?.mode === "linked"
+      ? `${holder.name} a fost legat de contul existent ${result.access.user?.email}.`
+      : `Invitația pentru ${holder.name} a plecat pe ${result.access.invitation?.email}.`);
+
+  return (
+    <div className="space-y-3 rounded-lg border p-4">
+      {error ? <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
+
+      {access.user ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-md border bg-emerald-50 text-emerald-700">
+              <UserCheckIcon className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-medium">{access.user.name}</p>
+              <p className="text-xs text-muted-foreground">{access.user.email}</p>
+              <p className="text-xs text-muted-foreground">
+                {access.user.status === "active" ? "Activ" : access.user.status === "suspended" ? "Suspendat" : "Așteaptă confirmarea"}
+                {" · "}ultima activitate {fmtDate(access.user.last_seen_at)}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm">
+              <Link to="/users">Vezi în Utilizatori</Link>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy !== null}
+              onClick={() => void run("unlink", () => adminApi.unlinkHolderAccess(holder.id), () => `Contul ${access.user?.email} nu mai e legat de ${holder.name}. Contul nu a fost șters.`,
+                `Dezlegi contul ${access.user?.email} de ${holder.name}? Contul rămâne, dar nu mai vede filmele și rapoartele acestui titular.`)}
+            >
+              <UnlinkIcon className="h-4 w-4" />
+              {busy === "unlink" ? "Se dezleagă..." : "Dezleagă contul"}
+            </Button>
+          </div>
+        </div>
+      ) : access.invitation ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className={`flex h-10 w-10 items-center justify-center rounded-md border ${access.invitation.is_expired ? "bg-red-50 text-destructive" : "bg-amber-50 text-amber-700"}`}>
+              <MailIcon className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm font-medium">{access.invitation.is_expired ? "Invitația a expirat" : "Invitație trimisă, în așteptare"}</p>
+              <p className="text-xs text-muted-foreground">{access.invitation.email}</p>
+              <p className="text-xs text-muted-foreground">Trimisă {fmtDate(access.invitation.created_at)} · {access.invitation.is_expired ? "a expirat" : "expiră"} {fmtDate(access.invitation.expires_at)}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={busy !== null}
+              onClick={() => void run("resend", () => adminApi.resendHolderAccess(holder.id), (result) => `Invitație nouă trimisă pe ${result.access.invitation?.email ?? access.invitation?.email}; linkul vechi nu mai funcționează.`)}
+            >
+              <SendIcon className="h-4 w-4" />
+              {busy === "resend" ? "Se trimite..." : "Retrimite invitația"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy !== null}
+              onClick={() => void run("cancel", () => adminApi.unlinkHolderAccess(holder.id), () => `Invitația pentru ${holder.name} a fost anulată.`, "Anulezi invitația? Linkul din email nu va mai funcționa.")}
+            >
+              <XIcon className="h-4 w-4" />
+              Anulează
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <UserXIcon className="h-4 w-4" />
+            Titularul nu are încă un cont de acces.
+          </p>
+          <div className="inline-flex rounded-md border p-0.5 text-sm">
+            {([["invite", "Trimite invitație"], ["user", "Leagă utilizator existent"]] as const).map(([value, label]) => (
+              <button key={value} type="button" onClick={() => setMode(value)} className={`rounded px-3 py-1 ${mode === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {mode === "invite" ? (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="nume@companie.md" />
+              <Button disabled={busy !== null || !email.trim()} onClick={() => void invite()}>
+                <SendIcon className="h-4 w-4" />
+                {busy === "invite" ? "Se trimite..." : "Creează cont și invită"}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="flex-1"><UserSelect users={users} selectedId={linkUserId} onChange={(user) => setLinkUserId(user?.id ?? null)} /></div>
+              <Button
+                disabled={busy !== null || linkUserId === null}
+                onClick={() => linkUserId !== null && void run("link", () => adminApi.linkHolderAccess(holder.id, linkUserId), (result) => `${holder.name} a fost legat de ${result.access.user?.email}.`)}
+              >
+                <LinkIcon className="h-4 w-4" />
+                {busy === "link" ? "Se leagă..." : "Leagă"}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Mail\UserInvitationMail;
 use App\Models\ContentCreator;
 use App\Models\ContentEntitlement;
 use App\Models\CreatorContractVersion;
@@ -17,11 +16,11 @@ use App\Models\ReportingSale;
 use App\Models\ReportingSaleAllocation;
 use App\Models\ReportingSaleFunding;
 use App\Models\ReportingSettingsVersion;
-use App\Models\Role;
 use App\Models\User;
 use App\Models\WalletFundingAllocation;
 use App\Models\WalletFundingLot;
 use App\Models\WalletTransaction;
+use App\Services\HolderAccessService;
 use App\Services\Reporting\HolderRemunerationCalculator;
 use App\Services\Reporting\HolderSettlementService;
 use App\Services\Reporting\ViewerPseudonymService;
@@ -34,7 +33,6 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -1764,18 +1762,17 @@ class RightsReportingService
                 'company_name' => $payload['company_name'] ?? $creator->company_name,
                 'is_active' => true,
             ]);
-            if ($user !== null) {
-                $creator->user_id = $user->id;
-            }
             $creator->save();
 
             // One titular per title: these titles move to this holder.
             $creator->assignTitles($payload['content_ids']);
 
+            // The same account rules as the Titulari screen (HolderAccessService).
+            $access = app(HolderAccessService::class);
             if ($user !== null) {
-                $this->ensureHolderAccess($user);
-            } elseif (! empty($payload['invite_email'])) {
-                $this->sendHolderInvite($payload['invite_email'], $payload['invite_name'] ?? $payload['name'], $payload['content_ids'], $actor);
+                $access->link($creator, $user, $actor);
+            } elseif (! empty($payload['invite_email']) && $creator->user_id === null) {
+                $access->invite($creator, $payload['invite_email'], $payload['invite_name'] ?? $payload['name'], $actor);
             }
 
             // One signed contract for every title chosen here: they share its code.
@@ -1808,60 +1805,6 @@ class RightsReportingService
      * Grants the Producer role (scoped admin access + financial visibility) without touching
      * any role the user already has — merges, never overwrites, existing role assignments.
      */
-    protected function ensureHolderAccess(User $user): void
-    {
-        $user->loadMissing('roles.permissions');
-        if ($user->hasAdminPanelAccess() && $user->hasPermission('content.scope_assigned') && $user->hasPermission('content.view_financials')) {
-            return;
-        }
-
-        $producerRoleId = Role::query()->where('name', 'Producer')->value('id');
-        if ($producerRoleId === null) {
-            return;
-        }
-
-        $currentRoleIds = $user->roles->pluck('id')->all();
-        if (! in_array($producerRoleId, $currentRoleIds, true)) {
-            $user->syncRoleIds([...$currentRoleIds, $producerRoleId]);
-        }
-    }
-
-    /**
-     * Invites a not-yet-existing titular with the Producer role and the selected films
-     * pre-assigned. InvitationController::accept links the ContentCreator back to the new
-     * user by matching this email once they accept.
-     */
-    protected function sendHolderInvite(string $email, ?string $name, array $contentIds, User $actor): void
-    {
-        $producerRoleId = Role::query()->where('name', 'Producer')->value('id');
-        if ($producerRoleId === null) {
-            return;
-        }
-
-        $plainTextToken = Str::random(64);
-        $invitation = Invitation::query()->create([
-            'email' => strtolower($email),
-            'name' => $name,
-            'token_hash' => hash('sha256', $plainTextToken),
-            'role_ids' => [$producerRoleId],
-            'assigned_content_ids' => collect($contentIds)->map(fn ($id) => (int) $id)->unique()->values()->all(),
-            'status' => 'pending',
-            'invited_by' => $actor->id,
-            'expires_at' => now()->addHours(72),
-        ]);
-
-        $acceptUrl = rtrim((string) config('services.frontend.admin_url'), '/').'/accept-invite?token='.$plainTextToken;
-
-        Mail::to($invitation->email)->send(new UserInvitationMail(
-            appName: config('app.name'),
-            inviteeName: $invitation->name,
-            inviterName: $actor->name,
-            acceptUrl: $acceptUrl,
-            expiresAt: $invitation->expires_at,
-            roleNames: ['Producer'],
-        ));
-    }
-
     /**
      * Setup issues for a titular card in the admin UI, so a broken link between the user's
      * access, the creator record and its contract/fiscal versions is visible immediately
@@ -1878,7 +1821,8 @@ class RightsReportingService
         }
 
         if ($creator->user_id === null) {
-            $issues[] = $creator->email && Invitation::query()->where('email', strtolower($creator->email))->where('status', 'pending')->exists()
+            $issues[] = Invitation::query()->where('status', 'pending')
+                ->where(fn ($q) => $q->where('content_creator_id', $creator->id)->when($creator->email, fn ($q) => $q->orWhere('email', strtolower($creator->email))))->exists()
                 ? 'pending_invitation'
                 : 'no_user';
         } else {
