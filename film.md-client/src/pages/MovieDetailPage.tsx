@@ -14,6 +14,7 @@ import { useWallet } from "../contexts/WalletContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
 import { Tabs } from "../components/Tabs";
+import { MovieDescription } from "../components/MovieDescription";
 import { ReviewCard } from "../components/ReviewCard";
 import { StarRating } from "../components/StarRating";
 import { PurchaseModal } from "../components/PurchaseModal";
@@ -967,11 +968,7 @@ export function MovieDetailPage() {
               <Tabs tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} />
 
               <div className="mt-8 min-h-[200px]">
-                {activeTab === "description" ? (
-                  <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="max-w-3xl text-lg leading-relaxed text-gray-300">
-                    {movie.description}
-                  </motion.div>
-                ) : null}
+                {activeTab === "description" ? <MovieDescription movie={movie} /> : null}
 
                 {activeTab === "episodes" && movie.type === "series" ? (
                   <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>

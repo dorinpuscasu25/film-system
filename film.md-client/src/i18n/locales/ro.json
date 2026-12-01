@@ -113,6 +113,7 @@
     "director": "Regie",
     "genre": "Gen",
     "description": "Descriere",
+    "read_description_in": "Citește descrierea în:",
     "episodes": "Episoade",
     "episode": "Episodul {{number}}",
     "season": "Sezonul {{number}}",

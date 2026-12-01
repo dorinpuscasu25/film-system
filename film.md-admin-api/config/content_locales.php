@@ -1,0 +1,56 @@
+<?php
+
+/*
+ * Languages a title can get texts in on top of the site languages (ro/ru/en).
+ * ISO 639-1 code => the language's own name, as shown on the storefront.
+ */
+return [
+    'max_extra_locales' => 10,
+
+    'extra' => [
+        'de' => 'Deutsch',
+        'fr' => 'Français',
+        'it' => 'Italiano',
+        'es' => 'Español',
+        'pt' => 'Português',
+        'nl' => 'Nederlands',
+        'pl' => 'Polski',
+        'cs' => 'Čeština',
+        'sk' => 'Slovenčina',
+        'hu' => 'Magyar',
+        'bg' => 'Български',
+        'sr' => 'Srpski',
+        'hr' => 'Hrvatski',
+        'sl' => 'Slovenščina',
+        'el' => 'Ελληνικά',
+        'tr' => 'Türkçe',
+        'uk' => 'Українська',
+        'be' => 'Беларуская',
+        'ka' => 'ქართული',
+        'hy' => 'Հայերեն',
+        'az' => 'Azərbaycanca',
+        'kk' => 'Қазақша',
+        'gag' => 'Gagauz dili',
+        'lt' => 'Lietuvių',
+        'lv' => 'Latviešu',
+        'et' => 'Eesti',
+        'fi' => 'Suomi',
+        'sv' => 'Svenska',
+        'no' => 'Norsk',
+        'da' => 'Dansk',
+        'ga' => 'Gaeilge',
+        'he' => 'עברית',
+        'yi' => 'ייִדיש',
+        'ar' => 'العربية',
+        'fa' => 'فارسی',
+        'hi' => 'हिन्दी',
+        'zh' => '中文',
+        'ja' => '日本語',
+        'ko' => '한국어',
+        'vi' => 'Tiếng Việt',
+        'th' => 'ไทย',
+        'id' => 'Bahasa Indonesia',
+        'eo' => 'Esperanto',
+        'la' => 'Latina',
+    ],
+];

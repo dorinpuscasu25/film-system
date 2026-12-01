@@ -113,6 +113,7 @@
     "director": "Director",
     "genre": "Genre",
     "description": "Description",
+    "read_description_in": "Read the description in:",
     "episodes": "Episodes",
     "episode": "Episode {{number}}",
     "season": "Season {{number}}",

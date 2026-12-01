@@ -63,6 +63,16 @@ export interface PremiereEventSummary {
   endsAt?: string;
 }
 
+/** A title's texts in a language beyond the site's ro/ru/en (e.g. "de"); missing fields are null. */
+export interface MovieExtraTranslation {
+  locale: string;
+  label: string;
+  title: string | null;
+  tagline: string | null;
+  shortDescription: string | null;
+  description: string | null;
+}
+
 export interface Movie {
   id: string;
   title: string;
@@ -88,6 +98,8 @@ export interface Movie {
   shortDescription?: string;
   tagline?: string;
   description: string;
+  /** Extra languages the description can be read in (detail page only). */
+  extraTranslations?: MovieExtraTranslation[];
   cast: CastMember[];
   crew?: CrewMember[];
   videos?: VideoAsset[];

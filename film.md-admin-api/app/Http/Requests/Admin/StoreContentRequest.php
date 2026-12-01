@@ -25,6 +25,8 @@ class StoreContentRequest extends FormRequest
             'slug' => ['required', 'string', 'max:255', Rule::unique('contents', 'slug')],
             'movie_id' => ['nullable', 'string', 'max:255'],
             'default_locale' => ['required', Rule::in(Content::supportedLocales())],
+            'extra_locales' => ['nullable', 'array', 'max:'.Content::maxExtraLocales()],
+            'extra_locales.*' => ['required', 'string', 'distinct', Rule::in(array_keys(Content::extraLocaleOptions()))],
             'status' => ['required', Rule::in(Content::availableStatuses())],
             'original_title' => ['nullable', 'string', 'max:255'],
             'release_year' => ['nullable', 'integer', 'between:1900,2100'],
@@ -157,7 +159,43 @@ class StoreContentRequest extends FormRequest
             ...$this->localizedRules('seasons.*.description', false, 5000),
             ...$this->localizedRules('seasons.*.episodes.*.title', false, 255),
             ...$this->localizedRules('seasons.*.episodes.*.description', false, 5000),
+            ...$this->extraLocaleRules(),
         ];
+    }
+
+    /**
+     * The texts of each extra language are optional field by field (max lengths match ro/ru/en).
+     */
+    protected function extraLocaleRules(): array
+    {
+        $limits = ['title' => 255, 'tagline' => 255, 'short_description' => 400, 'description' => 5000];
+        $rules = [];
+
+        foreach ($this->requestedExtraLocales() as $locale) {
+            foreach ($limits as $field => $max) {
+                $rules["{$field}.{$locale}"] = ['nullable', 'string', "max:{$max}"];
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
+     * Extra languages from the request that are on the allowed list, deduplicated, in order.
+     *
+     * @return list<string>
+     */
+    public function requestedExtraLocales(): array
+    {
+        $options = Content::extraLocaleOptions();
+
+        return collect((array) $this->input('extra_locales', []))
+            ->map(fn (mixed $locale): string => strtolower(trim((string) $locale)))
+            ->filter(fn (string $locale): bool => array_key_exists($locale, $options))
+            ->unique()
+            ->take(Content::maxExtraLocales())
+            ->values()
+            ->all();
     }
 
     public function attributes(): array
@@ -196,18 +234,36 @@ class StoreContentRequest extends FormRequest
             'exists' => 'Selecția pentru :attribute nu mai este validă.',
             'unique' => 'Această valoare pentru :attribute este deja folosită.',
             'array' => 'Câmpul :attribute trebuie completat corect.',
+            'extra_locales.max' => 'Un titlu poate avea cel mult :max limbi suplimentare.',
+            'extra_locales.*.in' => 'Limba „:input” nu poate fi adăugată: alege un cod din listă (RO, RU și EN sunt deja limbile site-ului).',
+            'extra_locales.*.distinct' => 'Limba „:input” este adăugată de două ori.',
         ];
     }
 
     public function withValidator($validator): void
     {
         $validator->after(function ($validator): void {
+            // A title only in an extra language doesn't count: the site needs one in ro/ru/en.
             $titles = collect($this->input('title', []))
+                ->only(Content::supportedLocales())
                 ->map(fn (mixed $value): string => trim((string) $value))
                 ->filter();
 
             if ($titles->isEmpty()) {
                 $validator->errors()->add('title', 'Completează cel puțin un titlu.');
+            }
+
+            foreach ($this->requestedExtraLocales() as $locale) {
+                $hasText = collect(Content::EXTRA_LOCALE_FIELDS)
+                    ->contains(fn (string $field): bool => trim((string) $this->input("{$field}.{$locale}", '')) !== '');
+
+                if (! $hasText) {
+                    $code = strtoupper($locale);
+                    $validator->errors()->add(
+                        "title.{$locale}",
+                        "Completează titlul sau descrierea pentru {$code} sau șterge limba.",
+                    );
+                }
             }
 
             if ($this->filled('taxonomy_ids')) {
@@ -257,12 +313,13 @@ class StoreContentRequest extends FormRequest
             'slug' => trim((string) $this->input('slug')),
             'movie_id' => $this->filled('movie_id') ? trim((string) $this->input('movie_id')) : null,
             'default_locale' => (string) $this->input('default_locale'),
+            'extra_locales' => $this->requestedExtraLocales(),
             'status' => $status,
             'original_title' => $this->resolvedOriginalTitle($title),
-            'title' => $title,
-            'tagline' => $this->normalizeTranslatableField('tagline'),
-            'short_description' => $this->normalizeTranslatableField('short_description'),
-            'description' => $this->normalizeTranslatableField('description'),
+            'title' => [...$title, ...$this->extraLocaleTexts('title')],
+            'tagline' => [...$this->normalizeTranslatableField('tagline'), ...$this->extraLocaleTexts('tagline')],
+            'short_description' => [...$this->normalizeTranslatableField('short_description'), ...$this->extraLocaleTexts('short_description')],
+            'description' => [...$this->normalizeTranslatableField('description'), ...$this->extraLocaleTexts('description')],
             'editor_notes' => $this->normalizeTranslatableField('editor_notes'),
             'meta_title' => $this->normalizeTranslatableField('meta_title'),
             'meta_description' => $this->normalizeTranslatableField('meta_description'),
@@ -355,6 +412,19 @@ class StoreContentRequest extends FormRequest
                 }
             },
         ];
+    }
+
+    /**
+     * The field's texts in the title's extra languages (empty ones left out).
+     *
+     * @return array<string, string>
+     */
+    protected function extraLocaleTexts(string $field): array
+    {
+        return collect($this->requestedExtraLocales())
+            ->mapWithKeys(fn (string $locale): array => [$locale => trim((string) $this->input("{$field}.{$locale}", ''))])
+            ->filter(fn (string $value): bool => $value !== '')
+            ->all();
     }
 
     protected function normalizeTranslatableField(string $field): array

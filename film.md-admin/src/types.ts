@@ -885,6 +885,12 @@ export interface LocalizedText {
   en: string;
 }
 
+/** Texts in ro/ru/en plus, for some titles, extra languages keyed by ISO code (e.g. "de"). */
+export type LocalizedTextWithExtras = LocalizedText & Record<string, string>;
+
+/** Fields a title can have in an extra language (beyond ro/ru/en). */
+export type ExtraLocaleField = "title" | "tagline" | "short_description" | "description";
+
 export interface TaxonomyLocaleOption {
   value: TaxonomyLocale;
   label: string;
@@ -1206,12 +1212,14 @@ export interface AdminContent {
   slug: string;
   movie_id: string | null;
   default_locale: TaxonomyLocale;
+  /** Extra languages this title has texts in, beyond ro/ru/en (ISO codes). */
+  extra_locales?: string[];
   status: AdminContentStatus;
   original_title: string;
-  title: LocalizedText;
-  tagline: LocalizedText;
-  short_description: LocalizedText;
-  description: LocalizedText;
+  title: LocalizedTextWithExtras;
+  tagline: LocalizedTextWithExtras;
+  short_description: LocalizedTextWithExtras;
+  description: LocalizedTextWithExtras;
   editor_notes: LocalizedText;
   meta_title: LocalizedText;
   meta_description: LocalizedText;
@@ -1281,6 +1289,9 @@ export interface AdminContentFilters {
 
 export interface AdminContentOptions {
   locales: TaxonomyLocaleOption[];
+  /** Languages an editor can add to one title: ISO code + native name. */
+  extra_locales?: SelectOption[];
+  max_extra_locales?: number;
   types: SelectOption<AdminContentType>[];
   statuses: SelectOption<AdminContentStatus>[];
   countries: SelectOption[];
@@ -1432,12 +1443,13 @@ export interface ContentPayload {
   slug: string;
   movie_id?: string | null;
   default_locale: TaxonomyLocale;
+  extra_locales?: string[];
   status: AdminContentStatus;
   original_title: string;
-  title: LocalizedText;
-  tagline: LocalizedText;
-  short_description: LocalizedText;
-  description: LocalizedText;
+  title: LocalizedTextWithExtras;
+  tagline: LocalizedTextWithExtras;
+  short_description: LocalizedTextWithExtras;
+  description: LocalizedTextWithExtras;
   editor_notes: LocalizedText;
   meta_title: LocalizedText;
   meta_description: LocalizedText;

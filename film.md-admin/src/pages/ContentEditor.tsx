@@ -10,10 +10,12 @@ import {
   PlusIcon,
   SaveIcon,
   TrashIcon,
+  XIcon,
 } from "lucide-react";
 import { Badge } from "../components/shared/Badge";
 import { ContentCostsTab } from "../components/content/ContentCostsTab";
 import { ContentReviewsTab } from "../components/content/ContentReviewsTab";
+import { AddLocaleMenu } from "../components/content/AddLocaleMenu";
 import { FormField } from "../components/shared/FormField";
 import { CountryMultiSelect } from "../components/shared/CountrySelect";
 import { ImageUploadField } from "../components/shared/ImageUploadField";
@@ -42,7 +44,9 @@ import {
   AdminContentType,
   AdminContentVideo,
   ContentPayload,
+  ExtraLocaleField,
   LocalizedText,
+  LocalizedTextWithExtras,
   OfferPayload,
   RightsHolderOption,
   TaxonomyLocale,
@@ -61,6 +65,10 @@ type ContentFormState = {
   editor_notes: LocalizedText;
   meta_title: LocalizedText;
   meta_description: LocalizedText;
+  /** Extra languages (beyond ro/ru/en) this title has, in the order they were added. */
+  extra_locales: string[];
+  /** Texts per extra language. */
+  extra_texts: Record<string, ExtraLocaleTexts>;
   release_year: number | "";
   country_codes: string[];
   imdb_id: string;
@@ -225,6 +233,39 @@ const FALLBACK_OPTIONS: AdminContentOptions = {
   },
 };
 
+type ExtraLocaleTexts = Record<ExtraLocaleField, string>;
+
+const EXTRA_LOCALE_FIELDS: ExtraLocaleField[] = ["title", "tagline", "short_description", "description"];
+
+function createEmptyExtraTexts(): ExtraLocaleTexts {
+  return { title: "", tagline: "", short_description: "", description: "" };
+}
+
+function extraTextsFromContent(content: AdminContent, locales: string[]): Record<string, ExtraLocaleTexts> {
+  return Object.fromEntries(
+    locales.map((locale) => [
+      locale,
+      Object.fromEntries(
+        EXTRA_LOCALE_FIELDS.map((field) => [field, (content[field] as Partial<Record<string, string>> | undefined)?.[locale] ?? ""]),
+      ) as ExtraLocaleTexts,
+    ]),
+  );
+}
+
+function withExtraTexts(base: LocalizedText, field: ExtraLocaleField, locales: string[], texts: Record<string, ExtraLocaleTexts>): LocalizedTextWithExtras {
+  const result: LocalizedTextWithExtras = { ...base };
+
+  for (const locale of locales) {
+    const value = safeTrim(texts[locale]?.[field]);
+
+    if (value) {
+      result[locale] = value;
+    }
+  }
+
+  return result;
+}
+
 function createEmptyLocalizedText(): LocalizedText {
   return {
     ro: "",
@@ -260,6 +301,8 @@ function createEmptyFormState(): ContentFormState {
     editor_notes: createEmptyLocalizedText(),
     meta_title: createEmptyLocalizedText(),
     meta_description: createEmptyLocalizedText(),
+    extra_locales: [],
+    extra_texts: {},
     release_year: "",
     country_codes: [],
     imdb_id: "",
@@ -310,6 +353,10 @@ function humanizeValidationField(field: string) {
 
   if (VALIDATION_FIELD_LABELS[normalized]) {
     return VALIDATION_FIELD_LABELS[normalized];
+  }
+
+  if (normalized === "extra_locales" || normalized.startsWith("extra_locales.")) {
+    return "limbile suplimentare";
   }
 
   if (normalized.startsWith("title.")) {
@@ -716,6 +763,8 @@ function mapContentToForm(content: AdminContent): ContentFormState {
     editor_notes: ensureLocalizedText(content.editor_notes),
     meta_title: ensureLocalizedText(content.meta_title),
     meta_description: ensureLocalizedText(content.meta_description),
+    extra_locales: content.extra_locales ?? [],
+    extra_texts: extraTextsFromContent(content, content.extra_locales ?? []),
     release_year: content.release_year ?? "",
     country_codes: content.country_codes ?? (content.country_code ? [content.country_code] : []),
     imdb_id: content.imdb_id ?? "",
@@ -862,6 +911,8 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
   const isReadOnly = !isNew && !canEditContent;
   const [editorTab, setEditorTab] = useState("general");
   const [localeTab, setLocaleTab] = useState<TaxonomyLocale>(currentUser?.preferred_locale ?? "ro");
+  /** An extra language open in the Traduceri tab; null = the ro/ru/en tab from localeTab. */
+  const [extraLocaleTab, setExtraLocaleTab] = useState<string | null>(null);
   const [options, setOptions] = useState<AdminContentOptions>(FALLBACK_OPTIONS);
   const [formState, setFormState] = useState<ContentFormState>(createEmptyFormState);
   const [offerDrafts, setOfferDrafts] = useState<OfferFormState[]>([]);
@@ -1075,6 +1126,52 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
 
       return next;
     });
+  }
+
+  function addExtraLocale(locale: string) {
+    setFormState((current) => (current.extra_locales.includes(locale)
+      ? current
+      : {
+        ...current,
+        extra_locales: [...current.extra_locales, locale],
+        extra_texts: { ...current.extra_texts, [locale]: current.extra_texts[locale] ?? createEmptyExtraTexts() },
+      }));
+    setExtraLocaleTab(locale);
+  }
+
+  function removeExtraLocale(locale: string) {
+    const label = extraLocaleLabel(locale);
+
+    if (!window.confirm(`Ștergi limba ${label} de la acest titlu? Textele ei dispar după ce salvezi titlul.`)) {
+      return;
+    }
+
+    setFormState((current) => {
+      const { [locale]: _removed, ...remainingTexts } = current.extra_texts;
+
+      return {
+        ...current,
+        extra_locales: current.extra_locales.filter((item) => item !== locale),
+        extra_texts: remainingTexts,
+      };
+    });
+    setExtraLocaleTab((current) => (current === locale ? null : current));
+  }
+
+  function updateExtraText(locale: string, field: ExtraLocaleField, value: string) {
+    setFormState((current) => ({
+      ...current,
+      extra_texts: {
+        ...current.extra_texts,
+        [locale]: { ...(current.extra_texts[locale] ?? createEmptyExtraTexts()), [field]: value },
+      },
+    }));
+  }
+
+  function extraLocaleLabel(locale: string) {
+    const name = options.extra_locales?.find((option) => option.value === locale)?.label;
+
+    return name ? `${name} (${locale.toUpperCase()})` : locale.toUpperCase();
   }
 
   function toggleSelection<T extends string | number>(list: T[], value: T) {
@@ -1350,7 +1447,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
       return "general";
     }
 
-    if (fields.some((field) => field === "title" || field.startsWith("title.") || field.startsWith("tagline.") || field.startsWith("short_description.") || field.startsWith("description."))) {
+    if (fields.some((field) => field === "title" || field === "extra_locales" || field.startsWith("extra_locales.") || field.startsWith("title.") || field.startsWith("tagline.") || field.startsWith("short_description.") || field.startsWith("description."))) {
       return "localization";
     }
 
@@ -1397,7 +1494,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
     }
 
     if (tab === "localization") {
-      return field === "title" || field.startsWith("title.") || field.startsWith("tagline.") || field.startsWith("short_description.") || field.startsWith("description.");
+      return field === "title" || field === "extra_locales" || field.startsWith("extra_locales.") || field.startsWith("title.") || field.startsWith("tagline.") || field.startsWith("short_description.") || field.startsWith("description.");
     }
 
     if (tab === "seo") {
@@ -1495,6 +1592,14 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
       }
     }
 
+    for (const locale of formState.extra_locales) {
+      const texts = formState.extra_texts[locale];
+
+      if (!EXTRA_LOCALE_FIELDS.some((field) => safeTrim(texts?.[field]))) {
+        nextErrors[`title.${locale}`] = [`Completează titlul sau descrierea pentru ${locale.toUpperCase()} sau șterge limba.`];
+      }
+    }
+
     return nextErrors;
   }
 
@@ -1504,28 +1609,29 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
       slug: safeTrim(formState.slug),
       movie_id: safeTrim(formState.movie_id) || null,
       default_locale: formState.default_locale,
+      extra_locales: formState.extra_locales,
       status: formState.status,
       original_title: localizedTitleFallback(formState.title),
-      title: {
+      title: withExtraTexts({
         ro: safeTrim(formState.title.ro),
         ru: safeTrim(formState.title.ru),
         en: safeTrim(formState.title.en),
-      },
-      tagline: {
+      }, "title", formState.extra_locales, formState.extra_texts),
+      tagline: withExtraTexts({
         ro: safeTrim(formState.tagline.ro),
         ru: safeTrim(formState.tagline.ru),
         en: safeTrim(formState.tagline.en),
-      },
-      short_description: {
+      }, "tagline", formState.extra_locales, formState.extra_texts),
+      short_description: withExtraTexts({
         ro: safeTrim(formState.short_description.ro),
         ru: safeTrim(formState.short_description.ru),
         en: safeTrim(formState.short_description.en),
-      },
-      description: {
+      }, "short_description", formState.extra_locales, formState.extra_texts),
+      description: withExtraTexts({
         ro: safeTrim(formState.description.ro),
         ru: safeTrim(formState.description.ru),
         en: safeTrim(formState.description.en),
-      },
+      }, "description", formState.extra_locales, formState.extra_texts),
       editor_notes: {
         ro: safeTrim(formState.editor_notes.ro),
         ru: safeTrim(formState.editor_notes.ru),
@@ -1772,12 +1878,19 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
       setEditorTab(getFirstEditorTabWithErrors(clientErrors));
       setError(friendlyErrorMessage("Completează câmpurile obligatorii pentru toate limbile și media minimă.", clientErrors));
 
+      const extraLocaleWithErrors = formState.extra_locales.find((locale) => clientErrors[`title.${locale}`]);
+
       if (clientErrors["title.ro"] || clientErrors["short_description.ro"] || clientErrors["description.ro"]) {
+        setExtraLocaleTab(null);
         setLocaleTab("ro");
       } else if (clientErrors["title.ru"] || clientErrors["short_description.ru"] || clientErrors["description.ru"]) {
+        setExtraLocaleTab(null);
         setLocaleTab("ru");
       } else if (clientErrors["title.en"] || clientErrors["short_description.en"] || clientErrors["description.en"]) {
+        setExtraLocaleTab(null);
         setLocaleTab("en");
+      } else if (extraLocaleWithErrors) {
+        setExtraLocaleTab(extraLocaleWithErrors);
       }
       return;
     }
@@ -2210,14 +2323,52 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
               <CardDescription>Titlurile și textele care intră în carduri, home hero și pagina de detaliu.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
-              <Tabs value={localeTab} onValueChange={(value) => setLocaleTab(value as TaxonomyLocale)} className="space-y-6">
-                <TabsList className="grid h-auto w-full grid-cols-3">
-                  {options.locales.map((locale) => (
-                    <TabsTrigger key={locale.value} value={locale.value}>
-                      {locale.label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
+              <Tabs
+                value={extraLocaleTab ?? localeTab}
+                onValueChange={(value) => {
+                  if (formState.extra_locales.includes(value)) {
+                    setExtraLocaleTab(value);
+                    return;
+                  }
+
+                  setExtraLocaleTab(null);
+                  setLocaleTab(value as TaxonomyLocale);
+                }}
+                className="space-y-6"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <TabsList className="flex h-auto flex-1 flex-wrap justify-start">
+                    {options.locales.map((locale) => (
+                      <TabsTrigger key={locale.value} value={locale.value} className="min-w-20 flex-1">
+                        {locale.label}
+                      </TabsTrigger>
+                    ))}
+                    {formState.extra_locales.map((locale) => (
+                      <TabsTrigger
+                        key={locale}
+                        value={locale}
+                        className={`min-w-20 flex-1 ${getFieldError(`title.${locale}`) ? "text-red-600" : ""}`}
+                        title={extraLocaleLabel(locale)}
+                      >
+                        {locale.toUpperCase()}
+                        <span className="ml-1 text-[10px] font-normal uppercase text-muted-foreground">extra</span>
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                  {!isReadOnly ? (
+                    <AddLocaleMenu
+                      options={(options.extra_locales ?? []).filter((option) => !formState.extra_locales.includes(option.value))}
+                      disabled={formState.extra_locales.length >= (options.max_extra_locales ?? 10)}
+                      disabledReason={`Un titlu poate avea cel mult ${options.max_extra_locales ?? 10} limbi suplimentare.`}
+                      onAdd={addExtraLocale}
+                    />
+                  ) : null}
+                </div>
+                {formState.extra_locales.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    RO, RU și EN sunt limbile site-ului. Pentru un titlu care are nevoie și de alte limbi (ex. germană), folosește „Adaugă limbă”: limba apare doar la acest titlu, pe pagina lui din storefront.
+                  </p>
+                ) : null}
 
                 {options.locales.map((locale) => (
                   <TabsContent key={locale.value} value={locale.value} className="space-y-4">
@@ -2250,6 +2401,58 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                     />
                   </TabsContent>
                 ))}
+
+                {formState.extra_locales.map((locale) => {
+                  const texts = formState.extra_texts[locale] ?? createEmptyExtraTexts();
+                  const code = locale.toUpperCase();
+
+                  return (
+                    <TabsContent key={locale} value={locale} className="space-y-4">
+                      <div className="flex flex-col gap-3 rounded-md border border-dashed bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="text-sm">
+                          <div className="font-medium">{extraLocaleLabel(locale)} · limbă suplimentară</div>
+                          <div className="text-muted-foreground">
+                            Apare doar pe pagina acestui titlu, în selectorul „Citește descrierea în”. Câmpurile goale folosesc textul din limba site-ului.
+                          </div>
+                        </div>
+                        {!isReadOnly ? (
+                          <Button type="button" variant="outline" size="sm" onClick={() => removeExtraLocale(locale)}>
+                            <XIcon className="mr-1 h-4 w-4" />
+                            Șterge limba
+                          </Button>
+                        ) : null}
+                      </div>
+                      <FormField
+                        label={`Titlu (${code})`}
+                        value={texts.title}
+                        error={getFieldError(`title.${locale}`)}
+                        onChange={(event) => updateExtraText(locale, "title", event.target.value)}
+                      />
+                      <FormField
+                        label={`Tagline (${code})`}
+                        value={texts.tagline}
+                        error={getFieldError(`tagline.${locale}`)}
+                        onChange={(event) => updateExtraText(locale, "tagline", event.target.value)}
+                      />
+                      <FormField
+                        label={`Descriere scurtă (${code})`}
+                        type="textarea"
+                        rows={4}
+                        value={texts.short_description}
+                        error={getFieldError(`short_description.${locale}`)}
+                        onChange={(event) => updateExtraText(locale, "short_description", event.target.value)}
+                      />
+                      <FormField
+                        label={`Descriere completă (${code})`}
+                        type="textarea"
+                        rows={8}
+                        value={texts.description}
+                        error={getFieldError(`description.${locale}`)}
+                        onChange={(event) => updateExtraText(locale, "description", event.target.value)}
+                      />
+                    </TabsContent>
+                  );
+                })}
               </Tabs>
             </CardContent>
           </Card>

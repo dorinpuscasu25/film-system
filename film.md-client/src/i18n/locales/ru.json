@@ -113,6 +113,7 @@
     "director": "Режиссёр",
     "genre": "Жанр",
     "description": "Описание",
+    "read_description_in": "Читать описание на:",
     "episodes": "Эпизоды",
     "episode": "Эпизод {{number}}",
     "season": "Сезон {{number}}",

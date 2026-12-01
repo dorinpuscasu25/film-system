@@ -131,8 +131,18 @@ interface PublicContentCard {
   available_qualities?: string[];
 }
 
+interface PublicExtraTranslation {
+  locale: string;
+  label?: string | null;
+  title?: string | null;
+  tagline?: string | null;
+  short_description?: string | null;
+  description?: string | null;
+}
+
 interface PublicContentDetail extends PublicContentCard {
   description: string;
+  extra_translations?: PublicExtraTranslation[] | null;
   meta_title?: string | null;
   meta_description?: string | null;
   canonical_url?: string | null;
@@ -512,6 +522,16 @@ function mapDetailToMovie(item: PublicContentDetail): Movie {
     shortDescription: item.short_description ?? "",
     tagline: item.tagline ?? "",
     description: item.description ?? item.short_description ?? "",
+    extraTranslations: arrayOf(item.extra_translations)
+      .filter((translation) => typeof translation?.locale === "string" && translation.locale.trim() !== "")
+      .map((translation) => ({
+        locale: translation.locale,
+        label: translation.label || translation.locale.toUpperCase(),
+        title: translation.title || null,
+        tagline: translation.tagline || null,
+        shortDescription: translation.short_description || null,
+        description: translation.description || null,
+      })),
     cast: cast.map((member) => ({
       id: member.id,
       name: member.name,

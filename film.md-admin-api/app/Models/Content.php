@@ -13,6 +13,7 @@ use Spatie\Translatable\HasTranslations;
     'slug',
     'movie_id',
     'default_locale',
+    'extra_locales',
     'status',
     'original_title',
     'title',
@@ -161,6 +162,58 @@ class Content extends Model
     public static function supportedLocales(): array
     {
         return Taxonomy::supportedLocales();
+    }
+
+    /**
+     * Texts a title can have in an extra language (beyond ro/ru/en).
+     */
+    public const EXTRA_LOCALE_FIELDS = ['title', 'tagline', 'short_description', 'description'];
+
+    /**
+     * Extra languages an editor can add to a title: ISO code => native name.
+     *
+     * @return array<string, string>
+     */
+    public static function extraLocaleOptions(): array
+    {
+        return collect(config('content_locales.extra', []))
+            ->except(self::supportedLocales())
+            ->all();
+    }
+
+    public static function maxExtraLocales(): int
+    {
+        return (int) config('content_locales.max_extra_locales', 10);
+    }
+
+    /**
+     * The extra languages this title has, in the order the editor added them.
+     *
+     * @return list<string>
+     */
+    public function extraLocales(): array
+    {
+        $options = self::extraLocaleOptions();
+
+        return collect($this->extra_locales ?? [])
+            ->map(fn (mixed $locale): string => strtolower(trim((string) $locale)))
+            ->filter(fn (string $locale): bool => array_key_exists($locale, $options))
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Writes the translatable fields as given, dropping languages the payload no longer has
+     * (a plain fill() only merges keys, so a removed extra language would stay behind).
+     */
+    public function replaceTranslatableFields(array $payload): void
+    {
+        foreach ($this->translatable as $field) {
+            if (array_key_exists($field, $payload) && is_array($payload[$field])) {
+                $this->replaceTranslations($field, $payload[$field]);
+            }
+        }
     }
 
     public static function availableTypes(): array
@@ -389,6 +442,7 @@ class Content extends Model
             'videos' => 'array',
             'seasons' => 'array',
             'subtitle_locales' => 'array',
+            'extra_locales' => 'array',
             'available_qualities' => 'array',
             'is_featured' => 'boolean',
             'is_trending' => 'boolean',

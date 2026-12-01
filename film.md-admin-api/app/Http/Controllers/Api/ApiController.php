@@ -419,6 +419,7 @@ class ApiController extends Controller
             'slug' => $content->slug,
             'movie_id' => $content->movie_id,
             'default_locale' => $defaultLocale,
+            'extra_locales' => $content->extraLocales(),
             'status' => $content->status,
             'original_title' => $content->original_title,
             'title' => $content->getTranslations('title'),
@@ -810,6 +811,7 @@ class ApiController extends Controller
             'age_rating' => $adminData['age_rating'],
             'age_rating_label' => $adminData['age_rating_label'],
             'default_locale' => $adminData['default_locale'],
+            'extra_translations' => $this->extraTranslationsData($content),
             'meta_title' => $metaTitle,
             'meta_description' => $metaDescription,
             'canonical_url' => $adminData['canonical_url'],
@@ -845,6 +847,35 @@ class ApiController extends Controller
             'parent' => null,
             'children' => [],
         ];
+    }
+
+    /**
+     * The title's texts in its extra languages (beyond ro/ru/en), for a "read in" switch on
+     * the detail page. Languages with no text are left out; a missing field is null.
+     */
+    protected function extraTranslationsData(Content $content): array
+    {
+        $labels = Content::extraLocaleOptions();
+
+        return collect($content->extraLocales())
+            ->map(function (string $locale) use ($content, $labels): array {
+                $texts = collect(Content::EXTRA_LOCALE_FIELDS)
+                    ->mapWithKeys(function (string $field) use ($content, $locale): array {
+                        $value = trim((string) $content->getTranslation($field, $locale, false));
+
+                        return [$field => $value !== '' ? $value : null];
+                    });
+
+                return [
+                    'locale' => $locale,
+                    'label' => $labels[$locale] ?? strtoupper($locale),
+                    ...$texts->all(),
+                ];
+            })
+            ->filter(fn (array $translation): bool => collect(Content::EXTRA_LOCALE_FIELDS)
+                ->contains(fn (string $field): bool => $translation[$field] !== null))
+            ->values()
+            ->all();
     }
 
     protected function translatableValue(mixed $value): array

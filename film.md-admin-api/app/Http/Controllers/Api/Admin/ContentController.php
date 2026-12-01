@@ -113,7 +113,10 @@ class ContentController extends ApiController
     public function update(UpdateContentRequest $request, Content $content): JsonResponse
     {
         $this->contentScope->assertCanAccessContent($request->user(), $content);
-        $content->fill($request->normalizedPayload())->save();
+        $payload = $request->normalizedPayload();
+        $content->fill($payload);
+        $content->replaceTranslatableFields($payload);
+        $content->save();
         // A new or removed IMDb title: fetch (or drop) its rating now rather than at the nightly sync.
         if ($content->wasChanged('imdb_id')) {
             $this->imdbRatings->sync($content);
@@ -189,6 +192,10 @@ class ContentController extends ApiController
             );
 
         return [
+            'extra_locales' => collect(Content::extraLocaleOptions())
+                ->map(fn (string $label, string $code) => ['value' => $code, 'label' => $label])
+                ->values(),
+            'max_extra_locales' => Content::maxExtraLocales(),
             'locales' => collect(Content::supportedLocales())
                 ->map(fn (string $locale) => ['value' => $locale, 'label' => strtoupper($locale)])
                 ->values(),
