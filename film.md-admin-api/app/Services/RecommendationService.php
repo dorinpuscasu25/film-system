@@ -21,7 +21,6 @@ class RecommendationService
         }
 
         $items = $query
-            ->orderByDesc('is_trending')
             ->orderByDesc('platform_rating')
             ->limit($limit)
             ->get();

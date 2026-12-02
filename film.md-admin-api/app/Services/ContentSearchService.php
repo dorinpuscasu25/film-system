@@ -19,6 +19,13 @@ class ContentSearchService
 
     protected bool $indexConfigured = false;
 
+    /** Catalog filters by an exact taxonomy slug: filter name => [taxonomy type, index attribute]. */
+    private const TAXONOMY_SLUG_FILTERS = [
+        'collection' => [Taxonomy::TYPE_COLLECTION, 'collection_slugs'],
+        'tag' => [Taxonomy::TYPE_TAG, 'tag_slugs'],
+        'badge' => [Taxonomy::TYPE_BADGE, 'badge_slugs'],
+    ];
+
     public function searchCatalog(string $locale, array $filters = []): array
     {
         $filters['status'] = Content::STATUS_PUBLISHED;
@@ -60,7 +67,7 @@ class ContentSearchService
                 $result = $this->index()->search($term, [
                     'limit' => 500,
                     'attributesToRetrieve' => ['id'],
-                    'sort' => ['is_featured:desc', 'sort_order:asc', 'release_year:desc', 'published_timestamp:desc'],
+                    'sort' => ['sort_order:asc', 'release_year:desc', 'published_timestamp:desc'],
                     'locales' => config("search.locales.{$locale}", [$locale]),
                 ]);
                 $contentIds = collect($result->getHits())
@@ -186,7 +193,7 @@ class ContentSearchService
             'sort' => match ($sortMode) {
                 'rating' => ['imdb_rating:desc', 'release_year:desc', 'published_timestamp:desc'],
                 'newest' => ['release_year:desc', 'published_timestamp:desc', 'imdb_rating:desc'],
-                default => ['is_featured:desc', 'sort_order:asc', 'release_year:desc', 'published_timestamp:desc'],
+                default => ['sort_order:asc', 'release_year:desc', 'published_timestamp:desc'],
             },
             'locales' => config("search.locales.{$locale}", [$locale]),
         ];
@@ -259,7 +266,6 @@ class ContentSearchService
                 ->orderByDesc('imdb_rating');
         } else {
             $query
-                ->orderByDesc('is_featured')
                 ->orderBy('sort_order')
                 ->orderByDesc('release_year')
                 ->orderByDesc('published_at');
@@ -330,6 +336,15 @@ class ContentSearchService
             });
         }
 
+        foreach (self::TAXONOMY_SLUG_FILTERS as $filter => [$taxonomyType]) {
+            $slug = trim((string) Arr::get($filters, $filter, ''));
+            if ($slug !== '') {
+                $query->whereHas('taxonomies', fn (Builder $builder) => $builder
+                    ->where('type', $taxonomyType)
+                    ->where('slug', $slug));
+            }
+        }
+
         $access = (string) Arr::get($filters, 'access', '');
         if ($access === 'free') {
             $query->where(function (Builder $builder): void {
@@ -373,7 +388,6 @@ class ContentSearchService
     {
         $query = Content::query()
             ->with('taxonomies', 'offers')
-            ->orderByDesc('is_featured')
             ->orderBy('sort_order')
             ->orderByDesc('published_at')
             ->orderByDesc('updated_at');
@@ -445,6 +459,13 @@ class ContentSearchService
         $genre = trim((string) Arr::get($filters, 'genre', ''));
         if ($genre !== '') {
             $expressions[] = sprintf('genre_slugs = "%s"', $this->escapeFilterValue($genre));
+        }
+
+        foreach (self::TAXONOMY_SLUG_FILTERS as $filter => [, $attribute]) {
+            $slug = trim((string) Arr::get($filters, $filter, ''));
+            if ($slug !== '') {
+                $expressions[] = sprintf('%s = "%s"', $attribute, $this->escapeFilterValue($slug));
+            }
         }
 
         $access = (string) Arr::get($filters, 'access', '');
@@ -739,8 +760,6 @@ class ContentSearchService
             'country_names' => $countryNames->all(),
             'imdb_rating' => (float) ($content->imdb_rating ?? 0),
             'platform_rating' => (float) ($content->platform_rating ?? 0),
-            'is_featured' => (bool) $content->is_featured,
-            'is_trending' => (bool) $content->is_trending,
             'is_free' => $isFree,
             'lowest_price' => $isFree
                 ? 0.0
@@ -947,6 +966,9 @@ class ContentSearchService
                 'type',
                 'status',
                 'genre_slugs',
+                'collection_slugs',
+                'tag_slugs',
+                'badge_slugs',
                 'release_year',
                 'country_code',
                 'country_codes',
@@ -954,7 +976,6 @@ class ContentSearchService
                 'imdb_rating',
             ]),
             $index->updateSortableAttributes([
-                'is_featured',
                 'sort_order',
                 'release_year',
                 'published_timestamp',

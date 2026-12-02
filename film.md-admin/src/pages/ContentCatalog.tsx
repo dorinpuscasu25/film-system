@@ -188,8 +188,6 @@ export function ContentCatalog() {
       header: t("movies.table.flags"),
       render: (item: ContentRow) => (
         <div className="flex flex-wrap gap-2">
-          {item.is_featured ? <Badge variant="featured">{t("movies.badges.featured")}</Badge> : null}
-          {item.is_trending ? <Badge variant="ready">{t("movies.badges.trending")}</Badge> : null}
           {item.is_free ? <Badge variant="free">{t("movies.badges.free")}</Badge> : <Badge variant="paid">{formatMoney(item)}</Badge>}
           {item.offers_count > 0 ? <Badge variant="draft">{t("movies.badges.offers", { count: item.offers_count })}</Badge> : null}
         </div>

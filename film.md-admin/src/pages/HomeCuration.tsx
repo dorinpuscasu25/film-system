@@ -4,7 +4,6 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   PlusIcon,
-  SparklesIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useAdmin } from "../hooks/useAdmin";
@@ -41,8 +40,6 @@ const EMPTY_RULE_FILTERS: HomeCurationRuleFilters = {
   access: "all",
   sort_mode: "release_year_desc",
   matching_strategy: "any",
-  featured_only: false,
-  trending_only: false,
 };
 
 /** ro/ru/en always present; the section's extra languages kept as they come. */
@@ -175,14 +172,6 @@ function contentMatchesDynamicRules(
     return false;
   }
 
-  if (filters.featured_only && !content.is_featured) {
-    return false;
-  }
-
-  if (filters.trending_only && !content.is_trending) {
-    return false;
-  }
-
   if (!options || filters.taxonomy_ids.length === 0) {
     return true;
   }
@@ -224,11 +213,11 @@ function sortPreviewItems(items: HomeCurationContentOption[], section: HomeCurat
       case "release_year_asc":
         return (left.release_year ?? 0) - (right.release_year ?? 0);
       case "published_desc":
-        return Number(right.is_featured) - Number(left.is_featured) || (right.release_year ?? 0) - (left.release_year ?? 0);
+        return (right.release_year ?? 0) - (left.release_year ?? 0);
       case "imdb_desc":
         return Number(right.lowest_price === 0) - Number(left.lowest_price === 0) || (right.release_year ?? 0) - (left.release_year ?? 0);
       case "platform_desc":
-        return Number(right.is_trending) - Number(left.is_trending) || (right.release_year ?? 0) - (left.release_year ?? 0);
+        return (right.release_year ?? 0) - (left.release_year ?? 0);
       case "title_asc":
         return left.title.localeCompare(right.title);
       case "manual":
@@ -1353,49 +1342,6 @@ export function HomeCuration() {
                           </div>
                         </div>
 
-                        <div className="grid gap-3 md:grid-cols-2">
-                          <button
-                            type="button"
-                            onClick={() => updateSection(selectedSection.id ?? 0, (section) => ({
-                              ...section,
-                              rule_filters: {
-                                ...section.rule_filters,
-                                featured_only: !section.rule_filters.featured_only,
-                              },
-                            }))}
-                            disabled={!canEdit}
-                            className={cn(
-                              "rounded-xl border px-4 py-3 text-left transition-colors",
-                              selectedSection.rule_filters.featured_only
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-border hover:bg-accent/30",
-                            )}
-                          >
-                            <div className="font-medium">Doar featured</div>
-                            <div className="text-sm opacity-80">Include doar titluri marcate ca featured.</div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateSection(selectedSection.id ?? 0, (section) => ({
-                              ...section,
-                              rule_filters: {
-                                ...section.rule_filters,
-                                trending_only: !section.rule_filters.trending_only,
-                              },
-                            }))}
-                            disabled={!canEdit}
-                            className={cn(
-                              "rounded-xl border px-4 py-3 text-left transition-colors",
-                              selectedSection.rule_filters.trending_only
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-border hover:bg-accent/30",
-                            )}
-                          >
-                            <div className="font-medium">Doar trending</div>
-                            <div className="text-sm opacity-80">Păstrează doar titlurile cu flag de trend.</div>
-                          </button>
-                        </div>
-
                         <div className="space-y-4">
                           <div>
                             <h3 className="font-medium">Taxonomy filters</h3>
@@ -1478,12 +1424,6 @@ export function HomeCuration() {
                               <span className="rounded-full border px-2 py-0.5 text-[11px] uppercase tracking-wide text-muted-foreground">
                                 {content.type}
                               </span>
-                              {content.is_trending ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] uppercase tracking-wide text-muted-foreground">
-                                  <SparklesIcon className="h-3 w-3" />
-                                  În trend
-                                </span>
-                              ) : null}
                             </div>
                             <p className="text-sm text-muted-foreground">
                               {content.release_year ?? "TBD"} • {content.genres.join(", ") || "Fără genuri"} • {content.lowest_price === 0 ? "Gratuit" : `$${content.lowest_price}`}

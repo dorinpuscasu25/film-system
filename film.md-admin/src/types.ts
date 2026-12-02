@@ -981,8 +981,6 @@ export interface HomeCurationContentOption {
   hero_mobile_url: string | null;
   lowest_price: number;
   currency: string;
-  is_featured: boolean;
-  is_trending: boolean;
   is_publicly_visible: boolean;
   visibility_reason: string | null;
   genres: string[];
@@ -1006,8 +1004,6 @@ export interface HomeCurationRuleFilters {
   access: HomeSectionAccessMode;
   sort_mode: HomeSectionSortMode;
   matching_strategy: HomeSectionMatchStrategy;
-  featured_only: boolean;
-  trending_only: boolean;
 }
 
 export interface HomeCurationHeroSlide {
@@ -1274,8 +1270,6 @@ export interface AdminContent {
   episodes_count: number;
   subtitle_locales: TaxonomyLocale[];
   available_qualities: string[];
-  is_featured: boolean;
-  is_trending: boolean;
   is_free: boolean;
   lowest_price: number;
   price_amount: number;
@@ -1598,8 +1592,6 @@ export interface ContentPayload {
   }>;
   creator_ids?: number[];
   available_qualities: string[];
-  is_featured: boolean;
-  is_trending: boolean;
   is_free: boolean;
   price_amount?: number | null;
   currency?: string;

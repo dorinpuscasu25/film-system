@@ -82,6 +82,7 @@ struct PosterCard: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
+            if !content.taxonomyBadges.isEmpty { PosterBadgeRow(badges: content.taxonomyBadges) }
             PosterMetaLine(content: content)
         }
         .frame(width: width, alignment: .leading)
@@ -89,7 +90,26 @@ struct PosterCard: View {
     }
 }
 
-/// `[NOU] [GRATUIT] ★ 8,3 · 2022 · Dramă` on one line. When the card is narrow the genre
+/// The title's taxonomy badges (Hit, Exclusiv, ...) on their own line: as many as fit the card.
+private struct PosterBadgeRow: View {
+    let badges: [BadgeDTO]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: badges.count, through: 1, by: -1)), id: \.self) { count in
+                HStack(spacing: 4) {
+                    ForEach(badges.prefix(count), id: \.self) { badge in
+                        PosterBadge(title: (badge.label ?? "").uppercased(), fill: TaxonomyBadgeStyle.fill(badge), compact: true)
+                    }
+                }
+                .fixedSize()
+            }
+        }
+        .lineLimit(1)
+    }
+}
+
+/// `[GRATUIT] ★ 8,3 · 2022 · Dramă` on one line. When the card is narrow the genre
 /// goes first, then the year; the tags and the rating always stay.
 private struct PosterMetaLine: View {
     @Environment(FilmotecaModel.self) private var app
@@ -111,7 +131,6 @@ private struct PosterMetaLine: View {
         let rating = AppConfiguration.hidesRatingsForScreenshots ? nil : content.imdbRating.flatMap { $0 > 0 ? $0 : nil }
 
         return HStack(spacing: 5) {
-            if content.isNew { PosterBadge(title: app.tr("NOU"), fill: AnyShapeStyle(FilmotecaTheme.brandGradient), compact: true) }
             if content.isFree == true { PosterBadge(title: app.tr("GRATUIT"), fill: AnyShapeStyle(FilmotecaTheme.mint.gradient), compact: true) }
             if let rating {
                 HStack(spacing: 2) {
@@ -129,6 +148,14 @@ private struct PosterMetaLine: View {
         }
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// Fill for a badge from the admin taxonomy: the colour set on it there, else the brand gradient.
+enum TaxonomyBadgeStyle {
+    static func fill(_ badge: BadgeDTO) -> AnyShapeStyle {
+        if let color = badge.color.flatMap(Color.init(hex:)) { return AnyShapeStyle(color) }
+        return AnyShapeStyle(FilmotecaTheme.brandGradient)
     }
 }
 
@@ -197,7 +224,7 @@ struct MediaRow: View {
                     }
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 13) {
+                    LazyHStack(alignment: .top, spacing: 13) {
                         ForEach(items) { item in
                             NavigationLink(value: item) { PosterCard(content: item) }.buttonStyle(PressableCardStyle())
                         }
@@ -423,7 +450,7 @@ private struct TitleGrid: View {
                 if isLoading {
                     ProgressView().tint(FilmotecaTheme.accent).frame(maxWidth: .infinity).padding(60)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 18) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12, alignment: .top)], spacing: 18) {
                         ForEach(items) { item in
                             NavigationLink(value: item) { PosterCard(content: item, width: 108) }
                                 .buttonStyle(PressableCardStyle())

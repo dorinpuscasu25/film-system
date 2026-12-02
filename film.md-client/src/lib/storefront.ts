@@ -111,8 +111,6 @@ interface PublicContentCard {
   subtitle_locales?: string[] | null;
   genres: string[];
   badges?: PublicBadge[];
-  is_featured?: boolean;
-  is_trending?: boolean;
   is_free?: boolean;
   poster_url: string;
   backdrop_url: string;
@@ -200,7 +198,6 @@ interface HomeResponse {
     subtitle?: string | null;
     items: PublicContentCard[];
   }>;
-  featured: PublicContentCard[];
   free_to_watch: PublicContentCard[];
   latest: PublicContentCard[];
   movies: PublicContentCard[];
@@ -240,7 +237,15 @@ interface CatalogResponse {
     types?: Array<{ value: string; label: string; count: number }>;
     access?: Array<{ value: string; label: string; count: number }>;
   };
+  taxonomy?: CatalogTaxonomyFilter | null;
   search_engine?: "meilisearch" | "database";
+}
+
+/** The collection / tag / badge the catalog is filtered by (from a menu link), with its name. */
+export interface CatalogTaxonomyFilter {
+  type: "collection" | "tag" | "badge";
+  slug: string;
+  label: string;
 }
 
 export interface PublicCmsPage {
@@ -260,8 +265,10 @@ export interface PublicMenuItem {
   id: number;
   menu_id: number;
   parent_id: number | null;
+  /** Taken from what the item links to (page, film, content type, genre/collection/tag/badge). */
   label: string;
-  type: "page" | "content" | "custom";
+  /** "custom" only on older rows. */
+  type: "page" | "content" | "content_type" | "taxonomy" | "custom";
   resolved_url: string;
   target: "_self" | "_blank";
   active: boolean;
@@ -287,7 +294,6 @@ export interface HomeSections {
   hero: Movie | null;
   heroSlides: HomeHeroSlide[];
   sections: HomeCarouselSection[];
-  featured: Movie[];
   freeToWatch: Movie[];
   latest: Movie[];
   movies: Movie[];
@@ -298,6 +304,10 @@ export interface CatalogQuery {
   query?: string;
   type?: "movie" | "documentary" | "short" | "animation" | "series";
   genre?: string;
+  /** Exact collection / tag / badge slug (menu items link to these). */
+  collection?: string;
+  tag?: string;
+  badge?: string;
   access?: "free" | "paid";
   year?: string;
   country?: string;
@@ -327,6 +337,7 @@ export interface CatalogPageResult {
   pageSize: number;
   total: number;
   filters: CatalogFilters;
+  taxonomy: CatalogTaxonomyFilter | null;
   searchEngine: "meilisearch" | "database";
 }
 
@@ -477,8 +488,9 @@ function mapCardToMovie(item: PublicContentCard): Movie {
         }
       : undefined,
     isNew: badges.some((badge) => badge.slug === "new") || year >= currentYear - 1,
-    isTrending: Boolean(item.is_trending),
-    isFeatured: Boolean(item.is_featured),
+    badges: badges
+      .filter((badge) => badge?.label)
+      .map((badge) => ({ slug: badge.slug, label: badge.label, color: badge.color ?? null })),
     isFree: Boolean(item.is_free),
     type: item.type,
     typeLabel: item.type_label,
@@ -566,8 +578,9 @@ function mapDetailToMovie(item: PublicContentDetail): Movie {
         }
       : undefined,
     isNew: badges.some((badge) => badge.slug === "new") || year >= currentYear - 1,
-    isTrending: Boolean(item.is_trending),
-    isFeatured: Boolean(item.is_featured),
+    badges: badges
+      .filter((badge) => badge?.label)
+      .map((badge) => ({ slug: badge.slug, label: badge.label, color: badge.color ?? null })),
     isFree: Boolean(item.is_free),
     type: item.type,
     typeLabel: item.type_label,
@@ -635,7 +648,6 @@ export async function getHomeSections(locale: LocaleCode): Promise<HomeSections>
       sourceMode: section.source_mode ?? undefined,
       items: arrayOf(section.items).map(mapCardToMovie),
     })),
-    featured: arrayOf(response.featured).map(mapCardToMovie),
     freeToWatch: arrayOf(response.free_to_watch).map(mapCardToMovie),
     latest: arrayOf(response.latest).map(mapCardToMovie),
     movies: arrayOf(response.movies).map(mapCardToMovie),
@@ -649,6 +661,9 @@ export async function getCatalogPage(locale: LocaleCode, query: CatalogQuery = {
     query: query.query,
     type: query.type,
     genre: query.genre,
+    collection: query.collection,
+    tag: query.tag,
+    badge: query.badge,
     access: query.access,
     year: query.year,
     country: query.country,
@@ -670,6 +685,7 @@ export async function getCatalogPage(locale: LocaleCode, query: CatalogQuery = {
       types: normalizeCatalogFilterOptions(response.filters?.types),
       access: normalizeCatalogFilterOptions(response.filters?.access),
     },
+    taxonomy: response.taxonomy ?? null,
     searchEngine: response.search_engine ?? "database",
   };
 }

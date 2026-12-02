@@ -60,7 +60,7 @@ class PublicCmsController extends ApiController
             'location' => $location,
         ], function () use ($locale, $location): array {
             $menus = Menu::query()
-                ->with(['items.page', 'items.content'])
+                ->with(['items.page', 'items.content', 'items.taxonomy'])
                 ->where('location', $location)
                 ->where('active', true)
                 ->orderBy('id')

@@ -115,8 +115,6 @@ class HomeCurationApiTest extends TestCase
                         'access' => HomePageSection::ACCESS_ALL,
                         'sort_mode' => HomePageSection::SORT_RELEASE_YEAR_DESC,
                         'matching_strategy' => HomePageSection::MATCH_ANY,
-                        'featured_only' => false,
-                        'trending_only' => false,
                     ],
                 ],
             ],

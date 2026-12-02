@@ -26,7 +26,7 @@ struct ContentDetailView: View {
                             if let premiere = movie.premiereEvent { PremiereCountdown(premiere: premiere) }
                             primaryActions(movie)
                             if let tagline = movie.tagline, !tagline.isEmpty { Text(tagline).filmotecaTitle(.title3, weight: .semibold).foregroundStyle(.white.opacity(0.9)) }
-                            Text(movie.description ?? movie.shortDescription ?? "").font(.body).foregroundStyle(.white.opacity(0.78)).lineSpacing(4)
+                            MovieDescriptionView(movie: movie)
                             facts(movie)
                             if let seasons = movie.seasons, !seasons.isEmpty { episodesSection(movie, seasons: seasons) }
                             peopleSection(app.tr("Distribuție"), people: movie.cast ?? [])
@@ -132,7 +132,13 @@ struct ContentDetailView: View {
                         .offset(y: minY > 0 ? 0 : -minY * 0.4)
                 }
                 VStack(alignment: .leading, spacing: 11) {
-                    if movie.isTrending == true { Label(app.tr("ÎN TREND"), systemImage: "flame.fill").font(.caption2.weight(.black)).tracking(1.6).foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 5).background(FilmotecaTheme.brandGradient, in: Capsule()) }
+                    if !movie.taxonomyBadges.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(movie.taxonomyBadges, id: \.self) { badge in
+                                Text((badge.label ?? "").uppercased()).font(.caption2.weight(.black)).tracking(1.6).foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 5).background(TaxonomyBadgeStyle.fill(badge), in: Capsule())
+                            }
+                        }
+                    }
                     Text(movie.title).font(.system(size: 39, weight: .black, design: .serif)).lineLimit(3).shadow(radius: 8)
                     if let original = movie.originalTitle, original != movie.title { Text(original).font(.subheadline).italic().foregroundStyle(FilmotecaTheme.muted) }
                     HStack(spacing: 9) {
@@ -559,5 +565,59 @@ private struct PremiereCountdown: View {
         if let date = formatter.date(from: value) { return date }
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: value)
+    }
+}
+
+/// The description, with a "Read the description in" switch when the title has texts in extra
+/// languages (beyond ro/ru/en). A missing field falls back to the text in the app language.
+private struct MovieDescriptionView: View {
+    @Environment(FilmotecaModel.self) private var app
+    let movie: Content
+    @State private var selectedLocale: String?
+
+    private var translations: [ExtraTranslation] {
+        (movie.extraTranslations ?? []).filter { !$0.locale.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    var body: some View {
+        let selected = translations.first { $0.locale == selectedLocale }
+        let text = [selected?.description, selected?.shortDescription].compactMap { $0 }.first { !$0.isEmpty }
+            ?? movie.description ?? movie.shortDescription ?? ""
+
+        VStack(alignment: .leading, spacing: 10) {
+            if !translations.isEmpty {
+                Text(app.tr("Citește descrierea în:")).font(.caption.weight(.semibold)).foregroundStyle(FilmotecaTheme.muted)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        languageButton(app.locale.title, isActive: selected == nil) { selectedLocale = nil }
+                        ForEach(translations, id: \.locale) { translation in
+                            languageButton(translation.label ?? translation.locale.uppercased(), isActive: selected?.locale == translation.locale) {
+                                selectedLocale = translation.locale
+                            }
+                        }
+                    }
+                }
+            }
+            if let title = selected?.title, !title.isEmpty {
+                Text(title).font(.title3.weight(.bold)).foregroundStyle(.white)
+            }
+            if let tagline = selected?.tagline, !tagline.isEmpty {
+                Text(tagline).font(.subheadline).italic().foregroundStyle(FilmotecaTheme.muted)
+            }
+            Text(text).font(.body).foregroundStyle(.white.opacity(0.78)).lineSpacing(4)
+        }
+        .onChange(of: movie.slug) { selectedLocale = nil }
+    }
+
+    private func languageButton(_ label: String, isActive: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.caption.weight(.semibold))
+                .foregroundStyle(isActive ? .white : FilmotecaTheme.muted)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(isActive ? AnyShapeStyle(FilmotecaTheme.accent.opacity(0.22)) : AnyShapeStyle(Color.clear), in: Capsule())
+                .overlay(Capsule().stroke(isActive ? FilmotecaTheme.accent : Color.white.opacity(0.18)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }

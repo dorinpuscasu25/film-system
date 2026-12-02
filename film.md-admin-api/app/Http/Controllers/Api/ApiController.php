@@ -551,8 +551,6 @@ class ApiController extends Controller
             'audio_locales' => $audioLocales->all(),
             'subtitle_locales' => $subtitleLocales->all(),
             'available_qualities' => $resolvedQualities->values(),
-            'is_featured' => $content->is_featured,
-            'is_trending' => $content->is_trending,
             'is_free' => $resolvedIsFree,
             'price_amount' => (float) ($content->price_amount ?? 0),
             'currency' => $content->currency ?: Content::DEFAULT_CURRENCY,
@@ -705,8 +703,6 @@ class ApiController extends Controller
                     'color' => $badge['color'],
                 ])
                 ->values(),
-            'is_featured' => $adminData['is_featured'],
-            'is_trending' => $adminData['is_trending'],
             'is_free' => $adminData['is_free'],
             'poster_url' => $adminData['poster_url'],
             'backdrop_url' => $adminData['backdrop_url'],

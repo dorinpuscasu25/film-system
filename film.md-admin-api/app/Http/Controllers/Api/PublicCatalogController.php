@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Content;
+use App\Models\Taxonomy;
 use App\Models\HomePageSection;
 use App\Models\Offer;
 use App\Services\ContentSearchService;
@@ -102,6 +103,10 @@ class PublicCatalogController extends ApiController
             'query' => $request->query('query'),
             'type' => $request->query('type'),
             'genre' => $request->query('genre'),
+            // Menu items link to a collection, tag or badge as a catalog filter too.
+            'collection' => $request->query('collection'),
+            'tag' => $request->query('tag'),
+            'badge' => $request->query('badge'),
             'access' => $request->query('access'),
             'year' => $request->query('year'),
             'country' => $request->query('country'),
@@ -127,11 +132,34 @@ class PublicCatalogController extends ApiController
                 'page_size' => $result['page_size'] ?? $pageSize,
                 'total' => $result['total'] ?? 0,
                 'filters' => $result['filters'] ?? [],
+                // The collection / tag / badge filtered by, with its name for the filter chip.
+                'taxonomy' => $this->activeTaxonomyFilter($filters, $locale),
                 'search_engine' => $result['engine'] ?? 'database',
             ];
         });
 
         return $this->storefrontJson($payload);
+    }
+
+    private function activeTaxonomyFilter(array $filters, string $locale): ?array
+    {
+        foreach ([Taxonomy::TYPE_COLLECTION, Taxonomy::TYPE_TAG, Taxonomy::TYPE_BADGE] as $type) {
+            $slug = trim((string) ($filters[$type] ?? ''));
+            if ($slug === '') {
+                continue;
+            }
+
+            $taxonomy = Taxonomy::query()->where('type', $type)->where('slug', $slug)->where('active', true)->first();
+            $names = $taxonomy?->getTranslations('name') ?? [];
+
+            return [
+                'type' => $type,
+                'slug' => $slug,
+                'label' => ($names[$locale] ?? null) ?: ($names[Taxonomy::LOCALE_RO] ?? null) ?: collect($names)->filter()->first() ?: $slug,
+            ];
+        }
+
+        return null;
     }
 
     public function show(Request $request, string $identifier): JsonResponse
@@ -320,14 +348,7 @@ class PublicCatalogController extends ApiController
     protected function legacyHomeData(string $locale, ?string $countryCode = null): array
     {
         $allContent = $this->homePageService->publishedContentForHome();
-        $featured = $allContent
-            ->where('is_featured', true)
-            ->take(16)
-            ->filter(fn (Content $content) => $this->isCatalogVisible($content, $countryCode))
-            ->take(8)
-            ->values();
-        $hero = $featured->first()
-            ?? $allContent->take(24)->first(fn (Content $content) => $this->isCatalogVisible($content, $countryCode));
+        $hero = $allContent->take(24)->first(fn (Content $content) => $this->isCatalogVisible($content, $countryCode));
         $allPublished = $allContent
             ->take(40)
             ->filter(fn (Content $content) => $this->isCatalogVisible($content, $countryCode))
@@ -336,7 +357,8 @@ class PublicCatalogController extends ApiController
 
         return [
             'hero' => $hero ? $this->publicContentCardData($hero, $locale) : null,
-            'featured' => $featured->map(fn (Content $content) => $this->publicContentCardData($content, $locale))->values(),
+            // Kept empty for app versions that still read it; there is no "promoted" flag any more.
+            'featured' => [],
             'free_to_watch' => $allContent
                 ->filter(
                     fn (Content $content): bool => (bool) $content->is_free

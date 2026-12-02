@@ -92,8 +92,6 @@ type ContentFormState = {
   seasons: AdminContentSeason[];
   subtitle_locales: TaxonomyLocale[];
   available_qualities: string[];
-  is_featured: boolean;
-  is_trending: boolean;
   is_free: boolean;
   price_amount: number | "";
   currency: string;
@@ -324,8 +322,6 @@ function createEmptyFormState(): ContentFormState {
     seasons: [],
     subtitle_locales: ["ro"],
     available_qualities: ["HD"],
-    is_featured: false,
-    is_trending: false,
     is_free: false,
     price_amount: "",
     currency: "MDL",
@@ -808,8 +804,6 @@ function mapContentToForm(content: AdminContent): ContentFormState {
     })),
     subtitle_locales: content.subtitle_locales ?? [],
     available_qualities: content.available_qualities ?? [],
-    is_featured: content.is_featured,
-    is_trending: content.is_trending,
     is_free: content.is_free,
     price_amount: content.is_free ? "" : content.price_amount,
     currency: content.currency || "MDL",
@@ -1773,8 +1767,6 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
           meta: {},
         })),
       available_qualities: derivedAvailableQualities,
-      is_featured: formState.is_featured,
-      is_trending: formState.is_trending,
       is_free: formState.is_free,
       price_amount: formState.is_free ? 0 : Number(formState.price_amount),
       currency: "MDL",
@@ -3567,27 +3559,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
         </TabsContent>
 
         <TabsContent value="publishing" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Comportament în storefront</CardTitle>
-              <CardDescription>Controlezi vizibilitatea pe home, highlights și disponibilitatea publică.</CardDescription>
-            </CardHeader>
-            <CardContent className="grid gap-4 xl:grid-cols-2">
-              <FormField
-                label="Promovat"
-                type="toggle"
-                checked={formState.is_featured}
-                helperText="Poate apărea în secțiunile promovate și în hero-ul principal."
-                onChange={(event) => setFormState((current) => ({ ...current, is_featured: event.target.checked }))}
-              />
-              <FormField
-                label="În trend"
-                type="toggle"
-                checked={formState.is_trending}
-                helperText="Poate intra în highlights sau listări promo."
-                onChange={(event) => setFormState((current) => ({ ...current, is_trending: event.target.checked }))}
-              />
-              <Card className="xl:col-span-2">
+              <Card>
                 <CardHeader className="border-b pb-4">
                   <CardTitle className="text-lg">Subtitrări și calități playback</CardTitle>
                 </CardHeader>
@@ -3644,8 +3616,6 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                   </div>
                 </CardContent>
               </Card>
-            </CardContent>
-          </Card>
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between border-b pb-4">

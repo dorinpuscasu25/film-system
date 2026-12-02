@@ -72,11 +72,11 @@ struct HomeView: View {
         ].filter { !$0.items.isEmpty }
     }
 
-    /// Featured titles that aren't already the hero and have wide artwork.
+    /// Titles that aren't already the hero and have wide artwork.
     private func spotlightPicks(_ response: HomeResponse) -> [Content] {
         let heroSlugs = Set((response.heroSlides ?? []).map(\.content.slug) + [response.hero?.slug].compactMap { $0 })
         var seen = Set<String>()
-        let pool = response.featured + response.latest + (response.sections ?? []).flatMap(\.items)
+        let pool = response.latest + (response.sections ?? []).flatMap(\.items)
         let candidates = pool.filter { app.allows($0) && !heroSlugs.contains($0.slug) && !$0.backdropURL.isEmpty && seen.insert($0.slug).inserted }
         // Best-rated first, so the spotlight is worth the space.
         return candidates.sorted { ($0.imdbRating ?? 0) > ($1.imdbRating ?? 0) }.prefix(2).map { $0 }
@@ -90,13 +90,13 @@ struct HomeView: View {
             let slide = slides[viewModel.heroIndex]
             return URL(string: slide.mobileImageURL ?? slide.desktopImageURL)
         }
-        return (home.hero ?? home.featured.first)?.heroURL
+        return (home.hero ?? home.latest.first)?.heroURL
     }
 
     @ViewBuilder private func hero(_ home: HomeResponse) -> some View {
         let slides = heroSlides(home)
         let slide = slides.indices.contains(viewModel.heroIndex) ? slides[viewModel.heroIndex] : nil
-        let content = slide?.content ?? home.hero.flatMap { app.allows($0) ? $0 : nil } ?? home.featured.first(where: app.allows)
+        let content = slide?.content ?? home.hero.flatMap { app.allows($0) ? $0 : nil } ?? home.latest.first(where: app.allows)
         if let content {
             ZStack(alignment: .bottomLeading) {
                 ZStack {
@@ -192,7 +192,7 @@ struct HomeView: View {
             SectionHeader(title: app.t("continue"), gradient: FilmotecaTheme.brandGradient)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 13) { ForEach(viewModel.continueItems) { item in
-                    NavigationLink(value: Content(numericID: nil, slug: item.contentSlug, type: "movie", typeLabel: nil, title: item.title ?? item.contentSlug, originalTitle: nil, shortDescription: nil, tagline: nil, description: nil, releaseYear: nil, countryName: nil, countryNames: nil, imdbRating: nil, platformRating: nil, runtimeMinutes: nil, ageRating: nil, audioLocales: nil, subtitleLocales: nil, genres: [], badges: nil, isFeatured: nil, isTrending: nil, isFree: nil, posterURL: item.posterURL ?? "", backdropURL: item.posterURL ?? "", heroDesktopURL: nil, heroMobileURL: nil, trailerURL: nil, previewImages: nil, premiereEvent: nil, lowestPrice: nil, currency: nil, cast: nil, crew: nil, videos: nil, seasons: nil, offers: nil)) {
+                    NavigationLink(value: Content(numericID: nil, slug: item.contentSlug, type: "movie", typeLabel: nil, title: item.title ?? item.contentSlug, originalTitle: nil, shortDescription: nil, tagline: nil, description: nil, releaseYear: nil, countryName: nil, countryNames: nil, imdbRating: nil, platformRating: nil, runtimeMinutes: nil, ageRating: nil, audioLocales: nil, subtitleLocales: nil, genres: [], badges: nil, isFree: nil, posterURL: item.posterURL ?? "", backdropURL: item.posterURL ?? "", heroDesktopURL: nil, heroMobileURL: nil, trailerURL: nil, previewImages: nil, premiereEvent: nil, lowestPrice: nil, currency: nil, cast: nil, crew: nil, videos: nil, seasons: nil, offers: nil)) {
                         VStack(alignment: .leading, spacing: 7) {
                             RemoteImage(url: URL(string: item.posterURL ?? "")).frame(width: 210, height: 118).clipShape(RoundedRectangle(cornerRadius: 12)).overlay { Image(systemName: "play.circle.fill").font(.system(size: 34)).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.35)) }
                             GeometryReader { geo in ZStack(alignment: .leading) { Capsule().fill(.white.opacity(0.18)); Capsule().fill(FilmotecaTheme.brandGradient).frame(width: geo.size.width * min(item.progressPercent / 100, 1)) } }.frame(height: 3)

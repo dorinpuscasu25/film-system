@@ -9,7 +9,6 @@ use App\Models\Menu;
 use App\Models\MenuItem;
 use App\Models\Taxonomy;
 use App\Services\StorefrontCacheService;
-use App\Support\ExtraLocales;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -28,7 +27,7 @@ class MenuItemController extends ApiController
         $this->storefrontCache->clear();
 
         return response()->json([
-            'item' => self::itemData($item->fresh(['page', 'content']), $this->adminLocale()),
+            'item' => self::itemData($item->fresh(['page', 'content', 'taxonomy']), $this->adminLocale()),
         ], Response::HTTP_CREATED);
     }
 
@@ -38,13 +37,14 @@ class MenuItemController extends ApiController
 
         $payload = $this->validatedPayload($request, $menu, $item);
         $item->fill($payload);
-        $item->replaceTranslations('title', $payload['title']);
+        // Items have no titles of their own any more; the label comes from the target.
+        $item->replaceTranslations('title', []);
         $item->save();
         $this->updateChildrenDepth($item);
         $this->storefrontCache->clear();
 
         return response()->json([
-            'item' => self::itemData($item->fresh(['page', 'content']), $this->adminLocale()),
+            'item' => self::itemData($item->fresh(['page', 'content', 'taxonomy']), $this->adminLocale()),
         ]);
     }
 
@@ -94,7 +94,7 @@ class MenuItemController extends ApiController
         }
         $this->storefrontCache->clear();
 
-        return response()->json(['items' => $menu->fresh(['items.page', 'items.content'])->items->map(
+        return response()->json(['items' => $menu->fresh(['items.page', 'items.content', 'items.taxonomy'])->items->map(
             fn (MenuItem $item) => self::itemData($item, $this->adminLocale()),
         )->values()]);
     }
@@ -105,12 +105,13 @@ class MenuItemController extends ApiController
             'id' => $item->id,
             'menu_id' => $item->menu_id,
             'parent_id' => $item->parent_id,
-            'title' => $item->getTranslations('title'),
             'label' => self::resolvedTitle($item, $locale),
             'type' => $item->type,
             'cms_page_id' => $item->cms_page_id,
             'content_id' => $item->content_id,
-            'url' => $item->url,
+            'taxonomy_id' => $item->taxonomy_id,
+            'taxonomy_type' => $item->type === MenuItem::TYPE_TAXONOMY ? $item->taxonomy?->type : null,
+            'content_type' => $item->content_type,
             'resolved_url' => self::resolvedUrl($item, $locale),
             'target' => $item->target,
             'active' => $item->active,
@@ -121,30 +122,29 @@ class MenuItemController extends ApiController
         ];
     }
 
+    /** The label comes from what the item links to, in that element's own translations. */
     public static function resolvedTitle(MenuItem $item, string $locale): string
     {
-        $customTitle = $item->getTranslation('title', $locale, false)
-            ?: $item->getTranslation('title', Taxonomy::LOCALE_RO, false)
-            ?: collect($item->getTranslations('title'))->filter()->first();
-
-        if ($customTitle) {
-            return $customTitle;
-        }
-
         if ($item->type === MenuItem::TYPE_PAGE && $item->page) {
-            return $item->page->getTranslation('title', $locale, false)
-                ?: $item->page->getTranslation('title', Taxonomy::LOCALE_RO, false)
-                ?: collect($item->page->getTranslations('title'))->filter()->first()
-                ?: '';
+            return self::localized($item->page->getTranslations('title'), $locale) ?: '';
         }
 
         if ($item->type === MenuItem::TYPE_CONTENT && $item->content) {
-            return $item->content->getTranslation('title', $locale, false)
-                ?: $item->content->getTranslation('title', Taxonomy::LOCALE_RO, false)
-                ?: $item->content->original_title;
+            return self::localized($item->content->getTranslations('title'), $locale)
+                ?: (string) $item->content->original_title;
         }
 
-        return $item->url ?: 'Item';
+        if ($item->type === MenuItem::TYPE_TAXONOMY && $item->taxonomy) {
+            return self::localized($item->taxonomy->getTranslations('name'), $locale) ?: $item->taxonomy->slug;
+        }
+
+        if ($item->type === MenuItem::TYPE_CONTENT_TYPE && $item->content_type) {
+            return self::localized(MenuItem::contentTypeLabels()[$item->content_type] ?? [], $locale)
+                ?: ucfirst($item->content_type);
+        }
+
+        // Legacy custom-URL rows keep their own title until they are edited.
+        return self::localized($item->getTranslations('title'), $locale) ?: ($item->url ?: 'Item');
     }
 
     public static function resolvedUrl(MenuItem $item, string $locale): string
@@ -160,6 +160,15 @@ class MenuItemController extends ApiController
             return '/movie/' . $item->content->slug;
         }
 
+        if ($item->type === MenuItem::TYPE_TAXONOMY && $item->taxonomy) {
+            // The storefront catalog filters by ?genre=, ?collection=, ?tag= or ?badge=.
+            return '/search?' . http_build_query([$item->taxonomy->type => $item->taxonomy->slug]);
+        }
+
+        if ($item->type === MenuItem::TYPE_CONTENT_TYPE && $item->content_type) {
+            return '/search?' . http_build_query(['type' => $item->content_type]);
+        }
+
         return $item->url ?: '#';
     }
 
@@ -169,42 +178,53 @@ class MenuItemController extends ApiController
             return false;
         }
 
-        if ($item->type === MenuItem::TYPE_PAGE) {
-            return $item->page?->status === CmsPage::STATUS_PUBLISHED;
-        }
+        return match ($item->type) {
+            MenuItem::TYPE_PAGE => $item->page?->status === CmsPage::STATUS_PUBLISHED,
+            MenuItem::TYPE_CONTENT => $item->content?->status === Content::STATUS_PUBLISHED,
+            MenuItem::TYPE_TAXONOMY => $item->taxonomy !== null
+                && $item->taxonomy->active
+                && in_array($item->taxonomy->type, MenuItem::linkableTaxonomyTypes(), true),
+            MenuItem::TYPE_CONTENT_TYPE => in_array($item->content_type, Content::availableTypes(), true),
+            default => trim((string) $item->url) !== '',
+        };
+    }
 
-        if ($item->type === MenuItem::TYPE_CONTENT) {
-            return $item->content?->status === Content::STATUS_PUBLISHED;
-        }
-
-        return trim((string) $item->url) !== '';
+    /** The value in the locale, else in RO, else the first one set. */
+    private static function localized(array $translations, string $locale): string
+    {
+        return (string) (($translations[$locale] ?? null)
+            ?: ($translations[Taxonomy::LOCALE_RO] ?? null)
+            ?: collect($translations)->filter()->first()
+            ?: '');
     }
 
     private function validatedPayload(Request $request, Menu $menu, ?MenuItem $item = null): array
     {
         $request->validate([
-            'title' => ['nullable', 'array'],
             'type' => ['required', Rule::in(array_keys(MenuItem::types()))],
-            'cms_page_id' => ['nullable', 'integer', Rule::exists('cms_pages', 'id')],
-            'content_id' => ['nullable', 'integer', Rule::exists('contents', 'id')],
-            'url' => ['nullable', 'string', 'max:2048'],
+            'cms_page_id' => ['nullable', 'integer', Rule::exists('cms_pages', 'id'), 'required_if:type,' . MenuItem::TYPE_PAGE],
+            'content_id' => ['nullable', 'integer', Rule::exists('contents', 'id'), 'required_if:type,' . MenuItem::TYPE_CONTENT],
+            'taxonomy_id' => [
+                'nullable', 'integer', 'required_if:type,' . MenuItem::TYPE_TAXONOMY,
+                Rule::exists('taxonomies', 'id')->whereIn('type', MenuItem::linkableTaxonomyTypes()),
+            ],
+            'content_type' => ['nullable', 'required_if:type,' . MenuItem::TYPE_CONTENT_TYPE, Rule::in(Content::availableTypes())],
             'target' => ['required', Rule::in(['_self', '_blank'])],
             'active' => ['boolean'],
             'nestable' => ['boolean'],
             'parent_id' => ['nullable', 'integer', Rule::exists('menu_items', 'id')->where('menu_id', $menu->id)],
             'sort_order' => ['nullable', 'integer', 'min:0'],
+        ], [
+            'type.in' => 'Alege un tip de item: pagină, film, tip de conținut sau taxonomie.',
+            'cms_page_id.required_if' => 'Selectează o pagină.',
+            'content_id.required_if' => 'Selectează un film.',
+            'taxonomy_id.required_if' => 'Selectează un gen, o colecție, un tag sau un badge.',
+            'taxonomy_id.exists' => 'Selectează un gen, o colecție, un tag sau un badge.',
+            'content_type.required_if' => 'Selectează un tip de conținut.',
+            'content_type.in' => 'Selectează un tip de conținut.',
         ]);
 
         $type = $request->input('type');
-        if ($type === MenuItem::TYPE_PAGE && ! $request->integer('cms_page_id')) {
-            abort(response()->json(['message' => 'Selectează o pagină.'], Response::HTTP_UNPROCESSABLE_ENTITY));
-        }
-        if ($type === MenuItem::TYPE_CONTENT && ! $request->integer('content_id')) {
-            abort(response()->json(['message' => 'Selectează un film.'], Response::HTTP_UNPROCESSABLE_ENTITY));
-        }
-        if ($type === MenuItem::TYPE_CUSTOM && ! trim((string) $request->input('url'))) {
-            abort(response()->json(['message' => 'Introdu un URL custom.'], Response::HTTP_UNPROCESSABLE_ENTITY));
-        }
         if ($item && $request->integer('parent_id') === $item->id) {
             abort(response()->json(['message' => 'Un item nu poate fi propriul părinte.'], Response::HTTP_UNPROCESSABLE_ENTITY));
         }
@@ -226,11 +246,12 @@ class MenuItemController extends ApiController
 
         return [
             'parent_id' => $parent?->id,
-            'title' => ExtraLocales::localized($request->input('title', []), $menu->extraLocales()),
             'type' => $type,
             'cms_page_id' => $type === MenuItem::TYPE_PAGE ? $request->integer('cms_page_id') : null,
             'content_id' => $type === MenuItem::TYPE_CONTENT ? $request->integer('content_id') : null,
-            'url' => $type === MenuItem::TYPE_CUSTOM ? trim((string) $request->input('url')) : null,
+            'taxonomy_id' => $type === MenuItem::TYPE_TAXONOMY ? $request->integer('taxonomy_id') : null,
+            'content_type' => $type === MenuItem::TYPE_CONTENT_TYPE ? (string) $request->input('content_type') : null,
+            'url' => null,
             'target' => $request->input('target', '_self'),
             'active' => (bool) $request->boolean('active', true),
             'nestable' => (bool) $request->boolean('nestable', false),

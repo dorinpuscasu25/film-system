@@ -88,7 +88,7 @@ private fun HomeContent(
     onOpenDetail: (String) -> Unit,
     onResume: (String) -> Unit,
 ) {
-    // Auto-rotate the hero through featured titles, Netflix-style.
+    // Auto-rotate the hero through the hero and the latest titles, Netflix-style.
     var heroIndex by remember(state.heroes) { mutableIntStateOf(0) }
     LaunchedEffect(state.heroes) {
         if (state.heroes.size > 1) {

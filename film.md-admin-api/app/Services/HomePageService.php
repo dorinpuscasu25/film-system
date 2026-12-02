@@ -227,14 +227,6 @@ class HomePageService
             });
         }
 
-        if ((bool) data_get($filters, 'featured_only', false)) {
-            $query->where('is_featured', true);
-        }
-
-        if ((bool) data_get($filters, 'trending_only', false)) {
-            $query->where('is_trending', true);
-        }
-
         match ($sortMode) {
             HomePageSection::SORT_RELEASE_YEAR_ASC => $query->orderBy('release_year')->orderBy('original_title'),
             HomePageSection::SORT_PUBLISHED_DESC => $query->orderByDesc('published_at')->orderByDesc('release_year'),
@@ -270,7 +262,6 @@ class HomePageService
         }
 
         return $this->publishedContent ??= $this->publishedContentQuery()
-            ->orderByDesc('is_featured')
             ->orderBy('sort_order')
             ->orderByDesc('published_at')
             ->orderByDesc('release_year')

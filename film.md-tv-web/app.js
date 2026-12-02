@@ -104,7 +104,7 @@
       var body = document.getElementById('home-body');
       if (!res.ok || !res.data) { body.innerHTML = '<div class="error">Nu am putut încărca catalogul.</div>'; return; }
       var h = res.data;
-      var hero = h.hero || (h.featured && h.featured[0]);
+      var hero = h.hero || (h.latest && h.latest[0]);
       var rows = buildRows(h);
       var html = '';
       if (hero) html += renderHero(hero);
@@ -123,7 +123,6 @@
     if (h.latest && h.latest.length) rows.push({ title: 'Adăugate recent', items: h.latest });
     if (h.movies && h.movies.length) rows.push({ title: 'Filme', items: h.movies });
     if (h.series && h.series.length) rows.push({ title: 'Seriale', items: h.series });
-    if (h.featured && h.featured.length) rows.push({ title: 'Promovate', items: h.featured });
     // de-dup by title
     var seen = {}, out = '';
     rows.forEach(function (r) {

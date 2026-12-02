@@ -89,8 +89,6 @@ class HomePageSectionSeeder extends Seeder
                 'access' => HomePageSection::ACCESS_ALL,
                 'sort_mode' => HomePageSection::SORT_RELEASE_YEAR_DESC,
                 'matching_strategy' => HomePageSection::MATCH_ANY,
-                'featured_only' => false,
-                'trending_only' => true,
             ],
         ]);
 
@@ -113,8 +111,6 @@ class HomePageSectionSeeder extends Seeder
                 'access' => HomePageSection::ACCESS_ALL,
                 'sort_mode' => HomePageSection::SORT_RELEASE_YEAR_DESC,
                 'matching_strategy' => HomePageSection::MATCH_ANY,
-                'featured_only' => false,
-                'trending_only' => false,
             ],
         ]);
 
@@ -137,8 +133,6 @@ class HomePageSectionSeeder extends Seeder
                 'access' => HomePageSection::ACCESS_ALL,
                 'sort_mode' => HomePageSection::SORT_IMDB_DESC,
                 'matching_strategy' => HomePageSection::MATCH_ANY,
-                'featured_only' => false,
-                'trending_only' => false,
             ],
         ]);
 
@@ -167,8 +161,6 @@ class HomePageSectionSeeder extends Seeder
                 'access' => HomePageSection::ACCESS_ALL,
                 'sort_mode' => HomePageSection::SORT_MANUAL,
                 'matching_strategy' => HomePageSection::MATCH_ANY,
-                'featured_only' => false,
-                'trending_only' => false,
             ],
         ]);
     }

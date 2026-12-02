@@ -39,7 +39,6 @@ class ContentController extends ApiController
             : [
                 'items' => $this->contentScope->scopeContentQuery($user, Content::query())
                 ->with('taxonomies', 'offers')
-                ->orderByDesc('is_featured')
                 ->orderBy('sort_order')
                 ->orderByDesc('published_at')
                 ->orderByDesc('updated_at')

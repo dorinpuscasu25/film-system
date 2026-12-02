@@ -134,8 +134,6 @@ class StoreContentRequest extends FormRequest
             'rights_holder_id' => ['nullable', 'integer', Rule::exists('content_creators', 'id')],
             'creator_ids' => ['nullable', 'array'],
             'creator_ids.*' => ['integer', Rule::exists('content_creators', 'id')],
-            'is_featured' => ['sometimes', 'boolean'],
-            'is_trending' => ['sometimes', 'boolean'],
             'is_free' => ['sometimes', 'boolean'],
             'price_amount' => ['nullable', 'numeric', 'min:0', 'max:9999.99'],
             'currency' => ['nullable', 'string', 'size:3'],
@@ -356,8 +354,6 @@ class StoreContentRequest extends FormRequest
             'premiere_events' => $this->normalizePremiereEvents(),
             // Null = leave the titular as it is (a client that doesn't send it must not clear it).
             'rights_holder' => $this->rightsHolderChange(),
-            'is_featured' => $this->boolean('is_featured', false),
-            'is_trending' => $this->boolean('is_trending', false),
             'is_free' => $this->boolean('is_free', false),
             'price_amount' => $this->filled('price_amount') ? (float) $this->input('price_amount') : 0,
             'currency' => strtoupper((string) ($this->input('currency') ?: Content::DEFAULT_CURRENCY)),

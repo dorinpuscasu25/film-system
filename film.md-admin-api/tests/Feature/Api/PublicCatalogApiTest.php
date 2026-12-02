@@ -38,7 +38,8 @@ class PublicCatalogApiTest extends TestCase
             ->assertJsonPath('hero_slides.0.title', 'Carbon')
             ->assertJsonPath('sections.0.title', 'În trend acum')
             ->assertJsonPath('sections.1.source_mode', HomePageSection::SOURCE_DYNAMIC)
-            ->assertJsonPath('featured.0.hero_desktop_url', 'https://picsum.photos/seed/carbon-hero-desktop/1600/760');
+            ->assertJsonPath('featured', [])
+            ->assertJsonPath('hero.hero_desktop_url', 'https://picsum.photos/seed/carbon-hero-desktop/1600/760');
     }
 
     public function test_public_home_exposes_a_revalidated_cache_version(): void

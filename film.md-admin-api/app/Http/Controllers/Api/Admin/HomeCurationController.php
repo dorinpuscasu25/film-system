@@ -85,7 +85,6 @@ class HomeCurationController extends ApiController
     {
         return Content::query()
             ->with('taxonomies', 'offers', 'formats', 'rightsWindows')
-            ->orderByDesc('is_featured')
             ->orderBy('sort_order')
             ->orderByDesc('published_at')
             ->orderByDesc('updated_at')
@@ -109,8 +108,6 @@ class HomeCurationController extends ApiController
                     'hero_mobile_url' => $content->hero_mobile_url,
                     'lowest_price' => $card['lowest_price'],
                     'currency' => $card['currency'],
-                    'is_featured' => (bool) $content->is_featured,
-                    'is_trending' => (bool) $content->is_trending,
                     'is_publicly_visible' => $isCurrentlyPublished && $hasPlaybackSource,
                     'visibility_reason' => match (true) {
                         ! $isCurrentlyPublished => 'Titlul nu este publicat sau are publicarea programată.',
@@ -213,8 +210,6 @@ class HomeCurationController extends ApiController
                 'access' => HomePageSection::ACCESS_ALL,
                 'sort_mode' => HomePageSection::SORT_RELEASE_YEAR_DESC,
                 'matching_strategy' => HomePageSection::MATCH_ANY,
-                'featured_only' => false,
-                'trending_only' => false,
             ],
             'hero_slides' => $heroSlides->all(),
             'meta' => $section->meta ?? [],

@@ -9,7 +9,7 @@ struct SearchView: View {
         _viewModel = State(initialValue: SearchViewModel(container: container))
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 105), spacing: 11)]
+    private let columns = [GridItem(.adaptive(minimum: 105), spacing: 11, alignment: .top)]
 
     var body: some View {
         ScrollView {

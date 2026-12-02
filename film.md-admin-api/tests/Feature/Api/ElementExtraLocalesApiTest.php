@@ -17,8 +17,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * Extra languages (beyond ro/ru/en) on each element, as on titles: taxonomies, menus (their items
- * follow the menu), CMS pages (not the slug), home sections (their hero slides follow) and the
+ * Extra languages (beyond ro/ru/en) on each element, as on titles: taxonomies, menus (their items take
+ * their labels from what they link to), CMS pages (not the slug), home sections (their hero slides follow) and the
  * SEO / contact texts.
  */
 class ElementExtraLocalesApiTest extends TestCase
@@ -60,28 +60,18 @@ class ElementExtraLocalesApiTest extends TestCase
         $this->assertArrayNotHasKey('de', Taxonomy::query()->findOrFail($id)->getTranslations('name'));
     }
 
-    public function test_menu_languages_apply_to_its_items_and_a_page_keeps_its_slug_in_ro_ru_en(): void
+    public function test_a_menu_gets_an_extra_language_and_a_page_keeps_its_slug_in_ro_ru_en(): void
     {
         $menuId = $this->postJson('/api/v1/admin/menus', [
             'name' => ['ro' => 'Meniu', 'ru' => 'Меню', 'en' => 'Menu', 'fr' => 'Menu principal'],
             'location' => 'footer', 'active' => true, 'extra_locales' => ['fr'],
         ], $this->auth)->assertCreated()->assertJsonPath('menu.extra_locales', ['fr'])->json('menu.id');
 
-        $itemId = $this->postJson("/api/v1/admin/menus/{$menuId}/items", [
-            'title' => ['ro' => 'Despre', 'ru' => '', 'en' => 'About', 'fr' => 'À propos', 'de' => 'Über'],
-            'type' => 'custom', 'url' => '/despre', 'target' => '_self',
-        ], $this->auth)->assertCreated()->json('item.id');
-        $menu = Menu::query()->findOrFail($menuId);
-        $item = $menu->items()->findOrFail($itemId);
-        // Only the menu's languages are kept on its items.
-        $this->assertSame('À propos', $item->getTranslation('title', 'fr', false));
-        $this->assertArrayNotHasKey('de', $item->getTranslations('title'));
-
-        // Removing the language from the menu removes it from the items too.
+        // Items have no titles of their own: an item's label comes from what it links to.
         $this->patchJson("/api/v1/admin/menus/{$menuId}", [
             'name' => ['ro' => 'Meniu', 'ru' => 'Меню', 'en' => 'Menu'], 'location' => 'footer', 'active' => true, 'extra_locales' => [],
-        ], $this->auth)->assertOk();
-        $this->assertArrayNotHasKey('fr', $item->fresh()->getTranslations('title'));
+        ], $this->auth)->assertOk()->assertJsonPath('menu.extra_locales', []);
+        $this->assertArrayNotHasKey('fr', Menu::query()->findOrFail($menuId)->getTranslations('name'));
 
         $pageId = $this->postJson('/api/v1/admin/pages', [
             'title' => ['ro' => 'Despre noi', 'ru' => '', 'en' => 'About us', 'it' => 'Chi siamo'],

@@ -62,7 +62,6 @@ export const MOCK_MOVIES: Movie[] = [
 
   trailerUrl: 'mock-trailer-url',
   isNew: true,
-  isTrending: true,
   type: 'movie'
 },
 {
@@ -151,7 +150,6 @@ export const MOCK_MOVIES: Movie[] = [
   }],
   trailerUrl: 'mock-trailer-url',
   isNew: false,
-  isTrending: true,
   type: 'movie'
 },
 {
@@ -185,7 +183,6 @@ export const MOCK_MOVIES: Movie[] = [
 
   trailerUrl: 'mock-trailer-url',
   isNew: true,
-  isTrending: true,
   type: 'series',
   seasons: 1,
   episodes: 10
@@ -221,7 +218,6 @@ export const MOCK_MOVIES: Movie[] = [
 
   trailerUrl: 'mock-trailer-url',
   isNew: false,
-  isTrending: false,
   type: 'movie'
 },
 {
@@ -255,7 +251,6 @@ export const MOCK_MOVIES: Movie[] = [
 
   trailerUrl: 'mock-trailer-url',
   isNew: false,
-  isTrending: true,
   type: 'movie'
 },
 {
@@ -289,7 +284,6 @@ export const MOCK_MOVIES: Movie[] = [
 
   trailerUrl: 'mock-trailer-url',
   isNew: false,
-  isTrending: false,
   type: 'movie'
 },
 {
@@ -323,7 +317,6 @@ export const MOCK_MOVIES: Movie[] = [
 
   trailerUrl: 'mock-trailer-url',
   isNew: false,
-  isTrending: false,
   type: 'movie'
 },
 {
@@ -430,7 +423,6 @@ export const MOCK_MOVIES: Movie[] = [
   }],
   trailerUrl: 'mock-trailer-url',
   isNew: false,
-  isTrending: true,
   type: 'series',
   seasons: 2,
   episodes: 9
@@ -466,7 +458,6 @@ export const MOCK_MOVIES: Movie[] = [
 
   trailerUrl: 'mock-trailer-url',
   isNew: true,
-  isTrending: false,
   type: 'movie'
 }];
 

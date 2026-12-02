@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { PlayIcon, HeartIcon } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Movie } from '../types';
-import { Badge } from './Badge';
+import { Badge, TaxonomyBadge } from './Badge';
 import { StarRating } from './StarRating';
 import { useWallet } from '../contexts/WalletContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -83,11 +83,14 @@ export function MovieCard({ movie, fluid = false }: MovieCardProps) {
       ) : null}
       
 
-      {/* Badges */}
-      <div className="absolute top-2 left-2 flex flex-col space-y-1">
-        {movie.isNew && <Badge variant="new" text={t("movie.new_release")} />}
-        {movie.isTrending && <Badge variant="trending" text={t("movie.trending")} />}
-      </div>
+      {/* Badges: only the ones set on the title in the admin taxonomy. */}
+      {movie.badges && movie.badges.length > 0 ? (
+        <div className="absolute top-2 left-2 flex flex-col items-start space-y-1">
+          {movie.badges.map((badge) => (
+            <TaxonomyBadge key={badge.slug} badge={badge} />
+          ))}
+        </div>
+      ) : null}
 
       {/* Price + Favorite */}
       <div className="absolute top-2 right-2 flex flex-col items-end space-y-1">

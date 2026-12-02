@@ -37,8 +37,6 @@ class UpdateHomePageSectionsRequest extends FormRequest
             'sections.*.rule_filters.access' => ['nullable', Rule::in(HomePageSection::availableAccessModes())],
             'sections.*.rule_filters.sort_mode' => ['nullable', Rule::in(HomePageSection::availableSortModes())],
             'sections.*.rule_filters.matching_strategy' => ['nullable', Rule::in(HomePageSection::availableMatchStrategies())],
-            'sections.*.rule_filters.featured_only' => ['nullable', 'boolean'],
-            'sections.*.rule_filters.trending_only' => ['nullable', 'boolean'],
             'sections.*.hero_slides' => ['nullable', 'array'],
             'sections.*.hero_slides.*.id' => ['nullable', 'string', 'max:64'],
             'sections.*.hero_slides.*.content_id' => ['required', 'integer', Rule::exists('contents', 'id')],
@@ -180,8 +178,6 @@ class UpdateHomePageSectionsRequest extends FormRequest
             'access' => (string) data_get($filters, 'access', HomePageSection::ACCESS_ALL),
             'sort_mode' => (string) data_get($filters, 'sort_mode', HomePageSection::SORT_RELEASE_YEAR_DESC),
             'matching_strategy' => (string) data_get($filters, 'matching_strategy', HomePageSection::MATCH_ANY),
-            'featured_only' => (bool) data_get($filters, 'featured_only', false),
-            'trending_only' => (bool) data_get($filters, 'trending_only', false),
         ];
     }
 

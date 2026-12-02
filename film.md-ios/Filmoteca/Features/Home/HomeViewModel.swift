@@ -32,14 +32,12 @@ final class HomeViewModel {
         }
     }
 
-    /// Trending titles first, topped up from the featured shelf, ten at most and no repeats.
+    /// Best-rated titles from the home shelves, ten at most and no repeats.
     func topTen(allowing allows: (Content) -> Bool) -> [Content] {
         guard let response else { return [] }
-        let pool = (response.sections ?? []).flatMap(\.items) + response.featured + response.latest
+        let pool = (response.sections ?? []).flatMap(\.items) + response.latest
         var seen = Set<String>()
         let unique = pool.filter { allows($0) && seen.insert($0.slug).inserted }
-        let trending = unique.filter { $0.isTrending == true }
-        let rest = unique.filter { $0.isTrending != true }.sorted { ($0.imdbRating ?? 0) > ($1.imdbRating ?? 0) }
-        return Array((trending + rest).prefix(10))
+        return Array(unique.sorted { ($0.imdbRating ?? 0) > ($1.imdbRating ?? 0) }.prefix(10))
     }
 }

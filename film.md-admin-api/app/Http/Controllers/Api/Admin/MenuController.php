@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\ApiController;
 use App\Models\CmsPage;
 use App\Models\Content;
 use App\Models\Menu;
+use App\Models\MenuItem;
 use App\Models\Taxonomy;
 use App\Services\StorefrontCacheService;
 use App\Support\ExtraLocales;
@@ -17,6 +18,13 @@ use Symfony\Component\HttpFoundation\Response;
 
 class MenuController extends ApiController
 {
+    private const TAXONOMY_TYPE_LABELS = [
+        Taxonomy::TYPE_GENRE => 'Gen',
+        Taxonomy::TYPE_COLLECTION => 'Colecție',
+        Taxonomy::TYPE_TAG => 'Tag',
+        Taxonomy::TYPE_BADGE => 'Badge',
+    ];
+
     public function __construct(
         protected StorefrontCacheService $storefrontCache,
     ) {}
@@ -44,7 +52,7 @@ class MenuController extends ApiController
     public function show(Menu $menu): JsonResponse
     {
         $locale = $this->adminLocale();
-        $menu->load(['items.page', 'items.content']);
+        $menu->load(['items.page', 'items.content', 'items.taxonomy']);
 
         return response()->json([
             'menu' => $this->menuData($menu, $locale, true),
@@ -67,16 +75,6 @@ class MenuController extends ApiController
     public function update(Request $request, Menu $menu): JsonResponse
     {
         $payload = $this->validatedPayload($request, $menu);
-        // A language removed from the menu goes from its items' titles too.
-        $removed = array_diff($menu->extraLocales(), $payload['extra_locales']);
-        if ($removed !== []) {
-            $menu->items()->get()->each(function ($item) use ($removed): void {
-                foreach ($removed as $locale) {
-                    $item->forgetTranslation('title', $locale);
-                }
-                $item->save();
-            });
-        }
         $menu->fill($payload);
         $menu->replaceTranslatableFields($payload);
         $menu->save();
@@ -110,7 +108,6 @@ class MenuController extends ApiController
             ...ExtraLocales::listRules(),
             ...ExtraLocales::textRules(ExtraLocales::normalize($request->input('extra_locales')), ['name' => 255, 'description' => 1000]),
         ], ExtraLocales::messages());
-        // The menu's extra languages also apply to its items.
         $extra = ExtraLocales::normalize($request->input('extra_locales'));
 
         $name = ExtraLocales::localized($request->input('name', []), $extra);
@@ -196,6 +193,33 @@ class MenuController extends ApiController
                     'slug' => $page->getTranslation('slug', $this->adminLocale(), false)
                         ?: $page->getTranslation('slug', Taxonomy::LOCALE_RO, false),
                     'status' => $page->status,
+                ])
+                ->values(),
+            'item_types' => collect(MenuItem::types())
+                ->map(fn (string $label, string $value) => ['value' => $value, 'label' => $label])
+                ->values(),
+            'content_types' => collect(MenuItem::contentTypeLabels())
+                ->map(fn (array $labels, string $value) => [
+                    'value' => $value,
+                    'label' => $labels[$this->adminLocale()] ?? $labels[Taxonomy::LOCALE_RO],
+                ])
+                ->values(),
+            'taxonomies' => Taxonomy::query()
+                ->whereIn('type', MenuItem::linkableTaxonomyTypes())
+                ->orderBy('type')
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get()
+                ->map(fn (Taxonomy $taxonomy) => [
+                    'id' => $taxonomy->id,
+                    'type' => $taxonomy->type,
+                    'type_label' => self::TAXONOMY_TYPE_LABELS[$taxonomy->type] ?? ucfirst($taxonomy->type),
+                    'name' => $taxonomy->getTranslation('name', $this->adminLocale(), false)
+                        ?: $taxonomy->getTranslation('name', Taxonomy::LOCALE_RO, false)
+                        ?: collect($taxonomy->getTranslations('name'))->filter()->first()
+                        ?: $taxonomy->slug,
+                    'slug' => $taxonomy->slug,
+                    'active' => $taxonomy->active,
                 ])
                 ->values(),
             'contents' => Content::query()

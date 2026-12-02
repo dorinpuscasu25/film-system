@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeftIcon, EditIcon, GripVerticalIcon, PlusIcon, TrashIcon } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { adminApi, LocaleMap, Menu, MenuItem, MenuItemPayload, MenuOptions } from "../lib/api";
+import { adminApi, Menu, MenuItem, MenuItemPayload, MenuItemType, MenuOptions } from "../lib/api";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { Input } from "../components/ui/input";
@@ -10,21 +10,9 @@ import { Modal } from "../components/shared/Modal";
 import { Switch } from "../components/ui/switch";
 import { cn } from "../lib/utils";
 
-const LOCALES = ["ro", "ru", "en"];
 const MAX_MENU_DEPTH = 3;
 
 type MenuItemNode = MenuItem & { children: MenuItemNode[] };
-
-function emptyLocaleMap(): LocaleMap {
-  return { ro: "", ru: "", en: "" };
-}
-
-function normalizeLocaleMap(value?: LocaleMap, extra: string[] = []): LocaleMap {
-  return [...LOCALES, ...extra].reduce<LocaleMap>((carry, locale) => {
-    carry[locale] = value?.[locale] ?? "";
-    return carry;
-  }, {});
-}
 
 function buildTree(items: MenuItem[]): MenuItemNode[] {
   const nodes = new Map<number, MenuItemNode>();
@@ -89,35 +77,106 @@ function normalizeOrders(items: MenuItem[]) {
   return items;
 }
 
+const TYPE_LABELS: Record<MenuItem["type"], string> = {
+  page: "Pagină",
+  content: "Film / serial",
+  content_type: "Tip de conținut",
+  taxonomy: "Taxonomie",
+  custom: "URL custom (vechi)",
+};
+
+type TargetOption = { key: string; id: number | string; label: string; hint: string; muted?: boolean };
+
+/** The selectable targets for one item type, already filtered by the search text. */
+function targetOptions(type: MenuItemType, options: MenuOptions | null, search: string): TargetOption[] {
+  const all: TargetOption[] =
+    type === "page"
+      ? (options?.pages ?? []).map((page) => ({
+          key: `page-${page.id}`,
+          id: page.id,
+          label: page.title || `/${page.slug}`,
+          hint: page.status === "published" ? `/page/${page.slug}` : `${page.status} · /page/${page.slug}`,
+          muted: page.status !== "published",
+        }))
+      : type === "content"
+        ? (options?.contents ?? []).map((content) => ({
+            key: `content-${content.id}`,
+            id: content.id,
+            label: content.title,
+            hint: content.status === "published" ? `/movie/${content.slug}` : `${content.status} · /movie/${content.slug}`,
+            muted: content.status !== "published",
+          }))
+        : type === "content_type"
+          ? (options?.content_types ?? []).map((contentType) => ({
+              key: `type-${contentType.value}`,
+              id: contentType.value,
+              label: contentType.label,
+              hint: `/search?type=${contentType.value}`,
+            }))
+          : (options?.taxonomies ?? []).map((taxonomy) => ({
+              key: `taxonomy-${taxonomy.id}`,
+              id: taxonomy.id,
+              label: taxonomy.name,
+              hint: `${taxonomy.type_label}${taxonomy.active ? "" : " · inactiv"} · /search?${taxonomy.type}=${taxonomy.slug}`,
+              muted: !taxonomy.active,
+            }));
+
+  const needle = search.trim().toLowerCase();
+  return needle === "" ? all : all.filter((option) => `${option.label} ${option.hint}`.toLowerCase().includes(needle));
+}
+
+function selectedTargetId(form: MenuItemPayload): number | string | null {
+  switch (form.type) {
+    case "page":
+      return form.cms_page_id ?? null;
+    case "content":
+      return form.content_id ?? null;
+    case "content_type":
+      return form.content_type ?? null;
+    case "taxonomy":
+      return form.taxonomy_id ?? null;
+  }
+}
+
+function withTarget(form: MenuItemPayload, id: number | string | null): MenuItemPayload {
+  return {
+    ...form,
+    cms_page_id: form.type === "page" ? (id as number | null) : null,
+    content_id: form.type === "content" ? (id as number | null) : null,
+    content_type: form.type === "content_type" ? (id as string | null) : null,
+    taxonomy_id: form.type === "taxonomy" ? (id as number | null) : null,
+  };
+}
+
+const EMPTY_FORM: MenuItemPayload = {
+  type: "page",
+  cms_page_id: null,
+  content_id: null,
+  content_type: null,
+  taxonomy_id: null,
+  target: "_self",
+  active: true,
+  nestable: false,
+};
+
 function ItemModal({
   isOpen,
   onClose,
   onSave,
   options,
   item,
-  extraLocales = [],
 }: {
   isOpen: boolean;
   onClose: () => void;
   onSave: (payload: MenuItemPayload, itemId?: number) => Promise<void>;
   options: MenuOptions | null;
   item: MenuItem | null;
-  /** The menu's extra languages: an item's title can be written in them too. */
-  extraLocales?: string[];
 }) {
-  const [activeLocale, setActiveLocale] = useState("ro");
-  const [form, setForm] = useState<MenuItemPayload>({
-    title: emptyLocaleMap(),
-    type: "page",
-    cms_page_id: null,
-    content_id: null,
-    url: "",
-    target: "_self",
-    active: true,
-    nestable: false,
-  });
+  const [form, setForm] = useState<MenuItemPayload>(EMPTY_FORM);
+  const [search, setSearch] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isLegacyCustom = item?.type === "custom";
 
   useEffect(() => {
     if (!isOpen) {
@@ -125,48 +184,38 @@ function ItemModal({
     }
 
     setError(null);
+    setSearch("");
     setForm(
-      item
+      item && item.type !== "custom"
         ? {
-            title: normalizeLocaleMap(item.title, extraLocales),
             type: item.type,
             cms_page_id: item.cms_page_id,
             content_id: item.content_id,
-            url: item.url ?? "",
+            content_type: item.content_type,
+            taxonomy_id: item.taxonomy_id,
             target: item.target,
             active: item.active,
             nestable: item.nestable,
             parent_id: item.parent_id,
             sort_order: item.sort_order,
           }
-        : {
-            title: emptyLocaleMap(),
-            type: "page",
-            cms_page_id: options?.pages[0]?.id ?? null,
-            content_id: null,
-            url: "",
-            target: "_self",
-            active: true,
-            nestable: false,
-          },
+        : item
+          ? // An older custom-URL item must be pointed at a page, film, type or taxonomy to be saved.
+            { ...EMPTY_FORM, target: item.target, active: item.active, nestable: item.nestable, parent_id: item.parent_id, sort_order: item.sort_order }
+          : EMPTY_FORM,
     );
-  }, [isOpen, item, options]);
+  }, [isOpen, item]);
+
+  const choices = useMemo(() => targetOptions(form.type, options, search), [form.type, options, search]);
+  const selectedId = selectedTargetId(form);
+  const selected = useMemo(
+    () => targetOptions(form.type, options, "").find((option) => option.id === selectedId) ?? null,
+    [form.type, options, selectedId],
+  );
 
   const submit = async () => {
-    if (form.type === "page" && !form.cms_page_id) {
-      setError("Nu există pagini disponibile pentru acest item.");
-      return;
-    }
-    if (form.type === "content" && !form.content_id) {
-      setError("Nu există filme disponibile pentru acest item.");
-      return;
-    }
-    if (form.type === "custom" && !form.url?.trim()) {
-      setError("Introdu URL-ul custom.");
-      return;
-    }
-    if (form.type === "custom" && !LOCALES.some((locale) => form.title[locale]?.trim())) {
-      setError("Pentru URL custom, numele itemului este obligatoriu.");
+    if (selectedId === null || selectedId === "") {
+      setError("Alege din listă elementul spre care duce itemul.");
       return;
     }
 
@@ -180,6 +229,8 @@ function ItemModal({
       setIsSaving(false);
     }
   };
+
+  const itemTypes = options?.item_types ?? (["page", "content", "content_type", "taxonomy"] as MenuItemType[]).map((value) => ({ value, label: TYPE_LABELS[value] }));
 
   return (
     <Modal
@@ -201,118 +252,87 @@ function ItemModal({
       <div className="space-y-5">
         {error ? <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
 
-        <div>
-          <Label>Limba pentru nume custom</Label>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {[...LOCALES, ...extraLocales].map((locale) => (
+        {isLegacyCustom ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Acest item e un URL custom ({item?.resolved_url}), tip care nu mai e folosit. Alege o pagină, un film, un tip de conținut sau o taxonomie ca să-l salvezi.
+          </div>
+        ) : null}
+
+        <div className="space-y-2">
+          <Label>Tip</Label>
+          <div className="flex flex-wrap gap-2">
+            {itemTypes.map((type) => (
               <button
-                key={locale}
+                key={type.value}
                 type="button"
-                onClick={() => setActiveLocale(locale)}
-                className={cn("rounded-full border px-3 py-1 text-sm font-medium uppercase", activeLocale === locale ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600")}
+                onClick={() => {
+                  setSearch("");
+                  setForm((current) => withTarget({ ...current, type: type.value }, null));
+                }}
+                className={cn(
+                  "rounded-full border px-3 py-1.5 text-sm font-medium",
+                  form.type === type.value ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300",
+                )}
               >
-                {locale}
+                {type.label}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="item-type">Tip</Label>
-            <select
-              id="item-type"
-              value={form.type}
-              onChange={(event) =>
-                setForm((current) => ({
-                  ...current,
-                  type: event.target.value as MenuItemPayload["type"],
-                  cms_page_id: event.target.value === "page" ? options?.pages[0]?.id ?? null : null,
-                  content_id: event.target.value === "content" ? options?.contents[0]?.id ?? null : null,
-                  url: event.target.value === "custom" ? current.url : "",
-                }))
-              }
-              className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-            >
-              <option value="page">Pagina</option>
-              <option value="content">Filme</option>
-              <option value="custom">Custom URL</option>
-            </select>
+        <div className="space-y-2">
+          <Label htmlFor="item-target-search">Duce spre</Label>
+          <Input
+            id="item-target-search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={form.type === "taxonomy" ? "Caută gen, colecție, tag sau badge..." : "Caută..."}
+            autoComplete="off"
+          />
+          <div className="max-h-64 overflow-y-auto rounded-lg border" role="listbox" aria-label="Elemente disponibile">
+            {choices.length === 0 ? (
+              <div className="px-4 py-6 text-center text-sm text-slate-500">Nimic găsit.</div>
+            ) : (
+              choices.map((option) => (
+                <button
+                  key={option.key}
+                  type="button"
+                  role="option"
+                  aria-selected={option.id === selectedId}
+                  onClick={() => setForm((current) => withTarget(current, option.id))}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-3 border-b px-4 py-2 text-left last:border-b-0",
+                    option.id === selectedId ? "bg-slate-900 text-white" : "hover:bg-slate-50",
+                  )}
+                >
+                  <span className={cn("truncate text-sm font-medium", option.muted && option.id !== selectedId && "text-slate-400")}>{option.label}</span>
+                  <span className={cn("shrink-0 truncate text-xs", option.id === selectedId ? "text-slate-300" : "text-slate-500")}>{option.hint}</span>
+                </button>
+              ))
+            )}
           </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="item-target">Deschidere</Label>
-            <select
-              id="item-target"
-              value={form.target}
-              onChange={(event) => setForm((current) => ({ ...current, target: event.target.value as MenuItemPayload["target"] }))}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-            >
-              <option value="_self">Same tab</option>
-              <option value="_blank">New tab</option>
-            </select>
-          </div>
+          <p className="text-xs text-slate-500">
+            {selected ? (
+              <>
+                Selectat: <span className="font-medium text-slate-700">{selected.label}</span>. Numele din meniu vine din traducerile acestui element (RO/RU/EN).
+              </>
+            ) : (
+              "Numele din meniu vine din traducerile elementului ales (RO/RU/EN)."
+            )}
+          </p>
         </div>
 
-        {form.type === "page" ? (
-          <div className="space-y-2">
-            <Label htmlFor="item-page">Pagina</Label>
-            {(options?.pages ?? []).length > 0 ? (
-              <select
-                id="item-page"
-                value={form.cms_page_id ?? ""}
-                onChange={(event) => setForm((current) => ({ ...current, cms_page_id: Number(event.target.value) }))}
-                className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              >
-                {(options?.pages ?? []).map((page) => (
-                  <option key={page.id} value={page.id}>
-                    {page.title} ({page.status})
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Creează o pagină înainte să adaugi un item de tip Pagina.</div>
-            )}
-          </div>
-        ) : null}
-
-        {form.type === "content" ? (
-          <div className="space-y-2">
-            <Label htmlFor="item-content">Film</Label>
-            {(options?.contents ?? []).length > 0 ? (
-              <select
-                id="item-content"
-                value={form.content_id ?? ""}
-                onChange={(event) => setForm((current) => ({ ...current, content_id: Number(event.target.value) }))}
-                className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              >
-                {(options?.contents ?? []).map((content) => (
-                  <option key={content.id} value={content.id}>
-                    {content.title} ({content.status})
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Adaugă un film înainte să creezi un item de tip Filme.</div>
-            )}
-          </div>
-        ) : null}
-
-        {form.type === "custom" ? (
-          <div className="space-y-2">
-            <Label htmlFor="item-url">URL</Label>
-            <Input id="item-url" value={form.url ?? ""} onChange={(event) => setForm((current) => ({ ...current, url: event.target.value }))} placeholder="https://... sau /search" />
-          </div>
-        ) : null}
-
         <div className="space-y-2">
-          <Label htmlFor="item-title">Nume custom</Label>
-          <Input
-            id="item-title"
-            value={form.title[activeLocale] ?? ""}
-            onChange={(event) => setForm((current) => ({ ...current, title: { ...current.title, [activeLocale]: event.target.value } }))}
-            placeholder="Lasă gol pentru numele paginii sau filmului"
-          />
+          <Label htmlFor="item-target">Deschidere</Label>
+          <select
+            id="item-target"
+            value={form.target}
+            onChange={(event) => setForm((current) => ({ ...current, target: event.target.value as MenuItemPayload["target"] }))}
+            className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm md:w-1/2"
+          >
+            <option value="_self">Same tab</option>
+            <option value="_blank">New tab</option>
+          </select>
         </div>
 
         <div className="grid gap-3 md:grid-cols-2">
@@ -446,7 +466,7 @@ export function MenuDetails({ menuId }: { menuId: string }) {
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold text-slate-900">{item.label}</div>
           <div className="truncate text-xs text-slate-500">
-            {item.type === "page" ? "Pagina" : item.type === "content" ? "Filme" : "Custom URL"}: {item.resolved_url}
+            {TYPE_LABELS[item.type] ?? item.type}: {item.resolved_url}
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
@@ -583,7 +603,7 @@ export function MenuDetails({ menuId }: { menuId: string }) {
         </CardContent>
       </Card>
 
-      <ItemModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSave={saveItem} options={options} item={editingItem} extraLocales={menu?.extra_locales ?? []} />
+      <ItemModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSave={saveItem} options={options} item={editingItem} />
     </div>
   );
 }

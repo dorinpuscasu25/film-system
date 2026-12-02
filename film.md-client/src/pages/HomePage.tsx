@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { InfoIcon, PlayIcon } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
-import { Badge } from "../components/Badge";
+import { Badge, TaxonomyBadge } from "../components/Badge";
 import { Carousel } from "../components/Carousel";
 import { HomeHeroSlide, HomeSections, getCatalogPage, getHomeSections } from "../lib/storefront";
 import type { Movie } from "../types";
@@ -16,7 +16,6 @@ const EMPTY_HOME: HomeSections = {
   hero: null,
   heroSlides: [],
   sections: [],
-  featured: [],
   freeToWatch: [],
   latest: [],
   movies: [],
@@ -153,26 +152,24 @@ export function HomePage() {
       return homeSections.heroSlides;
     }
 
-    const base = homeSections.featured.length > 0
-      ? homeSections.featured
-      : [
-          ...homeSections.latest,
-          ...homeSections.movies,
-          ...homeSections.series,
-        ];
+    const base = [
+      ...homeSections.latest,
+      ...homeSections.movies,
+      ...homeSections.series,
+    ];
 
     return base.slice(0, 5).map((movie) => ({
       id: `fallback-${movie.id}`,
       desktopImageUrl: movie.heroDesktopUrl || movie.backdropUrl,
       mobileImageUrl: movie.heroMobileUrl || movie.posterUrl,
-      eyebrow: movie.isTrending ? t("movie.trending") : undefined,
+      eyebrow: undefined,
       title: movie.title,
       description: movie.shortDescription || movie.description,
       primaryCtaLabel: movie.price === 0 ? t("common.watch_free") : undefined,
       secondaryCtaLabel: t("common.more_info"),
       content: movie,
     }));
-  }, [homeSections.featured, homeSections.heroSlides, homeSections.latest, homeSections.movies, homeSections.series, t]);
+  }, [homeSections.heroSlides, homeSections.latest, homeSections.movies, homeSections.series, t]);
 
   useEffect(() => {
     if (heroSlides.length <= 1) {
@@ -278,8 +275,9 @@ export function HomePage() {
           >
             <div className="mb-4 flex flex-wrap items-center gap-3">
               {activeHeroSlide?.eyebrow ? <Badge variant="new" text={activeHeroSlide.eyebrow} /> : null}
-              {featuredMovie.isNew ? <Badge variant="new" text={t("movie.new_release")} /> : null}
-              {featuredMovie.isTrending ? <Badge variant="trending" text={t("movie.trending")} /> : null}
+              {(featuredMovie.badges ?? []).map((badge) => (
+                <TaxonomyBadge key={badge.slug} badge={badge} />
+              ))}
               <Badge variant="price" text={featuredPrice === 0 ? t("common.free") : `${featuredPrice} MDL`} />
             </div>
 
@@ -415,7 +413,6 @@ export function HomePage() {
           ))
         ) : (
           <>
-            <Carousel title={t("home.trending")} movies={homeSections.featured.length > 0 ? homeSections.featured : homeSections.movies} />
             <Carousel title={t("home.new")} movies={homeSections.latest} />
             <Carousel title={t("movie.free_to_watch")} movies={homeSections.freeToWatch} />
             <Carousel title={t("nav.movies")} movies={homeSections.movies} onSeeAll={() => navigate("/search?type=movie")} />

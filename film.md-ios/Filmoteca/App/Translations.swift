@@ -215,7 +215,7 @@ enum Translations {
         "Favoritele și progresul asociate profilului vor fi eliminate.": ("Избранное и прогресс этого профиля будут удалены.", "This profile's favorites and progress will be removed."),
 
         // Shared components
-        "NOU": ("НОВОЕ", "NEW"),
+        "Citește descrierea în:": ("Читать описание на:", "Read the description in:"),
         "GRATUIT": ("БЕСПЛАТНО", "FREE"),
         "Conținut indisponibil": ("Контент недоступен", "Content unavailable"),
     ]

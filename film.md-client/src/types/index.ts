@@ -108,8 +108,8 @@ export interface Movie {
   metaDescription?: string;
   canonicalUrl?: string;
   isNew: boolean;
-  isTrending: boolean;
-  isFeatured?: boolean;
+  /** Badges set on the title in the admin taxonomy (Hit, Exclusiv, ...); the only ones shown. */
+  badges?: MovieBadge[];
   isFree?: boolean;
   type: 'movie' | 'documentary' | 'short' | 'animation' | 'series';
   typeLabel?: string;
@@ -191,4 +191,10 @@ export interface Language {
   code: 'en' | 'ro' | 'ru';
   name: string;
   flag: string;
+}
+
+export interface MovieBadge {
+  slug: string;
+  label: string;
+  color: string | null;
 }

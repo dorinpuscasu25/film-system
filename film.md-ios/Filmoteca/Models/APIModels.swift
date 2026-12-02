@@ -60,6 +60,21 @@ enum LocaleCode: String, Codable, CaseIterable, Identifiable {
     var title: String { switch self { case .ro: "Română"; case .ru: "Русский"; case .en: "English" } }
 }
 
+/// A title's texts in a language beyond ro/ru/en (e.g. "de"); missing fields are null.
+struct ExtraTranslation: Codable, Hashable {
+    let locale: String
+    let label: String?
+    let title: String?
+    let tagline: String?
+    let shortDescription: String?
+    let description: String?
+
+    enum CodingKeys: String, CodingKey {
+        case locale, label, title, tagline, description
+        case shortDescription = "short_description"
+    }
+}
+
 struct BadgeDTO: Codable, Hashable { let id: String?; let slug: String?; let label: String?; let color: String? }
 
 struct Offer: Codable, Identifiable, Hashable {
@@ -176,8 +191,6 @@ struct Content: Codable, Identifiable, Hashable {
     @FlexibleOptionalArray var subtitleLocales: [String]?
     @FlexibleArray var genres: [String]
     @FlexibleOptionalArray var badges: [BadgeDTO]?
-    let isFeatured: Bool?
-    let isTrending: Bool?
     let isFree: Bool?
     let posterURL: String
     let backdropURL: String
@@ -193,6 +206,8 @@ struct Content: Codable, Identifiable, Hashable {
     @FlexibleOptionalArray var videos: [VideoAsset]?
     @FlexibleOptionalArray var seasons: [Season]?
     @FlexibleOptionalArray var offers: [Offer]?
+    /// Extra languages the description can be read in (detail endpoint only).
+    @FlexibleOptionalArray var extraTranslations: [ExtraTranslation]? = nil
 
     var id: String { slug }
     var heroURL: URL? { URL(string: heroMobileURL ?? heroDesktopURL ?? backdropURL) }
@@ -211,7 +226,10 @@ struct Content: Codable, Identifiable, Hashable {
             return seen.insert(key).inserted
         }
     }
-    var isNew: Bool { badges?.contains(where: { $0.slug == "new" }) == true }
+    /// Badges set on the title in the admin taxonomy (Hit, Exclusiv, ...); the only ones shown.
+    var taxonomyBadges: [BadgeDTO] {
+        (badges ?? []).filter { !($0.label ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+    }
     var preferredTrailerURL: URL? {
         let primaryVideo = videos?.first(where: { $0.isPrimary == true }) ?? videos?.first
         return [trailerURL, primaryVideo?.videoURL]
@@ -222,10 +240,11 @@ struct Content: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case slug, type, title, description, genres, badges, cast, crew, videos, seasons, offers, currency
+        case extraTranslations = "extra_translations"
         case numericID = "id"; case typeLabel = "type_label"; case originalTitle = "original_title"; case shortDescription = "short_description"; case tagline
         case releaseYear = "release_year"; case countryName = "country_name"; case countryNames = "country_names"; case imdbRating = "imdb_rating"; case platformRating = "platform_rating"
         case runtimeMinutes = "runtime_minutes"; case ageRating = "age_rating"; case audioLocales = "audio_locales"; case subtitleLocales = "subtitle_locales"
-        case isFeatured = "is_featured"; case isTrending = "is_trending"; case isFree = "is_free"; case posterURL = "poster_url"; case backdropURL = "backdrop_url"
+        case isFree = "is_free"; case posterURL = "poster_url"; case backdropURL = "backdrop_url"
         case heroDesktopURL = "hero_desktop_url"; case heroMobileURL = "hero_mobile_url"; case trailerURL = "trailer_url"; case previewImages = "preview_images"; case premiereEvent = "premiere_event"; case lowestPrice = "lowest_price"
     }
 }
@@ -248,12 +267,11 @@ struct HomeResponse: Codable {
     let hero: Content?
     @FlexibleOptionalArray var heroSlides: [HeroSlide]?
     @FlexibleOptionalArray var sections: [HomeSection]?
-    @FlexibleArray var featured: [Content]
     @FlexibleArray var freeToWatch: [Content]
     @FlexibleArray var latest: [Content]
     @FlexibleArray var movies: [Content]
     @FlexibleArray var series: [Content]
-    enum CodingKeys: String, CodingKey { case hero, sections, featured, latest, movies, series; case heroSlides = "hero_slides"; case freeToWatch = "free_to_watch" }
+    enum CodingKeys: String, CodingKey { case hero, sections, latest, movies, series; case heroSlides = "hero_slides"; case freeToWatch = "free_to_watch" }
 }
 
 struct FilterOption: Codable, Identifiable, Hashable { let value: String; let label: String; let count: Int; var color: String? = nil; var id: String { value } }
@@ -490,7 +508,7 @@ extension RecommendationItem {
             numericID: numericID, slug: slug, type: type, typeLabel: nil, title: title, originalTitle: nil,
             shortDescription: nil, tagline: nil, description: nil, releaseYear: nil, countryName: nil, countryNames: nil,
             imdbRating: nil, platformRating: nil, runtimeMinutes: nil, ageRating: nil, audioLocales: nil, subtitleLocales: nil,
-            genres: [], badges: nil, isFeatured: nil, isTrending: nil, isFree: nil, posterURL: posterURL, backdropURL: backdropURL,
+            genres: [], badges: nil, isFree: nil, posterURL: posterURL, backdropURL: backdropURL,
             heroDesktopURL: nil, heroMobileURL: nil, trailerURL: nil, previewImages: nil, premiereEvent: nil, lowestPrice: nil,
             currency: nil, cast: nil, crew: nil, videos: nil, seasons: nil, offers: nil
         )

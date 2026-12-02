@@ -36,7 +36,6 @@ data class HomeResponse(
     @Json(name = "locale") val locale: String? = null,
     @Json(name = "hero") val hero: ContentCardDto? = null,
     @Json(name = "sections") val sections: List<HomeSectionDto> = emptyList(),
-    @Json(name = "featured") val featured: List<ContentCardDto> = emptyList(),
     @Json(name = "free_to_watch") val freeToWatch: List<ContentCardDto> = emptyList(),
     @Json(name = "latest") val latest: List<ContentCardDto> = emptyList(),
     @Json(name = "movies") val movies: List<ContentCardDto> = emptyList(),

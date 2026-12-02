@@ -48,12 +48,11 @@ class HomeViewModel(private val repository: FilmotecaRepository) : ViewModel() {
                     if (home.latest.isNotEmpty()) add(HomeRow("Adăugate recent", home.latest))
                     if (home.movies.isNotEmpty()) add(HomeRow("Filme", home.movies))
                     if (home.series.isNotEmpty()) add(HomeRow("Seriale", home.series))
-                    if (home.featured.isNotEmpty()) add(HomeRow("Promovate", home.featured))
                 }.distinctBy { it.title }
 
                 val heroes = buildList {
                     home.hero?.let { add(it) }
-                    addAll(home.featured)
+                    addAll(home.latest)
                 }.distinctBy { it.slug }.take(6)
 
                 _state.value = HomeUiState.Ready(

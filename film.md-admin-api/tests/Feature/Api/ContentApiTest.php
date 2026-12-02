@@ -194,8 +194,6 @@ class ContentApiTest extends TestCase
             ]],
             'subtitle_locales' => ['ro', 'en'],
             'available_qualities' => ['HD', 'Full HD'],
-            'is_featured' => true,
-            'is_trending' => false,
             'is_free' => false,
             'price_amount' => 4.99,
             'currency' => 'usd',

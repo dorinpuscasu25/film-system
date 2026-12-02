@@ -105,16 +105,21 @@ export interface CmsPagePayload {
   extra_locales: string[];
 }
 
+/** What a menu item links to; "custom" only exists on older rows and can't be saved any more. */
+export type MenuItemType = "page" | "content" | "content_type" | "taxonomy";
+
 export interface MenuItem {
   id: number;
   menu_id: number;
   parent_id: number | null;
-  title: LocaleMap;
+  /** Taken from what the item links to, in the admin's language. */
   label: string;
-  type: "page" | "content" | "custom";
+  type: MenuItemType | "custom";
   cms_page_id: number | null;
   content_id: number | null;
-  url: string | null;
+  taxonomy_id: number | null;
+  taxonomy_type: string | null;
+  content_type: string | null;
   resolved_url: string;
   target: "_self" | "_blank";
   active: boolean;
@@ -136,7 +141,7 @@ export interface Menu {
   updated_at: string | null;
   name_translations?: LocaleMap;
   description_translations?: LocaleMap;
-  /** The menu's own extra languages; its items' titles follow them. */
+  /** The menu's own extra languages (for its name and description). */
   extra_locales?: string[];
 }
 
@@ -150,11 +155,11 @@ export interface MenuPayload {
 }
 
 export interface MenuItemPayload {
-  title: LocaleMap;
-  type: "page" | "content" | "custom";
+  type: MenuItemType;
   cms_page_id?: number | null;
   content_id?: number | null;
-  url?: string | null;
+  taxonomy_id?: number | null;
+  content_type?: string | null;
   target: "_self" | "_blank";
   active: boolean;
   nestable: boolean;
@@ -173,6 +178,10 @@ export interface MenuOptions extends CmsOptions {
   locations: Array<{ value: "header" | "footer"; label: string }>;
   pages: Array<{ id: number; title: string; slug: string; status: string }>;
   contents: Array<{ id: number; title: string; slug: string; status: string }>;
+  item_types: Array<{ value: MenuItemType; label: string }>;
+  content_types: Array<{ value: string; label: string }>;
+  /** Genres, collections, tags and badges a menu item can link to. */
+  taxonomies: Array<{ id: number; type: string; type_label: string; name: string; slug: string; active: boolean }>;
 }
 
 export type BackupComponent = "database" | "analytics" | "redis" | "media";
