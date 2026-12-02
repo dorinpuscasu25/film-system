@@ -12,9 +12,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git unzip libpq-dev libzip-dev libjpeg62-turbo-dev libpng-dev libwebp-dev libfreetype6-dev postgresql-client-16 redis-tools rclone openssl $PHPIZE_DEPS \
+    && apt-get install -y --no-install-recommends git unzip libpq-dev libzip-dev libjpeg62-turbo-dev libpng-dev libwebp-dev libfreetype6-dev libgmp-dev postgresql-client-16 redis-tools rclone openssl $PHPIZE_DEPS \
     && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
-    && docker-php-ext-install bcmath gd pcntl pdo_pgsql pgsql zip \
+    && docker-php-ext-install bcmath gd gmp pcntl pdo_pgsql pgsql zip \
     && pecl install redis \
     && docker-php-ext-enable redis \
     && apt-get purge -y --auto-remove $PHPIZE_DEPS \

@@ -11,6 +11,7 @@
     "require": {
         "php": "^8.3",
         "brick/math": "^0.14",
+        "cybersource/rest-client-php": "0.0.77",
         "giggsey/libphonenumber-for-php": "^9.0",
         "hoels/app-store-server-library-php": "^2.3",
         "inertiajs/inertia-laravel": "^3.0",

@@ -23,6 +23,7 @@ use App\Services\FundingLedgerBackfill;
 use App\Services\ImdbRatingService;
 use App\Services\MediaUploadService;
 use App\Services\MediaUrlMigrationService;
+use App\Services\Payments\CyberSource\CyberSourceSdkFactory;
 use App\Services\Payments\PaymentHealthService;
 use App\Services\Payments\TopUpPaymentGateway;
 use App\Services\Reporting\HolderSettlementService;
@@ -338,6 +339,25 @@ Artisan::command('payments:health', function (PaymentHealthService $health) {
 
     return self::SUCCESS;
 })->purpose('Alert the team about stuck payments, unknown refunds and failed releases');
+
+Artisan::command('payments:cybersource-check {--transport= : official or builtin (default: the configured one)}', function (CyberSourceSdkFactory $sdk) {
+    // Read-only: a transaction search by a reference nobody uses. It proves the credentials, the
+    // transport and (official) the MLE configuration work, without touching any payment.
+    if ($this->option('transport')) {
+        config(['services.cybersource.transport' => $this->option('transport')]);
+    }
+    $this->info('Transport: '.$sdk->transportName().' · mediu: '.($sdk->isProduction() ? 'production' : 'test').' · MLE cereri: '.($sdk->transportName() === CyberSourceSdkFactory::TRANSPORT_OFFICIAL && $sdk->requestMleEnabled() ? 'da' : 'nu'));
+    try {
+        $result = $sdk->make('MDL')->searchByReference('FLM-HEALTHCHECK-'.now()->format('YmdHis'));
+    } catch (Throwable $exception) {
+        $this->error('Eșec: '.$exception::class.': '.$exception->getMessage());
+
+        return self::FAILURE;
+    }
+    $this->info('OK: CyberSource a răspuns ('.count($result['transactions'] ?? []).' tranzacții găsite pentru referința de test).');
+
+    return self::SUCCESS;
+})->purpose('Check the CyberSource credentials and transport with a read-only search');
 
 Artisan::command('payments:poll-topups {--limit=50}', function (TopUpPaymentGateway $payments) {
     foreach ($payments->pollPendingTopUps((int) $this->option('limit')) as $provider => $stats) {

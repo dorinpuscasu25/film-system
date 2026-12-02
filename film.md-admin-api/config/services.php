@@ -176,6 +176,21 @@ return [
         'webhook_mle_private_key_passphrase' => env('CYBERSOURCE_WEBHOOK_MLE_PRIVATE_KEY_PASSPHRASE'),
         // Longer than CyberSource's own processing window (§11.3).
         'timeout' => (int) env('CYBERSOURCE_TIMEOUT', 65),
+        // How requests reach CyberSource: 'official' = the official CyberSource SDK (JWT v2 + Message-Level
+        // Encryption, required in production and recommended by the bank for certification in TEST);
+        // 'builtin' = the bank SDK's signer over Laravel's HTTP client (simulator, debugging; no MLE).
+        // Empty = official in production, builtin otherwise.
+        'transport' => env('CYBERSOURCE_TRANSPORT'),
+        // Request MLE (official transport): encrypts every request body with CyberSource's public MLE
+        // certificate. Default on in production. The certificate (PEM) comes from the Business Center key.
+        'mle_request' => env('CYBERSOURCE_MLE_REQUEST'),
+        'mle_request_cert_path' => env('CYBERSOURCE_MLE_REQUEST_CERT_PATH'),
+        'mle_request_key_alias' => env('CYBERSOURCE_MLE_REQUEST_KEY_ALIAS'),
+        // Response MLE (optional): CyberSource encrypts responses for our key.
+        'mle_response' => (bool) env('CYBERSOURCE_MLE_RESPONSE', false),
+        'mle_response_kid' => env('CYBERSOURCE_MLE_RESPONSE_KID'),
+        'mle_response_private_key_path' => env('CYBERSOURCE_MLE_RESPONSE_PRIVATE_KEY_PATH'),
+        'mle_response_private_key_password' => env('CYBERSOURCE_MLE_RESPONSE_PRIVATE_KEY_PASSWORD'),
     ],
 
     // Victoriabank Business IPS API — MIA instant payments (BNM) by QR code.
