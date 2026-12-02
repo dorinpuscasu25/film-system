@@ -1,9 +1,9 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { ChevronDownIcon, FilterIcon, SearchIcon, XIcon } from "lucide-react";
 import { MovieCard } from "../components/MovieCard";
 import { useLanguage } from "../contexts/LanguageContext";
-import { getCatalogPage } from "../lib/storefront";
+import { CatalogTaxonomyFilter, getCatalogPage } from "../lib/storefront";
 import type { CatalogFilterOption, CatalogFilters, CatalogQuery } from "../lib/storefront";
 import type { Movie } from "../types";
 
@@ -43,11 +43,21 @@ function ActiveFilterChip({ label, onRemove, removeLabel }: { label: string; onR
   );
 }
 
+const TAXONOMY_PARAMS = ["collection", "tag", "badge"] as const;
+
 export function SearchPage() {
   const { currentLanguage, t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const focusSearch = (location.state as { focusSearch?: number } | null)?.focusSearch;
   const [query, setQuery] = useState(searchParams.get("q") ?? "");
-  const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
+  // A menu link can open the catalog on a genre (?genre=) or a collection, tag or badge.
+  const [selectedGenre, setSelectedGenre] = useState<string | null>(searchParams.get("genre"));
+  const taxonomyParam = TAXONOMY_PARAMS.find((key) => searchParams.get(key)) ?? null;
+  const taxonomySlug = taxonomyParam ? searchParams.get(taxonomyParam) : null;
+  const taxonomyKey = taxonomyParam && taxonomySlug ? `${taxonomyParam}:${taxonomySlug}` : "";
+  const [activeTaxonomy, setActiveTaxonomy] = useState<CatalogTaxonomyFilter | null>(null);
   const [selectedType, setSelectedType] = useState<string | null>(searchParams.get("type"));
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
   const [selectedCountry, setSelectedCountry] = useState<string | null>(null);
@@ -80,43 +90,47 @@ export function SearchPage() {
       JSON.stringify({
         locale: currentLanguage.code,
         query: normalizedQuery,
+        taxonomy: taxonomyKey,
         type: normalizedType,
         country: selectedCountry,
         access: normalizedAccess,
         year: selectedYear,
         minRating: normalizedMinRating,
       }),
-    [currentLanguage.code, normalizedAccess, normalizedMinRating, normalizedQuery, normalizedType, selectedCountry, selectedYear],
+    [currentLanguage.code, normalizedAccess, normalizedMinRating, normalizedQuery, normalizedType, selectedCountry, selectedYear, taxonomyKey],
   );
   const yearsScope = useMemo(
     () =>
       JSON.stringify({
         locale: currentLanguage.code,
         query: normalizedQuery,
+        taxonomy: taxonomyKey,
         type: normalizedType,
         genre: selectedGenre,
         country: selectedCountry,
         access: normalizedAccess,
         minRating: normalizedMinRating,
       }),
-    [currentLanguage.code, normalizedAccess, normalizedMinRating, normalizedQuery, normalizedType, selectedCountry, selectedGenre],
+    [currentLanguage.code, normalizedAccess, normalizedMinRating, normalizedQuery, normalizedType, selectedCountry, selectedGenre, taxonomyKey],
   );
   const countriesScope = useMemo(
     () =>
       JSON.stringify({
         locale: currentLanguage.code,
         query: normalizedQuery,
+        taxonomy: taxonomyKey,
         type: normalizedType,
         genre: selectedGenre,
         access: normalizedAccess,
         year: selectedYear,
         minRating: normalizedMinRating,
       }),
-    [currentLanguage.code, normalizedAccess, normalizedMinRating, normalizedQuery, normalizedType, selectedGenre, selectedYear],
+    [currentLanguage.code, normalizedAccess, normalizedMinRating, normalizedQuery, normalizedType, selectedGenre, selectedYear, taxonomyKey],
   );
 
   useEffect(() => {
     setSelectedType(searchParams.get("type"));
+    setSelectedGenre(searchParams.get("genre"));
     const sort = searchParams.get("sort");
     setSelectedSort(isCatalogSort(sort) ? sort : "default");
   }, [searchParams]);
@@ -133,6 +147,8 @@ export function SearchPage() {
           query: normalizedQuery || undefined,
           type: normalizedType ?? undefined,
           genre: selectedGenre ?? undefined,
+        ...(taxonomyParam && taxonomySlug ? { [taxonomyParam]: taxonomySlug } : {}),
+          ...(taxonomyParam && taxonomySlug ? { [taxonomyParam]: taxonomySlug } : {}),
           access: normalizedAccess ?? undefined,
           year: selectedYear ?? undefined,
           country: selectedCountry ?? undefined,
@@ -147,6 +163,7 @@ export function SearchPage() {
         }
 
         setResults(response.items);
+        setActiveTaxonomy(response.taxonomy);
         setPage(1);
         setFilterOptions((previous) => ({
           filters: {
@@ -209,6 +226,7 @@ export function SearchPage() {
     selectedGenre,
     selectedSort,
     selectedYear,
+    taxonomyKey,
     yearsScope,
   ]);
 
@@ -234,6 +252,26 @@ export function SearchPage() {
       nextSearchParams.set("sort", nextSort);
     }
 
+    setSearchParams(nextSearchParams, { replace: true });
+  }
+
+  function changeGenre(nextGenre: string | null) {
+    setSelectedGenre(nextGenre);
+    const nextSearchParams = new URLSearchParams(searchParams);
+
+    if (nextGenre) {
+      nextSearchParams.set("genre", nextGenre);
+    } else {
+      nextSearchParams.delete("genre");
+    }
+
+    setSearchParams(nextSearchParams, { replace: true });
+  }
+
+  function removeTaxonomyFilter() {
+    const nextSearchParams = new URLSearchParams(searchParams);
+    TAXONOMY_PARAMS.forEach((key) => nextSearchParams.delete(key));
+    setActiveTaxonomy(null);
     setSearchParams(nextSearchParams, { replace: true });
   }
 
@@ -284,13 +322,14 @@ export function SearchPage() {
     () =>
       [
         selectedGenre,
+        taxonomyKey || null,
         normalizedType,
         selectedYear,
         selectedCountry,
         selectedPrice,
         minRating > 0 ? String(minRating) : null,
       ].filter(Boolean).length,
-    [minRating, normalizedType, selectedCountry, selectedGenre, selectedPrice, selectedYear],
+    [minRating, normalizedType, selectedCountry, selectedGenre, selectedPrice, selectedYear, taxonomyKey],
   );
 
   const typeOptions = useMemo(() => {
@@ -332,6 +371,15 @@ export function SearchPage() {
   const selectClassName =
     "h-8 min-w-[126px] appearance-none rounded-md border border-white/10 bg-white/[0.03] px-2.5 pr-7 text-[11px] font-semibold text-white outline-none transition hover:border-white/30 hover:bg-white/[0.06] focus:border-white/50";
 
+  // Opened from the header search button: put the cursor in the field.
+  useEffect(() => {
+    if (!focusSearch) return;
+    const input = searchInputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [focusSearch]);
+
   return (
     <div className="min-h-screen bg-background pt-24 pb-20">
       <div className="container mx-auto px-4 md:px-8">
@@ -339,7 +387,9 @@ export function SearchPage() {
           <div className="relative">
             <SearchIcon className="absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-gray-400" />
             <input
+              ref={searchInputRef}
               type="text"
+              enterKeyHint="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("search.placeholder")}
@@ -411,7 +461,7 @@ export function SearchPage() {
               <div className="relative">
                 <select
                   value={selectedGenre || ""}
-                  onChange={(e) => setSelectedGenre(e.target.value || null)}
+                  onChange={(e) => changeGenre(e.target.value || null)}
                   className={selectClassName}
                   aria-label={t("search.genres")}
                 >
@@ -513,10 +563,17 @@ export function SearchPage() {
                     removeLabel={t("search.remove_filter", { filter: selectedTypeLabel ?? normalizedType })}
                   />
                 ) : null}
+                {taxonomyKey ? (
+                  <ActiveFilterChip
+                    label={activeTaxonomy?.label ?? taxonomySlug ?? ""}
+                    onRemove={removeTaxonomyFilter}
+                    removeLabel={t("search.remove_filter", { filter: activeTaxonomy?.label ?? taxonomySlug ?? "" })}
+                  />
+                ) : null}
                 {selectedGenre ? (
                   <ActiveFilterChip
                     label={selectedGenreLabel ?? selectedGenre}
-                    onRemove={() => setSelectedGenre(null)}
+                    onRemove={() => changeGenre(null)}
                     removeLabel={t("search.remove_filter", { filter: selectedGenreLabel ?? selectedGenre })}
                   />
                 ) : null}

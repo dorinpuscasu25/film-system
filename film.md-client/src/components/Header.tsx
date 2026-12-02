@@ -10,6 +10,24 @@ import { BrandLogo } from './BrandMark';
 
 type MenuNode = PublicMenuItem & { children: MenuNode[] };
 
+/**
+ * Phones (iOS Safari above all) open the keyboard only for a focus made during the tap itself,
+ * not for one made after the search page mounts. So the tap focuses an invisible field first;
+ * the search page then moves that focus, keyboard and all, to its own input.
+ */
+function holdKeyboardOpen() {
+  if (typeof window === 'undefined' || !window.matchMedia('(pointer: coarse)').matches) return;
+  const proxy = document.createElement('input');
+  proxy.type = 'text';
+  proxy.setAttribute('aria-hidden', 'true');
+  proxy.tabIndex = -1;
+  // 16px keeps iOS from zooming; fixed and transparent so nothing moves or shows.
+  proxy.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;pointer-events:none;';
+  document.body.appendChild(proxy);
+  proxy.focus({ preventScroll: true });
+  window.setTimeout(() => proxy.remove(), 1500);
+}
+
 function buildMenuTree(items: PublicMenuItem[]): MenuNode[] {
   const nodes = new Map<number, MenuNode>();
   const roots: MenuNode[] = [];
@@ -215,7 +233,14 @@ export function Header() {
           <div className="flex shrink-0 items-center gap-2 sm:gap-4 md:gap-6">
             {/* Search — always visible */}
             <button
-              onClick={() => navigate('/search')}
+              type="button"
+              aria-label={t('nav.search')}
+              // A fresh value each click, so the search page focuses its input
+              // even when it is already open.
+              onClick={() => {
+                holdKeyboardOpen();
+                navigate('/search', { state: { focusSearch: Date.now() } });
+              }}
               className="hidden text-gray-300 transition-colors hover:text-white min-[360px]:block">
               
               <SearchIcon className="w-5 h-5" />
