@@ -4,9 +4,9 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Database\Factories\UserFactory;
-use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -156,7 +156,7 @@ class User extends Authenticatable
      */
     public function creatorAssignedContentIds(): array
     {
-        $creator = \App\Models\ContentCreator::query()
+        $creator = ContentCreator::query()
             ->where('user_id', $this->getKey())
             ->where('is_active', true)
             ->first();
@@ -165,11 +165,11 @@ class User extends Authenticatable
             return [];
         }
 
-        return \App\Models\ContentCreator::query()
+        return ContentCreator::query()
             ->where('id', $creator->id)
             ->with('contents:id')
             ->get()
-            ->flatMap(fn (\App\Models\ContentCreator $c) => $c->contents->pluck('id'))
+            ->flatMap(fn (ContentCreator $c) => $c->contents->pluck('id'))
             ->map(fn (mixed $value): int => (int) $value)
             ->all();
     }
@@ -214,16 +214,18 @@ class User extends Authenticatable
     }
 
     /**
-     * Whether a login must be confirmed with a code sent by email.
+     * Whether signing in to $app needs the 6-digit code from email.
      *
-     * AUTH_EMAIL_2FA: "staff" (default) for accounts with admin panel access
-     * only, "all" for every account, "off" to disable.
+     * AUTH_EMAIL_2FA: "staff" (default) asks for it only when an account with
+     * admin panel access signs in to the admin app; storefront sign-ins go
+     * without it, and the admin API refuses tokens from those sign-ins.
+     * "all" asks every account on every app, "off" never asks.
      */
-    public function requiresEmailTwoFactor(): bool
+    public function requiresEmailTwoFactor(string $app = 'client'): bool
     {
         return match ((string) config('auth.email_two_factor', 'staff')) {
             'off' => false,
-            'staff' => $this->hasAdminPanelAccess(),
+            'staff' => $app === 'admin' && $this->hasAdminPanelAccess(),
             default => true,
         };
     }

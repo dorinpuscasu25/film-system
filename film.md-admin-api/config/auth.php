@@ -119,8 +119,8 @@ return [
     'password_reset_code_ttl_minutes' => env('PASSWORD_RESET_CODE_TTL_MINUTES', 15),
 
     /*
-    | Login confirmation by email code: "staff" (default: only accounts with
-    | admin panel access, whichever app they sign in to), "all" or "off".
+    | Login confirmation by email code: "staff" (default: only when an account
+    | with admin panel access signs in to the admin app), "all" or "off".
     */
     'email_two_factor' => env('AUTH_EMAIL_2FA', 'staff'),
 

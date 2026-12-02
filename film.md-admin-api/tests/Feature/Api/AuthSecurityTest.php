@@ -206,10 +206,28 @@ class AuthSecurityTest extends TestCase
             ->assertAccepted()
             ->assertJsonPath('next_step', 'email_code');
 
-        // Staff still get the code when they sign in on the storefront.
-        $this->postJson('/api/v1/auth/login', ['email' => 'admin@filmoteca.md', 'password' => 'password', 'app' => 'client'])
-            ->assertAccepted()
-            ->assertJsonPath('next_step', 'email_code');
+    }
+
+    public function test_staff_on_the_storefront_skip_the_code_but_that_token_cannot_reach_admin(): void
+    {
+        config(['auth.email_two_factor' => 'staff']);
+
+        $clientToken = $this->postJson('/api/v1/auth/login', ['email' => 'admin@filmoteca.md', 'password' => 'password', 'app' => 'client'])
+            ->assertOk()
+            ->json('token');
+        Mail::assertNotSent(LoginCodeMail::class);
+
+        $this->getJson('/api/v1/auth/me', ['Authorization' => 'Bearer '.$clientToken])->assertOk();
+        $this->getJson('/api/v1/admin/users', ['Authorization' => 'Bearer '.$clientToken])
+            ->assertForbidden()
+            ->assertJsonPath('code', 'admin_login_required');
+
+        [$challenge, $code] = $this->startLogin('admin@filmoteca.md', 'password', 'admin');
+        $adminToken = $this->postJson('/api/v1/auth/login/verify', ['challenge_token' => $challenge, 'code' => $code])
+            ->assertOk()
+            ->json('token');
+
+        $this->getJson('/api/v1/admin/users', ['Authorization' => 'Bearer '.$adminToken])->assertOk();
     }
 
     public function test_login_is_rate_limited(): void

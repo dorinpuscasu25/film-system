@@ -43,7 +43,7 @@ class LoginChallengeService
      */
     public function start(User $user, string $app, Request $request): ?array
     {
-        $needsCode = $user->requiresEmailTwoFactor();
+        $needsCode = $user->requiresEmailTwoFactor($app);
         $needsPasswordChange = (bool) $user->must_change_password;
 
         if (! $needsCode && ! $needsPasswordChange) {

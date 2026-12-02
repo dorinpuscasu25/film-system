@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -43,6 +42,19 @@ class PersonalAccessToken extends Model
         }
 
         return $token;
+    }
+
+    /**
+     * Tokens from sign-ins that never ask staff for the emailed code
+     * (storefront login and registration, TV pairing). They must not open the
+     * admin API: staff sign in to the admin app for that. Any new issuer that
+     * skips the code must be listed here.
+     */
+    public const NON_ADMIN_TOKEN_NAMES = ['client-login', 'client-register', 'tv-device'];
+
+    public function allowsAdminPanel(): bool
+    {
+        return ! in_array($this->name, self::NON_ADMIN_TOKEN_NAMES, true);
     }
 
     public function isExpired(): bool
