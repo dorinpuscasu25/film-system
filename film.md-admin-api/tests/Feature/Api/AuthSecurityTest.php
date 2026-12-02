@@ -31,6 +31,8 @@ class AuthSecurityTest extends TestCase
         parent::setUp();
 
         $this->seed(AccessControlSeeder::class);
+        // Most tests exercise the challenge flow on a plain viewer account.
+        config(['auth.email_two_factor' => 'all']);
         Mail::fake();
         RateLimiter::clear('');
     }
@@ -198,8 +200,14 @@ class AuthSecurityTest extends TestCase
         $this->postJson('/api/v1/auth/login', ['email' => 'viewer@example.com', 'password' => 'password'])
             ->assertOk()
             ->assertJsonStructure(['token']);
+        Mail::assertNotSent(LoginCodeMail::class);
 
         $this->postJson('/api/v1/auth/login', ['email' => 'admin@filmoteca.md', 'password' => 'password', 'app' => 'admin'])
+            ->assertAccepted()
+            ->assertJsonPath('next_step', 'email_code');
+
+        // Staff still get the code when they sign in on the storefront.
+        $this->postJson('/api/v1/auth/login', ['email' => 'admin@filmoteca.md', 'password' => 'password', 'app' => 'client'])
             ->assertAccepted()
             ->assertJsonPath('next_step', 'email_code');
     }

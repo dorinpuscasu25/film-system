@@ -5,6 +5,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
 import { correctPopularEmailAddress } from "../lib/emailAddress";
 import { confirmPasswordReset, requestPasswordReset, type LoginChallengePayload } from "../lib/session";
+import { BrandLogo } from './BrandMark';
 
 export function AuthModal() {
   const {
@@ -278,7 +279,7 @@ export function AuthModal() {
 
         <div className="mb-8 text-center">
           <h2 className="mb-2 text-3xl font-bold tracking-tighter text-white">
-            filmoteca<span className="text-accent">.</span>md
+            <BrandLogo />
           </h2>
           <p className="text-sm text-gray-400">{modalTitle}</p>
         </div>

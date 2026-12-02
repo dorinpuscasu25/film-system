@@ -7,6 +7,7 @@ import amexLogo from '../assets/payment/amex.png';
 import maibLogo from '../assets/payment/maib.png';
 import mastercardLogo from '../assets/payment/mastercard.png';
 import visaLogo from '../assets/payment/visa.png';
+import { BrandLogo } from './BrandMark';
 
 const paymentLogos = [
   { src: maibLogo, alt: 'maib', className: 'h-5 w-auto md:h-6' },
@@ -172,7 +173,7 @@ export function Footer() {
         <div className="mb-5 grid grid-cols-1 gap-5 md:grid-cols-[minmax(220px,1fr)_minmax(220px,1.4fr)] md:items-start">
           <div>
             <h3 className="mb-2 text-xl font-bold tracking-tighter text-white">
-              filmoteca<span className="text-accent">.</span>md
+              <BrandLogo />
             </h3>
             <p className="max-w-md text-xs leading-5 text-gray-600">
               {t('footer.tagline')}

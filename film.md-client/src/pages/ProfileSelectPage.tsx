@@ -6,6 +6,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
 import { ProfileAvatar } from "../components/ProfileAvatar";
 import { UserProfile } from "../types";
+import { BrandLogo } from '../components/BrandMark';
 
 const PROFILE_COLORS = [
   "from-blue-500 to-purple-600",
@@ -151,7 +152,7 @@ export function ProfileSelectPage() {
     <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4">
       <div className="absolute left-8 top-8">
         <h1 className="text-3xl font-bold tracking-tighter text-white">
-          filmoteca<span className="text-accent">.</span>md
+          <BrandLogo />
         </h1>
       </div>
       <button

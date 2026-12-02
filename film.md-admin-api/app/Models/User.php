@@ -216,12 +216,12 @@ class User extends Authenticatable
     /**
      * Whether a login must be confirmed with a code sent by email.
      *
-     * AUTH_EMAIL_2FA: "all" (default) for every account, "staff" for accounts
-     * with admin panel access only, "off" to disable.
+     * AUTH_EMAIL_2FA: "staff" (default) for accounts with admin panel access
+     * only, "all" for every account, "off" to disable.
      */
     public function requiresEmailTwoFactor(): bool
     {
-        return match ((string) config('auth.email_two_factor', 'all')) {
+        return match ((string) config('auth.email_two_factor', 'staff')) {
             'off' => false,
             'staff' => $this->hasAdminPanelAccess(),
             default => true,

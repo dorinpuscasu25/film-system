@@ -6,6 +6,7 @@ import { useWallet } from '../contexts/WalletContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { WalletModal } from './WalletModal';
 import { getPublicMenu, PublicMenuItem } from '../lib/storefront';
+import { BrandLogo } from './BrandMark';
 
 type MenuNode = PublicMenuItem & { children: MenuNode[] };
 
@@ -180,7 +181,7 @@ export function Header() {
               to="/"
               className="shrink-0 whitespace-nowrap text-lg font-bold tracking-tighter text-white min-[360px]:text-xl sm:text-2xl">
               
-              filmoteca<span className="text-accent">.</span>md
+              <BrandLogo />
             </Link>
 
             <nav className="hidden items-center space-x-6 xl:flex">
