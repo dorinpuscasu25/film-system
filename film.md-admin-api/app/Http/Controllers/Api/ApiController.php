@@ -262,10 +262,12 @@ class ApiController extends Controller
 
     protected function taxonomyData(Taxonomy $taxonomy, string $locale = 'ro'): array
     {
-        $name = collect(Taxonomy::supportedLocales())
+        // ro/ru/en always, then the taxonomy's own extra languages.
+        $locales = [...Taxonomy::supportedLocales(), ...$taxonomy->extraLocales()];
+        $name = collect($locales)
             ->mapWithKeys(fn (string $locale) => [$locale => $this->stringValue($taxonomy->getTranslation('name', $locale, false))])
             ->all();
-        $description = collect(Taxonomy::supportedLocales())
+        $description = collect($locales)
             ->mapWithKeys(fn (string $locale) => [$locale => $this->stringValue($taxonomy->getTranslation('description', $locale, false))])
             ->all();
         $localizedName = $this->validDisplayString($taxonomy->getTranslation('name', $locale, false))
@@ -284,6 +286,7 @@ class ApiController extends Controller
             'sort_order' => $taxonomy->sort_order,
             'name' => $name,
             'description' => $description,
+            'extra_locales' => $taxonomy->extraLocales(),
             'localized_name' => $localizedName,
             'localized_description' => $localizedDescription,
             'created_at' => $taxonomy->created_at?->toIso8601String(),

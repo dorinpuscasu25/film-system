@@ -74,7 +74,11 @@ class HomePageService
                     'rule_filters' => data_get($payload, 'rule_filters', []),
                     'hero_slides' => data_get($payload, 'hero_slides', []),
                     'meta' => data_get($payload, 'meta', []),
-                ])->save();
+                    'extra_locales' => data_get($payload, 'extra_locales', []),
+                ]);
+                // A language removed from the section is dropped from its texts too.
+                $section->replaceTranslatableFields(['title' => data_get($payload, 'title'), 'subtitle' => data_get($payload, 'subtitle')]);
+                $section->save();
 
                 $persistedIds[] = $section->id;
             }

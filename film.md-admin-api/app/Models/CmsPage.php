@@ -5,9 +5,11 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
+use App\Models\Concerns\HasExtraLocales;
 use Spatie\Translatable\HasTranslations;
 
 #[Fillable([
+    'extra_locales',
     'title',
     'slug',
     'status',
@@ -21,6 +23,7 @@ use Spatie\Translatable\HasTranslations;
 ])]
 class CmsPage extends Model
 {
+    use HasExtraLocales;
     use HasTranslations;
 
     public const STATUS_PUBLISHED = 'published';
@@ -78,6 +81,7 @@ class CmsPage extends Model
     protected function casts(): array
     {
         return [
+            'extra_locales' => 'array',
             'published_at' => 'datetime',
         ];
     }

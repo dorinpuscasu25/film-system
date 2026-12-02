@@ -34,6 +34,7 @@ class UpdateTaxonomyRequest extends StoreTaxonomyRequest
             'description.ro' => ['nullable', 'string', 'max:1000'],
             'description.ru' => ['nullable', 'string', 'max:1000'],
             'description.en' => ['nullable', 'string', 'max:1000'],
+            ...$this->extraLocaleRules(),
         ];
     }
 }

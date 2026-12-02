@@ -4,6 +4,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Models\Content;
 use App\Models\HomePageSection;
+use App\Support\ExtraLocales;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -52,7 +53,33 @@ class UpdateHomePageSectionsRequest extends FormRequest
             ...$this->localizedRules('sections.*.hero_slides.*.description', false, 2000),
             ...$this->localizedRules('sections.*.hero_slides.*.primary_cta_label', false, 120),
             ...$this->localizedRules('sections.*.hero_slides.*.secondary_cta_label', false, 120),
+            ...ExtraLocales::listRules('sections.*.extra_locales'),
+            ...$this->extraLocaleTextRules(),
         ];
+    }
+
+    public function messages(): array
+    {
+        return ExtraLocales::messages('sections.*.extra_locales');
+    }
+
+    /** Optional texts of each section's extra languages (its hero slides follow the section). */
+    protected function extraLocaleTextRules(): array
+    {
+        $rules = [];
+        foreach ((array) $this->input('sections', []) as $i => $section) {
+            $extra = ExtraLocales::normalize(data_get($section, 'extra_locales'));
+            $rules += ExtraLocales::textRules($extra, ["sections.{$i}.title" => 255, "sections.{$i}.subtitle" => 500]);
+            foreach (array_keys((array) data_get($section, 'hero_slides', [])) as $j) {
+                $rules += ExtraLocales::textRules($extra, [
+                    "sections.{$i}.hero_slides.{$j}.eyebrow" => 120, "sections.{$i}.hero_slides.{$j}.title" => 255,
+                    "sections.{$i}.hero_slides.{$j}.description" => 2000, "sections.{$i}.hero_slides.{$j}.primary_cta_label" => 120,
+                    "sections.{$i}.hero_slides.{$j}.secondary_cta_label" => 120,
+                ]);
+            }
+        }
+
+        return $rules;
     }
 
     public function normalizedSections(): array
@@ -60,6 +87,7 @@ class UpdateHomePageSectionsRequest extends FormRequest
         return collect($this->input('sections', []))
             ->map(function (mixed $section, int $index): array {
                 $sectionType = (string) data_get($section, 'section_type', HomePageSection::TYPE_CONTENT_CAROUSEL);
+                $extra = ExtraLocales::normalize(data_get($section, 'extra_locales'));
 
                 return [
                     'id' => data_get($section, 'id'),
@@ -67,8 +95,9 @@ class UpdateHomePageSectionsRequest extends FormRequest
                     'section_type' => $sectionType,
                     'active' => (bool) data_get($section, 'active', true),
                     'sort_order' => (int) data_get($section, 'sort_order', $index),
-                    'title' => $this->normalizeTranslatableValue(data_get($section, 'title')),
-                    'subtitle' => $this->normalizeTranslatableValue(data_get($section, 'subtitle')),
+                    'title' => $this->normalizeTranslatableValue(data_get($section, 'title'), $extra),
+                    'subtitle' => $this->normalizeTranslatableValue(data_get($section, 'subtitle'), $extra),
+                    'extra_locales' => $extra,
                     'source_mode' => $sectionType === HomePageSection::TYPE_CONTENT_CAROUSEL
                         ? (string) data_get($section, 'source_mode', HomePageSection::SOURCE_DYNAMIC)
                         : null,
@@ -87,7 +116,7 @@ class UpdateHomePageSectionsRequest extends FormRequest
                         ? $this->normalizeRuleFilters(data_get($section, 'rule_filters', []))
                         : null,
                     'hero_slides' => $sectionType === HomePageSection::TYPE_HERO_SLIDER
-                        ? $this->normalizeHeroSlides(data_get($section, 'hero_slides', []))
+                        ? $this->normalizeHeroSlides(data_get($section, 'hero_slides', []), $extra)
                         : [],
                     'meta' => [],
                 ];
@@ -156,10 +185,10 @@ class UpdateHomePageSectionsRequest extends FormRequest
         ];
     }
 
-    protected function normalizeHeroSlides(mixed $slides): array
+    protected function normalizeHeroSlides(mixed $slides, array $extra = []): array
     {
         return collect($slides ?? [])
-            ->map(function (mixed $slide, int $index): array {
+            ->map(function (mixed $slide, int $index) use ($extra): array {
                 return [
                     'id' => (string) (data_get($slide, 'id') ?: Str::uuid()),
                     'content_id' => (int) data_get($slide, 'content_id'),
@@ -167,11 +196,11 @@ class UpdateHomePageSectionsRequest extends FormRequest
                     'sort_order' => (int) data_get($slide, 'sort_order', $index),
                     'desktop_image_url' => $this->filledString(data_get($slide, 'desktop_image_url')),
                     'mobile_image_url' => $this->filledString(data_get($slide, 'mobile_image_url')),
-                    'eyebrow' => $this->normalizeTranslatableValue(data_get($slide, 'eyebrow')),
-                    'title' => $this->normalizeTranslatableValue(data_get($slide, 'title')),
-                    'description' => $this->normalizeTranslatableValue(data_get($slide, 'description')),
-                    'primary_cta_label' => $this->normalizeTranslatableValue(data_get($slide, 'primary_cta_label')),
-                    'secondary_cta_label' => $this->normalizeTranslatableValue(data_get($slide, 'secondary_cta_label')),
+                    'eyebrow' => $this->normalizeTranslatableValue(data_get($slide, 'eyebrow'), $extra),
+                    'title' => $this->normalizeTranslatableValue(data_get($slide, 'title'), $extra),
+                    'description' => $this->normalizeTranslatableValue(data_get($slide, 'description'), $extra),
+                    'primary_cta_label' => $this->normalizeTranslatableValue(data_get($slide, 'primary_cta_label'), $extra),
+                    'secondary_cta_label' => $this->normalizeTranslatableValue(data_get($slide, 'secondary_cta_label'), $extra),
                 ];
             })
             ->sortBy('sort_order')
@@ -179,7 +208,8 @@ class UpdateHomePageSectionsRequest extends FormRequest
             ->all();
     }
 
-    protected function normalizeTranslatableValue(mixed $value): array
+    /** ro/ru/en (a plain string fills all three) plus the section's extra languages that have text. */
+    protected function normalizeTranslatableValue(mixed $value, array $extra = []): array
     {
         if (! is_array($value)) {
             return collect(Content::supportedLocales())
@@ -187,9 +217,7 @@ class UpdateHomePageSectionsRequest extends FormRequest
                 ->all();
         }
 
-        return collect(Content::supportedLocales())
-            ->mapWithKeys(fn (string $locale) => [$locale => trim((string) ($value[$locale] ?? ''))])
-            ->all();
+        return ExtraLocales::localized($value, $extra);
     }
 
     protected function filledString(mixed $value): ?string

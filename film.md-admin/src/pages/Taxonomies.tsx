@@ -9,12 +9,14 @@ import { Badge } from "../components/shared/Badge";
 import { DataTable } from "../components/shared/DataTable";
 import { FormField } from "../components/shared/FormField";
 import { Modal } from "../components/shared/Modal";
+import { LocaleSwitcher, withLocale, withoutLocale } from "../components/shared/LocaleSwitcher";
 import { useAdmin } from "../hooks/useAdmin";
 import { ApiRequestError, adminApi } from "../lib/api";
 import { cn } from "../lib/utils";
 import {
   AdminTaxonomy,
-  LocalizedText,
+  LocalizedTextWithExtras,
+  SelectOption,
   TaxonomyLocale,
   TaxonomyLocaleOption,
   TaxonomyPayload,
@@ -28,8 +30,9 @@ type TaxonomyFormState = {
   active: boolean;
   color: string;
   sort_order: number;
-  name: LocalizedText;
-  description: LocalizedText;
+  name: LocalizedTextWithExtras;
+  description: LocalizedTextWithExtras;
+  extra_locales: string[];
 };
 
 type TaxonomyTableRow = AdminTaxonomy & {
@@ -66,7 +69,7 @@ const TYPE_SINGULAR: Record<TaxonomyType, string> = {
   crew_role: "rol de echipă",
 };
 
-function createEmptyLocalizedText(): LocalizedText {
+function createEmptyLocalizedText(): LocalizedTextWithExtras {
   return {
     ro: "",
     ru: "",
@@ -74,8 +77,11 @@ function createEmptyLocalizedText(): LocalizedText {
   };
 }
 
-function normalizeLocalizedText(value?: Partial<LocalizedText> | null): LocalizedText {
+/** ro/ru/en always present; extra languages kept as they come. */
+function normalizeLocalizedText(value?: Partial<LocalizedTextWithExtras> | null): LocalizedTextWithExtras {
+  const extras = Object.fromEntries(Object.entries(value ?? {}).map(([code, text]) => [code, String(text ?? "")]));
   return {
+    ...extras,
     ro: String(value?.ro ?? ""),
     ru: String(value?.ru ?? ""),
     en: String(value?.en ?? ""),
@@ -97,6 +103,12 @@ function normalizeTaxonomy(taxonomy: AdminTaxonomy): AdminTaxonomy {
   };
 }
 
+/** ro/ru/en (trimmed) plus the element's extra languages. */
+function localizedPayload(value: LocalizedTextWithExtras, extraLocales: string[]): LocalizedTextWithExtras {
+  const extras = Object.fromEntries(extraLocales.map((code) => [code, (value[code] ?? "").trim()]));
+  return { ...extras, ro: value.ro.trim(), ru: value.ru.trim(), en: value.en.trim() };
+}
+
 function createEmptyTaxonomyMap(): Record<TaxonomyType, AdminTaxonomy[]> {
   return {
     genre: [],
@@ -116,6 +128,7 @@ function createEmptyFormState(type: TaxonomyType): TaxonomyFormState {
     sort_order: 0,
     name: createEmptyLocalizedText(),
     description: createEmptyLocalizedText(),
+    extra_locales: [],
   };
 }
 
@@ -233,7 +246,9 @@ export function Taxonomies() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingTaxonomy, setEditingTaxonomy] = useState<AdminTaxonomy | null>(null);
-  const [formLocale, setFormLocale] = useState<TaxonomyLocale>(currentUser?.preferred_locale ?? "ro");
+  const [formLocale, setFormLocale] = useState<string>(currentUser?.preferred_locale ?? "ro");
+  const [extraLocaleOptions, setExtraLocaleOptions] = useState<SelectOption[]>([]);
+  const [maxExtraLocales, setMaxExtraLocales] = useState(10);
   const [formState, setFormState] = useState<TaxonomyFormState>(createEmptyFormState(initialType));
   const [validationErrors, setValidationErrors] = useState<Record<string, string[]>>({});
   const [modalError, setModalError] = useState<string | null>(null);
@@ -247,6 +262,8 @@ export function Taxonomies() {
       setTypeOptions(response.types.length > 0 ? response.types : FALLBACK_TYPES);
       setLocaleOptions(response.locales.length > 0 ? response.locales : FALLBACK_LOCALES);
       setTaxonomies(normalizeTaxonomies(response.taxonomies));
+      setExtraLocaleOptions(response.extra_locale_options ?? []);
+      setMaxExtraLocales(response.max_extra_locales ?? 10);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Nu am putut încărca taxonomiile.");
     } finally {
@@ -357,6 +374,11 @@ export function Taxonomies() {
                 </UiBadge>
               );
             })}
+            {(taxonomy.extra_locales ?? []).map((code) => (
+              <UiBadge key={`${taxonomy.id}-${code}`} variant="outline" className="border-sky-200 bg-sky-50 font-medium uppercase text-sky-700" title="Limbă suplimentară">
+                {code}
+              </UiBadge>
+            ))}
           </div>
         ),
       },
@@ -408,6 +430,7 @@ export function Taxonomies() {
                     sort_order: taxonomy.sort_order,
                     name: { ...taxonomy.name },
                     description: { ...taxonomy.description },
+                    extra_locales: taxonomy.extra_locales ?? [],
                   });
                   setFormLocale(activeLocale);
                   setIsModalOpen(true);
@@ -453,7 +476,7 @@ export function Taxonomies() {
     setIsModalOpen(true);
   }
 
-  function updateLocalizedField(field: "name" | "description", locale: TaxonomyLocale, value: string) {
+  function updateLocalizedField(field: "name" | "description", locale: string, value: string) {
     setFormState((current) => {
       const nextState: TaxonomyFormState = {
         ...current,
@@ -483,6 +506,12 @@ export function Taxonomies() {
         nextErrors[`name.${locale.value}`] = ["Numele este obligatoriu pentru această limbă."];
       }
     }
+    // An added language needs its name, or it should be removed.
+    for (const locale of formState.extra_locales) {
+      if (!(formState.name[locale] ?? "").trim()) {
+        nextErrors[`name.${locale}`] = [`Completează numele în ${locale.toUpperCase()} sau șterge limba.`];
+      }
+    }
 
     if (formState.type === "badge" && !formState.color.trim()) {
       nextErrors.color = ["Badge-urile trebuie să aibă o culoare."];
@@ -498,16 +527,9 @@ export function Taxonomies() {
       active: formState.active,
       color: formState.color.trim() || null,
       sort_order: Number(formState.sort_order) || 0,
-      name: {
-        ro: formState.name.ro.trim(),
-        ru: formState.name.ru.trim(),
-        en: formState.name.en.trim(),
-      },
-      description: {
-        ro: formState.description.ro.trim(),
-        ru: formState.description.ru.trim(),
-        en: formState.description.en.trim(),
-      },
+      name: localizedPayload(formState.name, formState.extra_locales),
+      description: localizedPayload(formState.description, formState.extra_locales),
+      extra_locales: formState.extra_locales,
     };
   }
 
@@ -516,9 +538,8 @@ export function Taxonomies() {
     if (Object.keys(clientErrors).length > 0) {
       setValidationErrors(clientErrors);
       setModalError("Completează câmpurile obligatorii pentru toate limbile.");
-      if (clientErrors["name.ro"]) setFormLocale("ro");
-      else if (clientErrors["name.ru"]) setFormLocale("ru");
-      else if (clientErrors["name.en"]) setFormLocale("en");
+      const first = [...localeOptions.map((locale) => locale.value as string), ...formState.extra_locales].find((locale) => clientErrors[`name.${locale}`]);
+      if (first) setFormLocale(first);
       return;
     }
 
@@ -547,9 +568,8 @@ export function Taxonomies() {
       setValidationErrors(apiError.errors ?? {});
       setModalError(apiError.message ?? "Nu am putut salva taxonomia.");
 
-      if (apiError.errors?.["name.ro"]) setFormLocale("ro");
-      else if (apiError.errors?.["name.ru"]) setFormLocale("ru");
-      else if (apiError.errors?.["name.en"]) setFormLocale("en");
+      const first = [...localeOptions.map((locale) => locale.value as string), ...formState.extra_locales].find((locale) => apiError.errors?.[`name.${locale}`]);
+      if (first) setFormLocale(first);
     } finally {
       setIsSubmitting(false);
     }
@@ -719,47 +739,55 @@ export function Taxonomies() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="pt-6">
-                <Tabs value={formLocale} onValueChange={(value) => setFormLocale(value as TaxonomyLocale)} className="space-y-6">
-                  <TabsList className="grid h-auto w-full grid-cols-3">
-                    {localeOptions.map((locale) => {
-                      const isFilled = formState.name[locale.value].trim().length > 0;
-
-                      return (
-                        <TabsTrigger key={locale.value} value={locale.value} className="gap-2">
-                          <span>{locale.label}</span>
-                          <span
-                            className={cn(
-                              "h-2 w-2 rounded-full",
-                              isFilled ? "bg-emerald-500" : "bg-border",
-                            )}
-                          />
-                        </TabsTrigger>
-                      );
-                    })}
-                  </TabsList>
-
-                  {localeOptions.map((locale) => (
-                    <TabsContent key={locale.value} value={locale.value} className="space-y-4">
-                      <FormField
-                        label={`Nume (${locale.label})`}
-                        value={formState.name[locale.value]}
-                        error={getFieldError(`name.${locale.value}`)}
-                        onChange={(event) => updateLocalizedField("name", locale.value, event.target.value)}
-                        placeholder={`Introdu numele pentru ${TYPE_SINGULAR[formState.type]} în ${locale.label}`}
-                      />
-
-                      <FormField
-                        label={`Descriere (${locale.label})`}
-                        type="textarea"
-                        rows={6}
-                        value={formState.description[locale.value]}
-                        error={getFieldError(`description.${locale.value}`)}
-                        onChange={(event) => updateLocalizedField("description", locale.value, event.target.value)}
-                        placeholder={`Descriere opțională pentru ${locale.label}`}
-                      />
-                    </TabsContent>
-                  ))}
-                </Tabs>
+                <div className="space-y-6">
+                  <LocaleSwitcher
+                    active={formLocale}
+                    onActiveChange={setFormLocale}
+                    extraLocales={formState.extra_locales}
+                    options={extraLocaleOptions}
+                    max={maxExtraLocales}
+                    errorLocales={[...localeOptions.map((locale) => locale.value as string), ...formState.extra_locales].filter((locale) => getFieldError(`name.${locale}`))}
+                    onAdd={(locale) => setFormState((current) => ({ ...current, extra_locales: withLocale(current.extra_locales, locale) }))}
+                    onRemove={(locale) => {
+                      setFormState((current) => ({
+                        ...current,
+                        extra_locales: current.extra_locales.filter((code) => code !== locale),
+                        name: withoutLocale(current.name, locale),
+                        description: withoutLocale(current.description, locale),
+                      }));
+                      if (formLocale === locale) setFormLocale("ro");
+                    }}
+                  />
+                  {(() => {
+                    const label = formLocale.toUpperCase();
+                    const isExtra = formState.extra_locales.includes(formLocale);
+                    return (
+                      <div className="space-y-4">
+                        {isExtra ? (
+                          <p className="text-xs text-muted-foreground">
+                            Limbă suplimentară doar pentru această {TYPE_SINGULAR[formState.type]}: numele e obligatoriu, descrierea opțională.
+                          </p>
+                        ) : null}
+                        <FormField
+                          label={`Nume (${label})`}
+                          value={formState.name[formLocale] ?? ""}
+                          error={getFieldError(`name.${formLocale}`)}
+                          onChange={(event) => updateLocalizedField("name", formLocale, event.target.value)}
+                          placeholder={`Introdu numele pentru ${TYPE_SINGULAR[formState.type]} în ${label}`}
+                        />
+                        <FormField
+                          label={`Descriere (${label})`}
+                          type="textarea"
+                          rows={6}
+                          value={formState.description[formLocale] ?? ""}
+                          error={getFieldError(`description.${formLocale}`)}
+                          onChange={(event) => updateLocalizedField("description", formLocale, event.target.value)}
+                          placeholder={`Descriere opțională pentru ${label}`}
+                        />
+                      </div>
+                    );
+                  })()}
+                </div>
               </CardContent>
             </Card>
 
@@ -875,7 +903,7 @@ export function Taxonomies() {
                           <p className="text-xs text-muted-foreground">Cum poate arăta badge-ul pe storefront.</p>
                         </div>
                         <TaxonomyColorBadge
-                          label={formState.name[formLocale].trim() || formState.name.ro.trim() || "Previzualizare badge"}
+                          label={(formState.name[formLocale] ?? "").trim() || formState.name.ro.trim() || "Previzualizare badge"}
                           color={formState.color}
                         />
                       </div>

@@ -3,15 +3,16 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Api\ApiController;
-use App\Models\Content;
 use App\Models\CmsPage;
+use App\Models\Content;
 use App\Models\Menu;
 use App\Models\MenuItem;
 use App\Models\Taxonomy;
 use App\Services\StorefrontCacheService;
-use Illuminate\Support\Collection;
+use App\Support\ExtraLocales;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -35,7 +36,10 @@ class MenuItemController extends ApiController
     {
         abort_if($item->menu_id !== $menu->id, Response::HTTP_NOT_FOUND);
 
-        $item->fill($this->validatedPayload($request, $menu, $item))->save();
+        $payload = $this->validatedPayload($request, $menu, $item);
+        $item->fill($payload);
+        $item->replaceTranslations('title', $payload['title']);
+        $item->save();
         $this->updateChildrenDepth($item);
         $this->storefrontCache->clear();
 
@@ -222,7 +226,7 @@ class MenuItemController extends ApiController
 
         return [
             'parent_id' => $parent?->id,
-            'title' => $this->localized($request->input('title', [])),
+            'title' => ExtraLocales::localized($request->input('title', []), $menu->extraLocales()),
             'type' => $type,
             'cms_page_id' => $type === MenuItem::TYPE_PAGE ? $request->integer('cms_page_id') : null,
             'content_id' => $type === MenuItem::TYPE_CONTENT ? $request->integer('content_id') : null,
@@ -318,13 +322,6 @@ class MenuItemController extends ApiController
         }
 
         return false;
-    }
-
-    private function localized(array $values): array
-    {
-        return collect(Taxonomy::supportedLocales())
-            ->mapWithKeys(fn (string $locale) => [$locale => trim((string) ($values[$locale] ?? ''))])
-            ->all();
     }
 
     private function adminLocale(): string

@@ -913,15 +913,23 @@ export interface AdminTaxonomy {
   color: string | null;
   content_count: number;
   sort_order: number;
-  name: LocalizedText;
-  description: LocalizedText;
+  name: LocalizedTextWithExtras;
+  description: LocalizedTextWithExtras;
+  /** The element's own extra languages (beyond ro/ru/en). */
+  extra_locales?: string[];
   localized_name: string;
   localized_description: string | null;
   created_at: string | null;
   updated_at: string | null;
 }
 
-export interface TaxonomyIndexResponse {
+/** Languages an element can get beyond ro/ru/en (from the API that lists the element). */
+export interface ExtraLocaleOptions {
+  extra_locale_options?: SelectOption[];
+  max_extra_locales?: number;
+}
+
+export interface TaxonomyIndexResponse extends ExtraLocaleOptions {
   types: TaxonomyTypeOption[];
   locales: TaxonomyLocaleOption[];
   taxonomies: Partial<Record<TaxonomyType, AdminTaxonomy[]>>;
@@ -934,8 +942,9 @@ export interface TaxonomyPayload {
   color?: string | null;
   content_count?: number;
   sort_order?: number;
-  name: LocalizedText;
-  description: LocalizedText;
+  name: LocalizedTextWithExtras;
+  description: LocalizedTextWithExtras;
+  extra_locales?: string[];
 }
 
 export type HomeSectionType = "hero_slider" | "content_carousel";
@@ -1008,11 +1017,11 @@ export interface HomeCurationHeroSlide {
   sort_order: number;
   desktop_image_url: string | null;
   mobile_image_url: string | null;
-  eyebrow: LocalizedText;
-  title: LocalizedText;
-  description: LocalizedText;
-  primary_cta_label: LocalizedText;
-  secondary_cta_label: LocalizedText;
+  eyebrow: LocalizedTextWithExtras;
+  title: LocalizedTextWithExtras;
+  description: LocalizedTextWithExtras;
+  primary_cta_label: LocalizedTextWithExtras;
+  secondary_cta_label: LocalizedTextWithExtras;
   localized_eyebrow?: string | null;
   localized_title?: string | null;
   localized_description?: string | null;
@@ -1027,8 +1036,10 @@ export interface HomeCurationSection {
   section_type: HomeSectionType;
   active: boolean;
   sort_order: number;
-  title: LocalizedText;
-  subtitle: LocalizedText;
+  title: LocalizedTextWithExtras;
+  subtitle: LocalizedTextWithExtras;
+  /** The section's own extra languages; its hero slides follow them. */
+  extra_locales?: string[];
   localized_title?: string | null;
   localized_subtitle?: string | null;
   source_mode: HomeSectionSourceMode | null;
@@ -1040,7 +1051,7 @@ export interface HomeCurationSection {
   meta: Record<string, unknown>;
 }
 
-export interface HomeCurationOptions {
+export interface HomeCurationOptions extends ExtraLocaleOptions {
   locales: Array<SelectOption<TaxonomyLocale>>;
   section_types: Array<SelectOption<HomeSectionType>>;
   source_modes: Array<SelectOption<HomeSectionSourceMode>>;

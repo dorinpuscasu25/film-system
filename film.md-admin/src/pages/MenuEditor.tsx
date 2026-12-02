@@ -8,7 +8,7 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Textarea } from "../components/ui/textarea";
 import { Switch } from "../components/ui/switch";
-import { cn } from "../lib/utils";
+import { LocaleSwitcher, withLocale, withoutLocale } from "../components/shared/LocaleSwitcher";
 
 const LOCALES = ["ro", "ru", "en"];
 
@@ -16,8 +16,8 @@ function emptyLocaleMap(): LocaleMap {
   return { ro: "", ru: "", en: "" };
 }
 
-function normalizeLocaleMap(value?: LocaleMap): LocaleMap {
-  return LOCALES.reduce<LocaleMap>((carry, locale) => {
+function normalizeLocaleMap(value?: LocaleMap, extra: string[] = []): LocaleMap {
+  return [...LOCALES, ...extra].reduce<LocaleMap>((carry, locale) => {
     carry[locale] = value?.[locale] ?? "";
     return carry;
   }, {});
@@ -38,16 +38,28 @@ const initialForm: MenuPayload = {
   location: "header",
   description: emptyLocaleMap(),
   active: true,
+  extra_locales: [],
 };
 
 export function MenuEditor({ menuId }: { menuId?: string }) {
   const navigate = useNavigate();
   const isNew = !menuId || menuId === "new";
   const [activeLocale, setActiveLocale] = useState("ro");
+  const [extraOptions, setExtraOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [maxExtra, setMaxExtra] = useState(10);
   const [form, setForm] = useState<MenuPayload>(initialForm);
   const [isLoading, setIsLoading] = useState(!isNew);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // A new menu reads the languages it can add from the menus list.
+  useEffect(() => {
+    if (!isNew) return;
+    void adminApi.getMenus().then((response) => {
+      setExtraOptions(response.options.extra_locale_options ?? []);
+      setMaxExtra(response.options.max_extra_locales ?? 10);
+    }).catch(() => undefined);
+  }, [isNew]);
 
   useEffect(() => {
     if (isNew || !menuId) {
@@ -58,12 +70,16 @@ export function MenuEditor({ menuId }: { menuId?: string }) {
       try {
         setIsLoading(true);
         const response = await adminApi.getMenu(Number(menuId));
+        const extra = response.menu.extra_locales ?? [];
+        setExtraOptions(response.options.extra_locale_options ?? []);
+        setMaxExtra(response.options.max_extra_locales ?? 10);
         setForm({
-          name: normalizeLocaleMap(response.menu.name_translations),
+          name: normalizeLocaleMap(response.menu.name_translations, extra),
           slug: response.menu.slug,
           location: response.menu.location,
-          description: normalizeLocaleMap(response.menu.description_translations),
+          description: normalizeLocaleMap(response.menu.description_translations, extra),
           active: response.menu.active,
+          extra_locales: extra,
         });
       } catch (loadError) {
         setError(loadError instanceof Error ? loadError.message : "Nu am putut încărca meniul.");
@@ -91,6 +107,12 @@ export function MenuEditor({ menuId }: { menuId?: string }) {
 
     if (!LOCALES.some((locale) => form.name[locale]?.trim())) {
       setError("Completează numele meniului în cel puțin o limbă.");
+      return;
+    }
+    const missing = form.extra_locales.find((locale) => !form.name[locale]?.trim());
+    if (missing) {
+      setActiveLocale(missing);
+      setError(`Completează numele meniului în ${missing.toUpperCase()} sau șterge limba.`);
       return;
     }
 
@@ -136,21 +158,25 @@ export function MenuEditor({ menuId }: { menuId?: string }) {
         <CardContent className="space-y-6 p-6">
           <div>
             <Label>Selectează limba</Label>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {LOCALES.map((locale) => (
-                <button
-                  key={locale}
-                  type="button"
-                  onClick={() => setActiveLocale(locale)}
-                  className={cn(
-                    "rounded-full border px-3 py-1 text-sm font-medium uppercase transition",
-                    activeLocale === locale ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400",
-                  )}
-                >
-                  {locale}
-                </button>
-              ))}
-            </div>
+            <LocaleSwitcher
+              className="mt-2"
+              active={activeLocale}
+              onActiveChange={setActiveLocale}
+              extraLocales={form.extra_locales}
+              options={extraOptions}
+              max={maxExtra}
+              onAdd={(locale) => setForm((current) => ({ ...current, extra_locales: withLocale(current.extra_locales, locale) }))}
+              onRemove={(locale) => {
+                setForm((current) => ({
+                  ...current,
+                  extra_locales: current.extra_locales.filter((code) => code !== locale),
+                  name: withoutLocale(current.name, locale),
+                  description: withoutLocale(current.description, locale),
+                }));
+                if (activeLocale === locale) setActiveLocale("ro");
+              }}
+            />
+            <p className="mt-2 text-xs text-slate-500">Limbile adăugate aici se aplică și elementelor meniului.</p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">

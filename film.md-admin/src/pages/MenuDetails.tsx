@@ -19,8 +19,8 @@ function emptyLocaleMap(): LocaleMap {
   return { ro: "", ru: "", en: "" };
 }
 
-function normalizeLocaleMap(value?: LocaleMap): LocaleMap {
-  return LOCALES.reduce<LocaleMap>((carry, locale) => {
+function normalizeLocaleMap(value?: LocaleMap, extra: string[] = []): LocaleMap {
+  return [...LOCALES, ...extra].reduce<LocaleMap>((carry, locale) => {
     carry[locale] = value?.[locale] ?? "";
     return carry;
   }, {});
@@ -95,12 +95,15 @@ function ItemModal({
   onSave,
   options,
   item,
+  extraLocales = [],
 }: {
   isOpen: boolean;
   onClose: () => void;
   onSave: (payload: MenuItemPayload, itemId?: number) => Promise<void>;
   options: MenuOptions | null;
   item: MenuItem | null;
+  /** The menu's extra languages: an item's title can be written in them too. */
+  extraLocales?: string[];
 }) {
   const [activeLocale, setActiveLocale] = useState("ro");
   const [form, setForm] = useState<MenuItemPayload>({
@@ -125,7 +128,7 @@ function ItemModal({
     setForm(
       item
         ? {
-            title: normalizeLocaleMap(item.title),
+            title: normalizeLocaleMap(item.title, extraLocales),
             type: item.type,
             cms_page_id: item.cms_page_id,
             content_id: item.content_id,
@@ -201,7 +204,7 @@ function ItemModal({
         <div>
           <Label>Limba pentru nume custom</Label>
           <div className="mt-2 flex flex-wrap gap-2">
-            {LOCALES.map((locale) => (
+            {[...LOCALES, ...extraLocales].map((locale) => (
               <button
                 key={locale}
                 type="button"
@@ -580,7 +583,7 @@ export function MenuDetails({ menuId }: { menuId: string }) {
         </CardContent>
       </Card>
 
-      <ItemModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSave={saveItem} options={options} item={editingItem} />
+      <ItemModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSave={saveItem} options={options} item={editingItem} extraLocales={menu?.extra_locales ?? []} />
     </div>
   );
 }

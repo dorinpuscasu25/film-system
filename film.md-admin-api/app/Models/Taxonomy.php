@@ -5,9 +5,11 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use App\Models\Concerns\HasExtraLocales;
 use Spatie\Translatable\HasTranslations;
 
 #[Fillable([
+    'extra_locales',
     'type',
     'slug',
     'name',
@@ -20,6 +22,7 @@ use Spatie\Translatable\HasTranslations;
 ])]
 class Taxonomy extends Model
 {
+    use HasExtraLocales;
     use HasTranslations;
 
     public const TYPE_GENRE = 'genre';
@@ -75,6 +78,7 @@ class Taxonomy extends Model
     protected function casts(): array
     {
         return [
+            'extra_locales' => 'array',
             'active' => 'boolean',
             'content_count' => 'integer',
             'sort_order' => 'integer',

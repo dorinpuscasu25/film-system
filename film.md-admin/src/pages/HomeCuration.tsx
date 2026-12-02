@@ -17,10 +17,11 @@ import {
   HomeCurationSection,
   HomeSectionSourceMode,
   HomeSectionType,
-  LocalizedText,
+  LocalizedTextWithExtras,
   TaxonomyLocale,
   TaxonomyType,
 } from "../types";
+import { LocaleSwitcher, withLocale, withoutLocale } from "../components/shared/LocaleSwitcher";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { Input } from "../components/ui/input";
@@ -33,7 +34,7 @@ import { cn } from "../lib/utils";
 
 const LOCALES: TaxonomyLocale[] = ["ro", "ru", "en"];
 const TAXONOMY_GROUP_ORDER: TaxonomyType[] = ["genre", "collection", "tag", "badge"];
-const EMPTY_LOCALIZED_TEXT: LocalizedText = { ro: "", ru: "", en: "" };
+const EMPTY_LOCALIZED_TEXT: LocalizedTextWithExtras = { ro: "", ru: "", en: "" };
 const EMPTY_RULE_FILTERS: HomeCurationRuleFilters = {
   taxonomy_ids: [],
   content_types: [],
@@ -44,11 +45,31 @@ const EMPTY_RULE_FILTERS: HomeCurationRuleFilters = {
   trending_only: false,
 };
 
-function normalizeLocalizedText(value?: Partial<LocalizedText> | null): LocalizedText {
+/** ro/ru/en always present; the section's extra languages kept as they come. */
+function normalizeLocalizedText(value?: Partial<LocalizedTextWithExtras> | null): LocalizedTextWithExtras {
+  const extras = Object.fromEntries(Object.entries(value ?? {}).map(([code, text]) => [code, String(text ?? "")]));
   return {
+    ...extras,
     ro: String(value?.ro ?? ""),
     ru: String(value?.ru ?? ""),
     en: String(value?.en ?? ""),
+  };
+}
+
+const SLIDE_TEXT_FIELDS = ["eyebrow", "title", "description", "primary_cta_label", "secondary_cta_label"] as const;
+
+/** Drops a removed language from the section's texts and from its hero slides. */
+function withoutSectionLocale(section: HomeCurationSection, locale: string): HomeCurationSection {
+  return {
+    ...section,
+    extra_locales: (section.extra_locales ?? []).filter((code) => code !== locale),
+    title: withoutLocale(section.title, locale),
+    subtitle: withoutLocale(section.subtitle, locale),
+    hero_slides: section.hero_slides.map((slide) => {
+      const next = { ...slide };
+      SLIDE_TEXT_FIELDS.forEach((field) => { next[field] = withoutLocale(slide[field], locale); });
+      return next;
+    }),
   };
 }
 
@@ -84,6 +105,7 @@ function normalizeSection(value: HomeCurationSection): HomeCurationSection {
     id: typeof value.id === "number" ? value.id : null,
     title: normalizeLocalizedText(value.title),
     subtitle: normalizeLocalizedText(value.subtitle),
+    extra_locales: value.extra_locales ?? [],
     source_mode: value.source_mode ?? "dynamic",
     limit: value.limit ?? 12,
     content_ids: value.content_ids ?? [],
@@ -251,7 +273,7 @@ export function HomeCuration() {
   const [sections, setSections] = useState<HomeCurationSection[]>([]);
   const [options, setOptions] = useState<HomeCurationOptions | null>(null);
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
-  const [activeLocale, setActiveLocale] = useState<TaxonomyLocale>("ro");
+  const [activeLocale, setActiveLocale] = useState<string>("ro");
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -817,18 +839,28 @@ export function HomeCuration() {
                         Titlul și subtitlul shelf-ului sunt independente de titlurile conținutului din interior.
                       </p>
                     </div>
-                    <Tabs
-                      tabs={LOCALES.map((locale) => ({ id: locale, label: locale.toUpperCase() }))}
-                      activeTab={activeLocale}
-                      onChange={(value) => setActiveLocale(value as TaxonomyLocale)}
-                    />
                   </div>
+                  <LocaleSwitcher
+                    active={activeLocale}
+                    onActiveChange={setActiveLocale}
+                    extraLocales={selectedSection.extra_locales ?? []}
+                    options={options?.extra_locale_options ?? []}
+                    max={options?.max_extra_locales ?? 10}
+                    onAdd={(locale) => updateSection(selectedSection.id ?? 0, (section) => ({ ...section, extra_locales: withLocale(section.extra_locales ?? [], locale) }))}
+                    onRemove={(locale) => {
+                      updateSection(selectedSection.id ?? 0, (section) => withoutSectionLocale(section, locale));
+                      if (activeLocale === locale) setActiveLocale("ro");
+                    }}
+                  />
+                  {(selectedSection.extra_locales ?? []).length > 0 ? (
+                    <p className="text-xs text-muted-foreground">Limbile suplimentare ale secțiunii se aplică și slide-urilor hero.</p>
+                  ) : null}
 
                   <div className="grid gap-4 lg:grid-cols-2">
                     <div className="space-y-2">
                       <Label>Titlu secțiune ({activeLocale.toUpperCase()})</Label>
                       <Input
-                        value={selectedSection.title[activeLocale]}
+                        value={selectedSection.title[activeLocale] ?? ""}
                         onChange={(event) => updateSection(selectedSection.id ?? 0, (section) => ({
                           ...section,
                           title: {
@@ -843,7 +875,7 @@ export function HomeCuration() {
                       <Label>Subtitlu secțiune ({activeLocale.toUpperCase()})</Label>
                       <Textarea
                         rows={3}
-                        value={selectedSection.subtitle[activeLocale]}
+                        value={selectedSection.subtitle[activeLocale] ?? ""}
                         onChange={(event) => updateSection(selectedSection.id ?? 0, (section) => ({
                           ...section,
                           subtitle: {
@@ -1016,9 +1048,9 @@ export function HomeCuration() {
                             </p>
                           </div>
                           <Tabs
-                            tabs={LOCALES.map((locale) => ({ id: locale, label: locale.toUpperCase() }))}
+                            tabs={[...LOCALES, ...(selectedSection.extra_locales ?? [])].map((locale) => ({ id: locale, label: locale.toUpperCase() }))}
                             activeTab={activeLocale}
-                            onChange={(value) => setActiveLocale(value as TaxonomyLocale)}
+                            onChange={(value) => setActiveLocale(value)}
                           />
                         </div>
 
@@ -1026,7 +1058,7 @@ export function HomeCuration() {
                           <div className="space-y-2">
                             <Label>Eyebrow ({activeLocale.toUpperCase()})</Label>
                             <Input
-                              value={slide.eyebrow[activeLocale]}
+                              value={slide.eyebrow[activeLocale] ?? ""}
                               onChange={(event) => updateHeroSlide(selectedSection.id ?? 0, slide.id, (currentSlide) => ({
                                 ...currentSlide,
                                 eyebrow: {
@@ -1040,7 +1072,7 @@ export function HomeCuration() {
                           <div className="space-y-2">
                             <Label>Titlu principal ({activeLocale.toUpperCase()})</Label>
                             <Input
-                              value={slide.title[activeLocale]}
+                              value={slide.title[activeLocale] ?? ""}
                               onChange={(event) => updateHeroSlide(selectedSection.id ?? 0, slide.id, (currentSlide) => ({
                                 ...currentSlide,
                                 title: {
@@ -1055,7 +1087,7 @@ export function HomeCuration() {
                             <Label>Descriere ({activeLocale.toUpperCase()})</Label>
                             <Textarea
                               rows={4}
-                              value={slide.description[activeLocale]}
+                              value={slide.description[activeLocale] ?? ""}
                               onChange={(event) => updateHeroSlide(selectedSection.id ?? 0, slide.id, (currentSlide) => ({
                                 ...currentSlide,
                                 description: {
@@ -1069,7 +1101,7 @@ export function HomeCuration() {
                           <div className="space-y-2">
                             <Label>CTA principal ({activeLocale.toUpperCase()})</Label>
                             <Input
-                              value={slide.primary_cta_label[activeLocale]}
+                              value={slide.primary_cta_label[activeLocale] ?? ""}
                               onChange={(event) => updateHeroSlide(selectedSection.id ?? 0, slide.id, (currentSlide) => ({
                                 ...currentSlide,
                                 primary_cta_label: {
@@ -1083,7 +1115,7 @@ export function HomeCuration() {
                           <div className="space-y-2">
                             <Label>CTA secundar ({activeLocale.toUpperCase()})</Label>
                             <Input
-                              value={slide.secondary_cta_label[activeLocale]}
+                              value={slide.secondary_cta_label[activeLocale] ?? ""}
                               onChange={(event) => updateHeroSlide(selectedSection.id ?? 0, slide.id, (currentSlide) => ({
                                 ...currentSlide,
                                 secondary_cta_label: {

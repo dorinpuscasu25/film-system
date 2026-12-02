@@ -88,6 +88,7 @@ export interface CmsPage {
   meta_description_translations?: LocaleMap;
   meta_keywords_translations?: LocaleMap;
   canonical_url?: string | null;
+  extra_locales?: string[];
 }
 
 export interface CmsPagePayload {
@@ -100,6 +101,8 @@ export interface CmsPagePayload {
   meta_description: LocaleMap;
   meta_keywords: LocaleMap;
   canonical_url?: string | null;
+  /** The page's own extra languages (beyond ro/ru/en); the slug stays ro/ru/en. */
+  extra_locales: string[];
 }
 
 export interface MenuItem {
@@ -133,6 +136,8 @@ export interface Menu {
   updated_at: string | null;
   name_translations?: LocaleMap;
   description_translations?: LocaleMap;
+  /** The menu's own extra languages; its items' titles follow them. */
+  extra_locales?: string[];
 }
 
 export interface MenuPayload {
@@ -141,6 +146,7 @@ export interface MenuPayload {
   location: "header" | "footer";
   description: LocaleMap;
   active: boolean;
+  extra_locales: string[];
 }
 
 export interface MenuItemPayload {
@@ -158,6 +164,8 @@ export interface MenuItemPayload {
 
 export interface CmsOptions {
   locales: Array<{ value: string; label: string }>;
+  extra_locale_options?: Array<{ value: string; label: string }>;
+  max_extra_locales?: number;
   statuses?: Array<{ value: "published" | "unpublished"; label: string }>;
 }
 
@@ -1290,7 +1298,7 @@ export const adminApi = {
 
   // === Platform settings ===
   getPlatformSettings() {
-    return request<{ settings: Record<string, unknown> }>("GET", "/admin/platform-settings");
+    return request<{ settings: Record<string, unknown>; extra_locale_options?: Array<{ value: string; label: string }>; max_extra_locales?: number }>("GET", "/admin/platform-settings");
   },
   savePlatformSettings(settings: Record<string, unknown>) {
     return request<{ settings: Record<string, unknown> }>("PUT", "/admin/platform-settings", {

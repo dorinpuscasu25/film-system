@@ -4,9 +4,11 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\HasExtraLocales;
 use Spatie\Translatable\HasTranslations;
 
 #[Fillable([
+    'extra_locales',
     'name',
     'section_type',
     'active',
@@ -22,6 +24,7 @@ use Spatie\Translatable\HasTranslations;
 ])]
 class HomePageSection extends Model
 {
+    use HasExtraLocales;
     use HasTranslations;
 
     public const TYPE_HERO_SLIDER = 'hero_slider';
@@ -145,6 +148,7 @@ class HomePageSection extends Model
     protected function casts(): array
     {
         return [
+            'extra_locales' => 'array',
             'active' => 'boolean',
             'sort_order' => 'integer',
             'limit' => 'integer',

@@ -11,6 +11,7 @@ use App\Services\HomePageService;
 use App\Services\MediaUploadService;
 use App\Services\PlaybackAccessService;
 use App\Services\StorefrontCacheService;
+use App\Support\ExtraLocales;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Collection;
 
@@ -37,6 +38,8 @@ class HomeCurationController extends ApiController
                 'locales' => collect(Content::supportedLocales())
                     ->map(fn (string $value) => ['value' => $value, 'label' => strtoupper($value)])
                     ->values(),
+                'extra_locale_options' => ExtraLocales::optionList(),
+                'max_extra_locales' => ExtraLocales::max(),
                 'section_types' => collect(HomePageSection::typeLabels())
                     ->map(fn (string $label, string $value) => ['value' => $value, 'label' => $label])
                     ->values(),
@@ -177,9 +180,10 @@ class HomeCurationController extends ApiController
     protected function sectionData(HomePageSection $section, string $locale, Collection $contentsById): array
     {
         $defaultLocale = Content::supportedLocales()[0];
+        $extra = $section->extraLocales();
         $heroSlides = collect($section->hero_slides ?? [])
             ->sortBy('sort_order')
-            ->map(fn (array $slide) => $this->heroSlideData($slide, $locale, $defaultLocale, $contentsById))
+            ->map(fn (array $slide) => $this->heroSlideData($slide, $locale, $defaultLocale, $contentsById, $extra))
             ->values();
         $selectedContent = collect($section->content_ids ?? [])
             ->map(fn ($contentId) => $contentsById->get((int) $contentId))
@@ -194,6 +198,7 @@ class HomeCurationController extends ApiController
             'sort_order' => (int) $section->sort_order,
             'title' => $section->getTranslations('title'),
             'subtitle' => $section->getTranslations('subtitle'),
+            'extra_locales' => $extra,
             'localized_title' => $section->getTranslation('title', $locale, false)
                 ?? $section->getTranslation('title', $defaultLocale, false),
             'localized_subtitle' => $section->getTranslation('subtitle', $locale, false)
@@ -221,8 +226,13 @@ class HomeCurationController extends ApiController
         string $locale,
         string $defaultLocale,
         Collection $contentsById,
+        array $extra = [],
     ): array {
-        $translations = fn (mixed $value): array => $this->translatableValue($value);
+        // ro/ru/en, then the section's extra languages that have text.
+        $translations = fn (mixed $value): array => [
+            ...$this->translatableValue($value),
+            ...(is_array($value) ? ExtraLocales::localized($value, $extra) : []),
+        ];
         $localized = fn (mixed $value): ?string => $this->localizedValue($value, $locale, $defaultLocale);
         $content = $contentsById->get((int) data_get($slide, 'content_id'));
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\ApiController;
 use App\Models\CmsPage;
 use App\Models\Taxonomy;
 use App\Services\StorefrontCacheService;
+use App\Support\ExtraLocales;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -56,7 +57,10 @@ class CmsPageController extends ApiController
 
     public function update(Request $request, CmsPage $cmsPage): JsonResponse
     {
-        $cmsPage->fill($this->validatedPayload($request))->save();
+        $payload = $this->validatedPayload($request);
+        $cmsPage->fill($payload);
+        $cmsPage->replaceTranslatableFields($payload);
+        $cmsPage->save();
         $this->storefrontCache->clear();
 
         return response()->json([
@@ -101,9 +105,24 @@ class CmsPageController extends ApiController
             'meta_description' => ['nullable', 'array'],
             'meta_keywords' => ['nullable', 'array'],
             'canonical_url' => ['nullable', 'url', 'max:2048'],
-        ]);
+            ...ExtraLocales::listRules(),
+            ...ExtraLocales::textRules(ExtraLocales::normalize($request->input('extra_locales')), [
+                'title' => 255, 'excerpt' => 2000, 'content' => 200000, 'meta_title' => 255, 'meta_description' => 500, 'meta_keywords' => 500,
+            ]),
+        ], ExtraLocales::messages());
+        // The page's extra languages: every text except the URL slug (the site routes ro/ru/en).
+        $extra = ExtraLocales::normalize($request->input('extra_locales'));
+        foreach ($extra as $locale) {
+            if (trim((string) data_get($request->input('title', []), $locale)) === '') {
+                abort(response()->json([
+                    'message' => 'Completează titlul în '.strtoupper($locale).' sau șterge limba.',
+                    'errors' => ["title.{$locale}" => ['Completează titlul în '.strtoupper($locale).' sau șterge limba.']],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY));
+            }
+        }
+        $localized = fn (string $field): array => ExtraLocales::localized($request->input($field, []), $extra);
 
-        $title = $this->localized($request->input('title', []));
+        $title = $localized('title');
         if (collect($title)->filter()->isEmpty()) {
             abort(response()->json([
                 'message' => 'Titlul este obligatoriu în cel puțin o limbă.',
@@ -115,14 +134,13 @@ class CmsPageController extends ApiController
             'title' => $title,
             'slug' => $this->localized($request->input('slug', [])),
             'status' => $request->input('status', CmsPage::STATUS_UNPUBLISHED),
-            'excerpt' => $this->localized($request->input('excerpt', [])),
-            'content' => app(\App\Services\RichTextSanitizer::class)->sanitizeTranslations(
-                $this->localized($request->input('content', [])),
-            ),
-            'meta_title' => $this->localized($request->input('meta_title', [])),
-            'meta_description' => $this->localized($request->input('meta_description', [])),
-            'meta_keywords' => $this->localized($request->input('meta_keywords', [])),
+            'excerpt' => $localized('excerpt'),
+            'content' => app(\App\Services\RichTextSanitizer::class)->sanitizeTranslations($localized('content')),
+            'meta_title' => $localized('meta_title'),
+            'meta_description' => $localized('meta_description'),
+            'meta_keywords' => $localized('meta_keywords'),
             'canonical_url' => $request->input('canonical_url'),
+            'extra_locales' => $extra,
         ];
     }
 
@@ -132,6 +150,8 @@ class CmsPageController extends ApiController
             'locales' => collect(Taxonomy::supportedLocales())
                 ->map(fn (string $locale) => ['value' => $locale, 'label' => strtoupper($locale)])
                 ->values(),
+            'extra_locale_options' => ExtraLocales::optionList(),
+            'max_extra_locales' => ExtraLocales::max(),
             'statuses' => [
                 ['value' => CmsPage::STATUS_PUBLISHED, 'label' => 'Published'],
                 ['value' => CmsPage::STATUS_UNPUBLISHED, 'label' => 'Unpublished'],
@@ -162,6 +182,7 @@ class CmsPageController extends ApiController
                 'meta_description_translations' => $page->getTranslations('meta_description'),
                 'meta_keywords_translations' => $page->getTranslations('meta_keywords'),
                 'canonical_url' => $page->canonical_url,
+                'extra_locales' => $page->extraLocales(),
             ];
         }
 

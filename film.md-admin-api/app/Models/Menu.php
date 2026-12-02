@@ -6,9 +6,11 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
+use App\Models\Concerns\HasExtraLocales;
 use Spatie\Translatable\HasTranslations;
 
 #[Fillable([
+    'extra_locales',
     'name',
     'slug',
     'location',
@@ -17,6 +19,7 @@ use Spatie\Translatable\HasTranslations;
 ])]
 class Menu extends Model
 {
+    use HasExtraLocales;
     use HasTranslations;
 
     public const LOCATION_HEADER = 'header';
@@ -57,6 +60,7 @@ class Menu extends Model
     protected function casts(): array
     {
         return [
+            'extra_locales' => 'array',
             'active' => 'boolean',
         ];
     }

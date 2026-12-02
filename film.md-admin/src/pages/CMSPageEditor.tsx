@@ -38,7 +38,7 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Textarea } from "../components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { cn } from "../lib/utils";
+import { LocaleSwitcher, withLocale, withoutLocale } from "../components/shared/LocaleSwitcher";
 
 const LOCALES = ["ro", "ru", "en"];
 
@@ -68,8 +68,8 @@ function emptyLocaleMap(): LocaleMap {
   return { ro: "", ru: "", en: "" };
 }
 
-function normalizeLocaleMap(value?: LocaleMap): LocaleMap {
-  return LOCALES.reduce<LocaleMap>((carry, locale) => {
+function normalizeLocaleMap(value?: LocaleMap, extra: string[] = []): LocaleMap {
+  return [...LOCALES, ...extra].reduce<LocaleMap>((carry, locale) => {
     carry[locale] = value?.[locale] ?? "";
     return carry;
   }, {});
@@ -94,13 +94,20 @@ const initialForm: EditorForm = {
   meta_description: emptyLocaleMap(),
   meta_keywords: emptyLocaleMap(),
   canonical_url: "",
+  extra_locales: [],
 };
+
+/** Texts of a page that exist in its extra languages (the slug stays ro/ru/en: the site routes those). */
+const EXTRA_FIELDS = ["title", "excerpt", "content", "meta_title", "meta_description", "meta_keywords"] as const;
 
 export function CMSPageEditor({ pageId }: { pageId?: string }) {
   const navigate = useNavigate();
   const isNew = !pageId || pageId === "new";
   const [activeLocale, setActiveLocale] = useState("ro");
+  const [extraOptions, setExtraOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [maxExtra, setMaxExtra] = useState(10);
   const [form, setForm] = useState<EditorForm>(initialForm);
+  const isExtraLocale = form.extra_locales.includes(activeLocale);
   const [isLoading, setIsLoading] = useState(!isNew);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -176,6 +183,15 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
     [],
   );
 
+  // A new page reads the languages it can add from the pages list.
+  useEffect(() => {
+    if (!isNew) return;
+    void adminApi.getPages().then((response) => {
+      setExtraOptions(response.options.extra_locale_options ?? []);
+      setMaxExtra(response.options.max_extra_locales ?? 10);
+    }).catch(() => undefined);
+  }, [isNew]);
+
   useEffect(() => {
     if (isNew || !pageId) {
       return;
@@ -185,16 +201,20 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
       try {
         setIsLoading(true);
         const response = await adminApi.getPage(Number(pageId));
+        const extra = response.page.extra_locales ?? [];
+        setExtraOptions(response.options.extra_locale_options ?? []);
+        setMaxExtra(response.options.max_extra_locales ?? 10);
         setForm({
-          title: normalizeLocaleMap(response.page.title_translations),
+          title: normalizeLocaleMap(response.page.title_translations, extra),
           slug: normalizeLocaleMap(response.page.slug_translations),
           status: response.page.status,
-          excerpt: normalizeLocaleMap(response.page.excerpt_translations),
-          content: normalizeLocaleMap(response.page.content_translations),
-          meta_title: normalizeLocaleMap(response.page.meta_title_translations),
-          meta_description: normalizeLocaleMap(response.page.meta_description_translations),
-          meta_keywords: normalizeLocaleMap(response.page.meta_keywords_translations),
+          excerpt: normalizeLocaleMap(response.page.excerpt_translations, extra),
+          content: normalizeLocaleMap(response.page.content_translations, extra),
+          meta_title: normalizeLocaleMap(response.page.meta_title_translations, extra),
+          meta_description: normalizeLocaleMap(response.page.meta_description_translations, extra),
+          meta_keywords: normalizeLocaleMap(response.page.meta_keywords_translations, extra),
           canonical_url: response.page.canonical_url ?? "",
+          extra_locales: extra,
         });
       } catch (loadError) {
         setError(loadError instanceof Error ? loadError.message : "Nu am putut încărca pagina.");
@@ -213,7 +233,7 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
         [field]: { ...current[field], [activeLocale]: value },
       };
 
-      if (field === "title" && isNew && !current.slug[activeLocale]) {
+      if (field === "title" && isNew && !isExtraLocale && !current.slug[activeLocale]) {
         next.slug = { ...next.slug, [activeLocale]: slugify(value) };
       }
 
@@ -228,6 +248,12 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
 
     if (!LOCALES.some((locale) => form.title[locale]?.trim())) {
       setError("Completează titlul în cel puțin o limbă.");
+      return;
+    }
+    const missing = form.extra_locales.find((locale) => !form.title[locale]?.trim());
+    if (missing) {
+      setActiveLocale(missing);
+      setError(`Completează titlul în ${missing.toUpperCase()} sau șterge limba.`);
       return;
     }
 
@@ -288,21 +314,26 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
           <CardContent className="space-y-6 p-6">
             <div>
               <Label>Selectează limba</Label>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {LOCALES.map((locale) => (
-                  <button
-                    key={locale}
-                    type="button"
-                    onClick={() => setActiveLocale(locale)}
-                    className={cn(
-                      "rounded-full border px-3 py-1 text-sm font-medium uppercase transition",
-                      activeLocale === locale ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400",
-                    )}
-                  >
-                    {locale}
-                  </button>
-                ))}
-              </div>
+              <LocaleSwitcher
+                className="mt-2"
+                active={activeLocale}
+                onActiveChange={setActiveLocale}
+                extraLocales={form.extra_locales}
+                options={extraOptions}
+                max={maxExtra}
+                onAdd={(locale) => setForm((current) => ({ ...current, extra_locales: withLocale(current.extra_locales, locale) }))}
+                onRemove={(locale) => {
+                  setForm((current) => {
+                    const next = { ...current, extra_locales: current.extra_locales.filter((code) => code !== locale) };
+                    EXTRA_FIELDS.forEach((field) => { next[field] = withoutLocale(current[field], locale); });
+                    return next;
+                  });
+                  if (activeLocale === locale) setActiveLocale("ro");
+                }}
+              />
+              {isExtraLocale ? (
+                <p className="mt-2 text-xs text-slate-500">Limbă suplimentară doar pentru această pagină: URL-ul (slug) rămâne cel din RO/RU/EN.</p>
+              ) : null}
             </div>
 
             <TabsContent value="data" className="mt-0 space-y-5">
@@ -327,7 +358,7 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
 
               <div className="space-y-2">
                 <Label htmlFor="page-slug">Slug</Label>
-                <Input id="page-slug" value={form.slug[activeLocale] ?? ""} onChange={(event) => updateLocalized("slug", slugify(event.target.value))} placeholder="slug-pagina" />
+                <Input id="page-slug" disabled={isExtraLocale} value={isExtraLocale ? form.slug.ro ?? "" : form.slug[activeLocale] ?? ""} onChange={(event) => updateLocalized("slug", slugify(event.target.value))} placeholder="slug-pagina" />
                 <p className="text-xs text-slate-500">URL public: /page/{form.slug[activeLocale] || "slug-pagina"}</p>
               </div>
 

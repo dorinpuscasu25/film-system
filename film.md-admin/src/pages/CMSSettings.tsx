@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { FileTextIcon, MailIcon, RefreshCwIcon, SaveIcon } from "lucide-react";
+import { FileTextIcon, MailIcon, RefreshCwIcon, SaveIcon, XIcon } from "lucide-react";
+import { AddLocaleMenu } from "../components/content/AddLocaleMenu";
+import { withLocale, withoutLocale } from "../components/shared/LocaleSwitcher";
+import type { SelectOption } from "../types";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { FormField } from "../components/shared/FormField";
@@ -7,7 +10,7 @@ import { adminApi } from "../lib/api";
 import type { CmsPage } from "../lib/api";
 import { useAdmin } from "../hooks/useAdmin";
 
-type Locale = "ro" | "ru" | "en";
+type Locale = string;
 
 interface ContactSettings {
   operator_name: string;
@@ -16,6 +19,8 @@ interface ContactSettings {
   address: Record<Locale, string>;
   working_hours: Record<Locale, string>;
   description: Record<Locale, string>;
+  /** Extra languages of the contact texts (beyond ro/ru/en). */
+  extra_locales: string[];
 }
 
 const locales: { code: Locale; label: string }[] = [
@@ -32,6 +37,7 @@ function emptyContact(): ContactSettings {
     address: { ro: "", ru: "", en: "" },
     working_hours: { ro: "", ru: "", en: "" },
     description: { ro: "", ru: "", en: "" },
+    extra_locales: [],
   };
 }
 
@@ -43,12 +49,9 @@ function normalizeContact(value: unknown): ContactSettings {
       ? field as Record<string, unknown>
       : {};
 
-    return {
-      ro: typeof record.ro === "string" ? record.ro : "",
-      ru: typeof record.ru === "string" ? record.ru : "",
-      en: typeof record.en === "string" ? record.en : "",
-    };
+    return Object.fromEntries(["ro", "ru", "en", ...extra].map((code) => [code, typeof record[code] === "string" ? record[code] as string : ""]));
   };
+  const extra = Array.isArray(source.extra_locales) ? source.extra_locales.map(String) : [];
 
   return {
     operator_name: typeof source.operator_name === "string" ? source.operator_name : "",
@@ -57,6 +60,7 @@ function normalizeContact(value: unknown): ContactSettings {
     address: localized(source.address),
     working_hours: localized(source.working_hours),
     description: localized(source.description),
+    extra_locales: extra,
   };
 }
 
@@ -66,6 +70,8 @@ export function CMSSettings() {
   const [pages, setPages] = useState<CmsPage[]>([]);
   const [termsPageId, setTermsPageId] = useState("");
   const [contact, setContact] = useState<ContactSettings>(emptyContact);
+  const [extraOptions, setExtraOptions] = useState<SelectOption[]>([]);
+  const [maxExtra, setMaxExtra] = useState(10);
   const [isLoading, setIsLoading] = useState(true);
   const [savingSection, setSavingSection] = useState<"terms" | "contact" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -84,6 +90,8 @@ export function CMSSettings() {
       setPages(pagesResponse.items);
       setTermsPageId(platformSettings.settings.terms_page_id ? String(platformSettings.settings.terms_page_id) : "");
       setContact(normalizeContact(platformSettings.settings.contact));
+      setExtraOptions(platformSettings.extra_locale_options ?? []);
+      setMaxExtra(platformSettings.max_extra_locales ?? 10);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Nu am putut încărca setările.");
     } finally {
@@ -211,15 +219,49 @@ export function CMSSettings() {
             />
           </div>
 
+          {canEdit ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">Textele de contact pot avea și alte limbi decât RO/RU/EN.</p>
+              <AddLocaleMenu
+                options={extraOptions.filter((option) => !contact.extra_locales.includes(option.value))}
+                disabled={contact.extra_locales.length >= maxExtra}
+                disabledReason={`Se pot adăuga cel mult ${maxExtra} limbi suplimentare.`}
+                onAdd={(code) => setContact((current) => ({ ...current, extra_locales: withLocale(current.extra_locales, code) }))}
+              />
+            </div>
+          ) : null}
+
           <div className="grid gap-4 xl:grid-cols-3">
-            {locales.map((locale) => (
+            {[...locales, ...contact.extra_locales.map((code) => ({ code, label: extraOptions.find((option) => option.value === code)?.label ?? code.toUpperCase() }))].map((locale) => (
               <div key={locale.code} className="space-y-4 rounded-lg border bg-muted/20 p-4">
-                <p className="text-sm font-semibold">{locale.label}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">{locale.label}</p>
+                  {canEdit && contact.extra_locales.includes(locale.code) ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        if (!window.confirm(`Ștergi limba ${locale.label}? Textele ei se elimină la salvare.`)) return;
+                        setContact((current) => ({
+                          ...current,
+                          extra_locales: current.extra_locales.filter((code) => code !== locale.code),
+                          address: withoutLocale(current.address, locale.code),
+                          working_hours: withoutLocale(current.working_hours, locale.code),
+                          description: withoutLocale(current.description, locale.code),
+                        }));
+                      }}
+                    >
+                      <XIcon className="h-4 w-4" />
+                      Șterge limba
+                    </Button>
+                  ) : null}
+                </div>
                 <FormField
                   label="Adresă"
                   type="textarea"
                   rows={3}
-                  value={contact.address[locale.code]}
+                  value={contact.address[locale.code] ?? ""}
                   disabled={!canEdit}
                   onChange={(event) => updateLocalized("address", locale.code, event.target.value)}
                   placeholder="Adresa afișată pe pagina Contacte"
@@ -228,7 +270,7 @@ export function CMSSettings() {
                   label="Program de lucru"
                   type="textarea"
                   rows={2}
-                  value={contact.working_hours[locale.code]}
+                  value={contact.working_hours[locale.code] ?? ""}
                   disabled={!canEdit}
                   onChange={(event) => updateLocalized("working_hours", locale.code, event.target.value)}
                   placeholder="Ex.: Luni–Vineri, 09:00–18:00"
@@ -237,7 +279,7 @@ export function CMSSettings() {
                   label="Text informativ"
                   type="textarea"
                   rows={5}
-                  value={contact.description[locale.code]}
+                  value={contact.description[locale.code] ?? ""}
                   disabled={!canEdit}
                   onChange={(event) => updateLocalized("description", locale.code, event.target.value)}
                   placeholder="Cum pot utilizatorii să ia legătura cu echipa"

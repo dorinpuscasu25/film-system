@@ -3,11 +3,12 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Api\ApiController;
-use App\Models\Content;
 use App\Models\CmsPage;
+use App\Models\Content;
 use App\Models\Menu;
 use App\Models\Taxonomy;
 use App\Services\StorefrontCacheService;
+use App\Support\ExtraLocales;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -65,7 +66,20 @@ class MenuController extends ApiController
 
     public function update(Request $request, Menu $menu): JsonResponse
     {
-        $menu->fill($this->validatedPayload($request, $menu))->save();
+        $payload = $this->validatedPayload($request, $menu);
+        // A language removed from the menu goes from its items' titles too.
+        $removed = array_diff($menu->extraLocales(), $payload['extra_locales']);
+        if ($removed !== []) {
+            $menu->items()->get()->each(function ($item) use ($removed): void {
+                foreach ($removed as $locale) {
+                    $item->forgetTranslation('title', $locale);
+                }
+                $item->save();
+            });
+        }
+        $menu->fill($payload);
+        $menu->replaceTranslatableFields($payload);
+        $menu->save();
         $this->ensureSingleActiveMenu($menu);
         $this->storefrontCache->clear();
 
@@ -93,9 +107,13 @@ class MenuController extends ApiController
             'location' => ['required', Rule::in(array_keys(Menu::locations()))],
             'description' => ['nullable', 'array'],
             'active' => ['boolean'],
-        ]);
+            ...ExtraLocales::listRules(),
+            ...ExtraLocales::textRules(ExtraLocales::normalize($request->input('extra_locales')), ['name' => 255, 'description' => 1000]),
+        ], ExtraLocales::messages());
+        // The menu's extra languages also apply to its items.
+        $extra = ExtraLocales::normalize($request->input('extra_locales'));
 
-        $name = $this->localized($request->input('name', []));
+        $name = ExtraLocales::localized($request->input('name', []), $extra);
         if (collect($name)->filter()->isEmpty()) {
             abort(response()->json([
                 'message' => 'Numele meniului este obligatoriu.',
@@ -112,8 +130,9 @@ class MenuController extends ApiController
             'name' => $name,
             'slug' => $slug,
             'location' => $request->input('location'),
-            'description' => $this->localized($request->input('description', [])),
+            'description' => ExtraLocales::localized($request->input('description', []), $extra),
             'active' => (bool) $request->boolean('active', true),
+            'extra_locales' => $extra,
         ];
     }
 
@@ -135,6 +154,7 @@ class MenuController extends ApiController
             $data += [
                 'name_translations' => $menu->getTranslations('name'),
                 'description_translations' => $menu->getTranslations('description'),
+                'extra_locales' => $menu->extraLocales(),
             ];
         }
 
@@ -160,6 +180,8 @@ class MenuController extends ApiController
             'locales' => collect(Taxonomy::supportedLocales())
                 ->map(fn (string $locale) => ['value' => $locale, 'label' => strtoupper($locale)])
                 ->values(),
+            'extra_locale_options' => ExtraLocales::optionList(),
+            'max_extra_locales' => ExtraLocales::max(),
             'locations' => collect(Menu::locations())
                 ->map(fn (string $label, string $value) => ['value' => $value, 'label' => $label])
                 ->values(),
@@ -189,13 +211,6 @@ class MenuController extends ApiController
                 ])
                 ->values(),
         ];
-    }
-
-    private function localized(array $values): array
-    {
-        return collect(Taxonomy::supportedLocales())
-            ->mapWithKeys(fn (string $locale) => [$locale => trim((string) ($values[$locale] ?? ''))])
-            ->all();
     }
 
     private function translated(Menu $menu, string $field, string $locale): string

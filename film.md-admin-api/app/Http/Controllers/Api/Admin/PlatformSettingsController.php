@@ -10,6 +10,7 @@ use App\Services\AuditLogService;
 use App\Services\IapCreditPackService;
 use App\Services\RegistrationCreditService;
 use App\Services\StorefrontCacheService;
+use App\Support\ExtraLocales;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -53,7 +54,12 @@ class PlatformSettingsController extends ApiController
             };
         }
 
-        return response()->json(['settings' => $out]);
+        return response()->json([
+            'settings' => $out,
+            // Languages the SEO and contact texts can get beyond ro/ru/en.
+            'extra_locale_options' => ExtraLocales::optionList(),
+            'max_extra_locales' => ExtraLocales::max(),
+        ]);
     }
 
     public function update(Request $request): JsonResponse
@@ -70,7 +76,11 @@ class PlatformSettingsController extends ApiController
             'settings.contact.working_hours.*' => ['nullable', 'string', 'max:500'],
             'settings.contact.description' => ['nullable', 'array'],
             'settings.contact.description.*' => ['nullable', 'string', 'max:2000'],
-        ]);
+            ...ExtraLocales::listRules('settings.contact.extra_locales'),
+            ...ExtraLocales::listRules('settings.seo.extra_locales'),
+            'settings.seo.default_title.*' => ['nullable', 'string', 'max:255'],
+            'settings.seo.default_description.*' => ['nullable', 'string', 'max:1000'],
+        ], [...ExtraLocales::messages('settings.contact.extra_locales'), ...ExtraLocales::messages('settings.seo.extra_locales')]);
 
         // Not $request->validated(): with nested `settings.contact.*` rules present, Laravel drops
         // the whole `settings` array from validated data whenever `contact` isn't in the payload,
@@ -94,6 +104,9 @@ class PlatformSettingsController extends ApiController
             if ($key === 'contact') {
                 $value = $this->normalizeContactSettings(is_array($value) ? $value : []);
             }
+            if ($key === 'seo') {
+                $value = $this->normalizeSeoSettings(is_array($value) ? $value : []);
+            }
             PlatformSetting::setValue($key, $value);
         }
 
@@ -103,19 +116,28 @@ class PlatformSettingsController extends ApiController
         return $this->index();
     }
 
-    private function normalizeContactSettings(array $value): array
+    /** The default SEO texts: ro/ru/en plus the extra languages chosen for them. */
+    private function normalizeSeoSettings(array $value): array
     {
-        $localized = static function (mixed $field): array {
-            $field = is_array($field) ? $field : [];
-
-            return collect(['ro', 'ru', 'en'])
-                ->mapWithKeys(fn (string $locale): array => [
-                    $locale => trim((string) ($field[$locale] ?? '')),
-                ])
-                ->all();
-        };
+        $extra = ExtraLocales::normalize($value['extra_locales'] ?? []);
 
         return [
+            ...$value,
+            'site_name' => trim((string) ($value['site_name'] ?? '')),
+            'default_title' => ExtraLocales::localized($value['default_title'] ?? [], $extra),
+            'default_description' => ExtraLocales::localized($value['default_description'] ?? [], $extra),
+            'default_image_url' => trim((string) ($value['default_image_url'] ?? '')),
+            'extra_locales' => $extra,
+        ];
+    }
+
+    private function normalizeContactSettings(array $value): array
+    {
+        $extra = ExtraLocales::normalize($value['extra_locales'] ?? []);
+        $localized = static fn (mixed $field): array => ExtraLocales::localized($field, $extra);
+
+        return [
+            'extra_locales' => $extra,
             'operator_name' => trim((string) ($value['operator_name'] ?? '')),
             'email' => trim((string) ($value['email'] ?? '')),
             'phone' => trim((string) ($value['phone'] ?? '')),

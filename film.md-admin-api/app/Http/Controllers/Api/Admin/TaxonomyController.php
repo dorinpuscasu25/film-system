@@ -8,6 +8,7 @@ use App\Http\Requests\Admin\UpdateTaxonomyRequest;
 use App\Models\Taxonomy;
 use App\Services\ContentSearchService;
 use App\Services\StorefrontCacheService;
+use App\Support\ExtraLocales;
 use Illuminate\Http\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -42,12 +43,17 @@ class TaxonomyController extends ApiController
                 ['value' => Taxonomy::LOCALE_EN, 'label' => 'EN'],
             ],
             'taxonomies' => $taxonomies,
+            'extra_locale_options' => ExtraLocales::optionList(),
+            'max_extra_locales' => ExtraLocales::max(),
         ]);
     }
 
     public function store(StoreTaxonomyRequest $request): JsonResponse
     {
-        $taxonomy = Taxonomy::query()->create($request->normalizedPayload());
+        $taxonomy = new Taxonomy;
+        $taxonomy->fill($request->normalizedPayload());
+        $taxonomy->replaceTranslatableFields($request->normalizedPayload());
+        $taxonomy->save();
         $this->storefrontCache->clear();
 
         return response()->json([
@@ -58,7 +64,10 @@ class TaxonomyController extends ApiController
     public function update(UpdateTaxonomyRequest $request, Taxonomy $taxonomy): JsonResponse
     {
         $contentIds = $taxonomy->contents()->pluck('contents.id')->all();
-        $taxonomy->fill($request->normalizedPayload())->save();
+        $payload = $request->normalizedPayload();
+        $taxonomy->fill($payload);
+        $taxonomy->replaceTranslatableFields($payload);
+        $taxonomy->save();
         $this->contentSearch->syncContentIds($contentIds);
         $this->storefrontCache->clear();
 
