@@ -83,11 +83,11 @@ const GROUP_TINTS = [
   { badge: 'bg-accent text-white', edge: 'border-l-accent', selected: 'border-accent shadow-[0_0_30px_rgba(229,9,20,0.3)]' },
   { badge: 'bg-accentGreen text-black', edge: 'border-l-accentGreen', selected: 'border-accentGreen shadow-[0_0_30px_rgba(0,200,83,0.25)]' },
 ];
-/** Black or white text, whichever reads better on a plan colour. */
-function readableTextColor(hex: string) {
-  const value = hex.replace('#', '');
-  const [r, g, b] = [0, 2, 4].map((offset) => parseInt(value.slice(offset, offset + 2), 16));
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.6 ? '#000000' : '#FFFFFF';
+/** The plan colour as text on the dark modal, or white when the colour is too dark to read there. */
+function planTextColor(hex: string | null) {
+  if (!hex || !/^#[0-9A-Fa-f]{6}$/.test(hex)) return '#FFFFFF';
+  const [r, g, b] = [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.35 ? '#FFFFFF' : hex;
 }
 
 const FALLBACK_TINT = { badge: 'bg-white/85 text-black', edge: 'border-l-white/85', selected: 'border-white shadow-[0_0_30px_rgba(255,255,255,0.2)]' };
@@ -264,13 +264,20 @@ export function PurchaseModal({
                     className={`w-full rounded-xl border-2 border-l-[6px] p-3 text-left backdrop-blur-md transition-all sm:p-5 ${planColor ? '' : tint.edge} ${isSelected ? `bg-white/20 ${planColor ? '' : tint.selected}` : 'bg-black/40 border-white/10 hover:bg-black/60'}`}>
 
                         {offer.plan ? (
-                          <div
-                            className="mb-2 inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-black uppercase tracking-[0.14em]"
-                            style={{ backgroundColor: planColor ?? 'rgba(255,255,255,0.85)', color: readableTextColor(planColor ?? '#FFFFFF') }}>
-                            {offer.plan.name}
-                          </div>
-                        ) : null}
-                        <div className="text-2xl font-bold leading-tight text-white sm:text-3xl">{offer.quality}</div>
+                          // Plan prices lead with the plan's name; the quality is a detail under it.
+                          <>
+                            <div
+                              className="text-2xl font-black leading-tight sm:text-3xl"
+                              style={{ color: planTextColor(planColor) }}>
+                              {offer.plan.name}
+                            </div>
+                            <div className="mt-2 inline-flex items-center rounded-full border border-white/25 bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-white/85">
+                              {offer.quality}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-2xl font-bold leading-tight text-white sm:text-3xl">{offer.quality}</div>
+                        )}
                         <div className="mt-1 text-xl font-semibold text-white/90 sm:mt-2 sm:text-2xl">
                           {formatCurrency(offer.price, offer.currency)}
                         </div>
