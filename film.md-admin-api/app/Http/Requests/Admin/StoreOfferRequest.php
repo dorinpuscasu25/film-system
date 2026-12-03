@@ -57,7 +57,11 @@ class StoreOfferRequest extends FormRequest
                 $validator->errors()->add('price_amount', 'Free offers must have a 0 price.');
             }
 
-            if ($content !== null) {
+            // A title with a price plan sells at the plan's prices; its manual offers are only kept for later,
+            // so they don't need a video in their quality yet.
+            $isSoldByPlan = $content !== null && $content->pricePlans()->exists();
+
+            if ($content !== null && ! $isSoldByPlan) {
                 $selectedQuality = (string) $this->input('quality');
                 $hasMatchingFormat = $content->formats()
                     ->where('format_type', 'main')

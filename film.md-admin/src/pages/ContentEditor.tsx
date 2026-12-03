@@ -101,9 +101,20 @@ type ContentFormState = {
   taxonomy_ids: number[];
 };
 
+type SaleMode = "plan" | "manual" | "free";
+
+/** The sale mode a loaded title is in: free, else a linked plan, else manual offers; nothing set yet means plan. */
+function deriveSaleMode(isFree: boolean, planIds: number[], manualOffers: AdminOffer[]): SaleMode {
+  if (isFree) return "free";
+  if (planIds.length > 0) return "plan";
+  return manualOffers.some((offer) => offer.offer_type !== "free") ? "manual" : "plan";
+}
+
 type OfferFormState = {
   local_id: string;
   id?: number;
+  /** Editable fields as loaded from the API; saving the title skips offers that still match it. */
+  saved_signature?: string;
   is_hidden_by_plan: boolean;
   name: string;
   offer_type: AdminOfferType;
@@ -652,7 +663,28 @@ function localizedTitleFallback(title: LocalizedText) {
   return safeTrim(title.ro) || safeTrim(title.en) || safeTrim(title.ru);
 }
 
+/** The fields an admin can change on an offer, to tell an untouched draft from an edited one. */
+function offerSignature(offer: OfferFormState) {
+  return JSON.stringify([
+    offer.name,
+    offer.offer_type,
+    offer.quality,
+    offer.price_amount,
+    offer.playback_url,
+    offer.rental_days,
+    offer.is_active,
+    offer.starts_at,
+    offer.ends_at,
+    offer.sort_order,
+  ]);
+}
+
 function mapOfferToForm(offer: AdminOffer): OfferFormState {
+  const form = mapOfferToFormFields(offer);
+  return { ...form, saved_signature: offerSignature(form) };
+}
+
+function mapOfferToFormFields(offer: AdminOffer): OfferFormState {
   return {
     local_id: `offer-${offer.id}`,
     id: offer.id,
@@ -910,6 +942,8 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
   const [planOffers, setPlanOffers] = useState<AdminOffer[]>([]);
   const [planToAdd, setPlanToAdd] = useState("");
   const [isSavingPlans, setIsSavingPlans] = useState(false);
+  /** How the title is sold; only the chosen mode's section is shown. New titles start on a price plan. */
+  const [saleMode, setSaleMode] = useState<SaleMode>("plan");
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1006,6 +1040,7 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
         setOfferDrafts([]);
         setPlanOffers([]);
         setContentPlanIds([]);
+        setSaleMode("plan");
         setContentFormatDrafts([]);
         setRightsWindowDrafts([]);
         setSubtitleTrackDrafts([]);
@@ -1044,11 +1079,41 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
   }, []);
 
   /** Plan offers are shown read-only; only manual offers are editable drafts. */
-  function applyLoadedOffers(content: { offers?: AdminOffer[]; price_plan_ids?: number[] }) {
+  function applyLoadedOffers(
+    content: { offers?: AdminOffer[]; price_plan_ids?: number[]; is_free?: boolean },
+    { deriveMode = true }: { deriveMode?: boolean } = {},
+  ) {
     const offers = content.offers ?? [];
-    setOfferDrafts(offers.filter((offer) => offer.price_plan_id === null).map((offer) => mapOfferToForm(offer)));
+    const manualOffers = offers.filter((offer) => offer.price_plan_id === null);
+    setOfferDrafts(manualOffers.map((offer) => mapOfferToForm(offer)));
     setPlanOffers(offers.filter((offer) => offer.price_plan_id !== null));
     setContentPlanIds(content.price_plan_ids ?? []);
+    if (deriveMode) {
+      setSaleMode(deriveSaleMode(Boolean(content.is_free), content.price_plan_ids ?? [], manualOffers));
+    }
+  }
+
+  async function changeSaleMode(next: SaleMode) {
+    if (next === saleMode) {
+      return;
+    }
+
+    if (contentPlanIds.length > 0 && next !== "plan") {
+      const names = contentPlanIds
+        .map((id) => pricePlans.find((plan) => plan.id === id)?.name ?? `#${id}`)
+        .join(", ");
+      if (!window.confirm(`Scoți planul ${names} de la film? Filmul nu se mai vinde la prețurile planului.`)) {
+        return;
+      }
+      const removed = await handleSetContentPlans([], `Planul ${names} a fost scos de la film.`);
+      if (!removed) {
+        return;
+      }
+    }
+
+    // Free is saved with the title; the other modes take effect as soon as a plan or an offer is saved.
+    setFormState((current) => ({ ...current, is_free: next === "free" }));
+    setSaleMode(next);
   }
 
   async function handleSetContentPlans(nextPlanIds: number[], successText: string) {
@@ -1070,10 +1135,12 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
       setSuccessMessage(`${successText}${notes}`);
       setPlanToAdd("");
       const freshResponse = await adminApi.getContent(numericContentId);
-      applyLoadedOffers(freshResponse.content);
+      applyLoadedOffers(freshResponse.content, { deriveMode: false });
+      return true;
     } catch (planError) {
       const apiError = planError as ApiRequestError;
       setError(friendlyErrorMessage(apiError.message ?? "Nu am putut salva planurile filmului.", apiError.errors));
+      return false;
     } finally {
       setIsSavingPlans(false);
     }
@@ -1899,8 +1966,14 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
         : await adminApi.createContent(payload);
       const savedContentId = response.content.id;
       const offerErrors: Record<string, Record<string, string[]>> = {};
+      let savedOfferCount = 0;
 
       for (const offer of offerDrafts) {
+        // Saving the title must not be blocked by offers nobody touched (e.g. a price set before the video was uploaded).
+        if (offer.id && offer.saved_signature === offerSignature(offer)) {
+          continue;
+        }
+
         const localErrors = validateOfferDraft(offer);
         if (Object.keys(localErrors).length > 0) {
           offerErrors[offer.local_id] = localErrors;
@@ -1914,6 +1987,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
           } else {
             await adminApi.createOffer(offerPayload);
           }
+          savedOfferCount++;
         } catch (offerSaveError) {
           const apiError = offerSaveError as ApiRequestError;
           offerErrors[offer.local_id] = apiError.errors ?? {
@@ -1931,13 +2005,13 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
 
       const freshResponse = await adminApi.getContent(savedContentId);
 
-      setSuccessMessage(offerDrafts.length > 0 ? "Titlul și ofertele au fost salvate." : "Titlul a fost salvat.");
+      setSuccessMessage(savedOfferCount > 0 ? "Titlul și ofertele au fost salvate." : "Titlul a fost salvat.");
       navigate("editor", String(freshResponse.content.id), ["Filme", contentHeaderLabel(freshResponse.content)]);
       setOptions(freshResponse.options);
       setFormState(mapContentToForm(freshResponse.content));
       setSavedHeaderLabel(contentHeaderLabel(freshResponse.content));
       setSavedMovieId(freshResponse.content.movie_id?.trim() || null);
-      applyLoadedOffers(freshResponse.content);
+      applyLoadedOffers(freshResponse.content, { deriveMode: false });
       setContentFormatDrafts((freshResponse.content.content_formats ?? []).map((item) => mapContentFormatToForm(item)));
       setRightsWindowDrafts((freshResponse.content.rights_windows ?? []).map((item) => mapRightsWindowToForm(item)));
       setSubtitleTrackDrafts((freshResponse.content.subtitle_tracks ?? []).map((item) => mapSubtitleTrackToForm(item)));
@@ -3699,40 +3773,78 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
         <TabsContent value="commerce" className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle>Acces și oferte</CardTitle>
-              <CardDescription>
-                Aici configurezi doar oferta comercială: calitatea, prețul, durata și disponibilitatea. Streamul este luat automat din Bunny după calitatea aleasă.
-              </CardDescription>
+              <CardTitle>Cum se vinde filmul?</CardTitle>
+              <CardDescription>Alege o singură variantă. Vezi doar ce ține de ea.</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <FormField
-                label="Titlu gratuit"
-                type="toggle"
-                checked={formState.is_free}
-                helperText="Dacă e activ, titlul intră în secțiunea free și nu cere preț."
-                onChange={(event) =>
-                  setFormState((current) => ({
-                    ...current,
-                    is_free: event.target.checked,
-                  }))
-                }
-              />
+            <CardContent>
+              <div className="grid gap-3 md:grid-cols-3">
+                {(
+                  [
+                    { value: "plan", title: "Plan de preț", text: "Prețurile vin din plan. Schimbi prețul în plan și se schimbă la toate filmele lui." },
+                    { value: "manual", title: "Prețuri manuale", text: "Setezi prețurile doar pentru acest film." },
+                    { value: "free", title: "Gratuit", text: "Oricine îl poate viziona, fără plată." },
+                  ] as Array<{ value: SaleMode; title: string; text: string }>
+                ).map((mode) => (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    disabled={isReadOnly || isSavingPlans || !can("commerce.edit_offers")}
+                    onClick={() => void changeSaleMode(mode.value)}
+                    className={cn(
+                      "rounded-lg border-2 p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                      saleMode === mode.value ? "border-foreground bg-muted/40" : "border-border hover:bg-muted/20",
+                    )}
+                  >
+                    <div className="flex items-center gap-2 font-medium">
+                      <span
+                        className={cn(
+                          "h-4 w-4 rounded-full border-2",
+                          saleMode === mode.value ? "border-foreground bg-foreground" : "border-muted-foreground",
+                        )}
+                      />
+                      {mode.title}
+                    </div>
+                    <p className="mt-1 text-sm text-muted-foreground">{mode.text}</p>
+                  </button>
+                ))}
+              </div>
             </CardContent>
           </Card>
 
-          {numericContentId && can("commerce.view") ? (
+          {saleMode === "free" ? (
+            <Card>
+              <CardContent className="py-6 text-sm text-muted-foreground">
+                {formState.is_free && !isNew
+                  ? "Filmul e gratuit: apare în secțiunea free și nu cere plată."
+                  : "Filmul devine gratuit după ce apeși „Salvează titlul”."}
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {saleMode === "plan" && !numericContentId ? (
+            <Card>
+              <CardContent className="py-6 text-sm text-muted-foreground">
+                Salvează mai întâi filmul, apoi alegi planul de preț.
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {saleMode === "plan" && numericContentId && can("commerce.view") ? (
             <Card>
               <CardHeader className="border-b pb-4">
                 <CardTitle className="text-lg">Planuri de preț</CardTitle>
                 <CardDescription>
-                  Leagă un plan și gata: filmul se vinde la prețurile planului, iar când editezi planul prețul se schimbă
-                  aici automat. Cât timp filmul are plan, ofertele manuale de mai jos nu se afișează.
+                  Filmul se vinde la prețurile planului, doar în calitățile în care are video în Bunny. Când editezi
+                  planul, prețul se schimbă aici automat.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 pt-6">
                 {contentPlanIds.length === 0 ? (
                   <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                    Niciun plan legat — se folosesc ofertele manuale de mai jos.
+                    Alege planul de mai jos.{" "}
+                    {offerDrafts.some((offer) => offer.id && offer.is_active)
+                      ? "Până atunci se vând prețurile manuale de până acum."
+                      : "Până atunci filmul nu se vinde."}
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -3841,14 +3953,22 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                     </Button>
                   </div>
                 ) : null}
+
+                {offerDrafts.some((offer) => offer.id) ? (
+                  <p className="text-xs text-muted-foreground">
+                    {offerDrafts.filter((offer) => offer.id).length} prețuri manuale vechi sunt păstrate și nu se afișează.
+                    Revin dacă alegi „Prețuri manuale”.
+                  </p>
+                ) : null}
               </CardContent>
             </Card>
           ) : null}
 
+          {saleMode === "manual" ? (
           <Card>
             <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
               <div>
-                <CardTitle className="text-lg">Oferte manuale</CardTitle>
+                <CardTitle className="text-lg">Prețuri manuale</CardTitle>
                 <CardDescription>
                   Creezi oferte pe calități și durate. Dacă există formatul Bunny pentru calitatea respectivă, utilizatorul primește automat streamul corect după cumpărare.
                 </CardDescription>
@@ -3868,14 +3988,6 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
               </Button>
             </CardHeader>
             <CardContent className="space-y-4 pt-6">
-              {numericContentId && contentPlanIds.length > 0 && offerDrafts.length > 0 ? (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
-                  {planOffers.some((offer) => offer.is_currently_available)
-                    ? "Filmul are plan de preț, deci ofertele manuale de mai jos nu se afișează pe site și în aplicații. Nu se șterg: revin dacă scoți planul."
-                    : "Filmul are plan, dar nu are video în calitățile planului, așa că se vând în continuare ofertele manuale."}
-                </div>
-              ) : null}
-
               {!numericContentId ? (
                 <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
                   Salvează mai întâi filmul sau serialul, apoi poți adăuga ofertele comerciale.
@@ -4052,6 +4164,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
               })}
             </CardContent>
           </Card>
+          ) : null}
         </TabsContent>
 
         <TabsContent value="costs" className="space-y-4">

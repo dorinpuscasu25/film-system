@@ -19,8 +19,8 @@ use Illuminate\Support\Facades\DB;
  *  - a plan row becomes a live offer only when the title can play that quality (an active Bunny
  *    main format, or episodes for a series); when a 4K format is added later, the 4K offer appears;
  *  - two linked plans pricing the same type, quality and duration: the first plan wins;
- *  - while a title has at least one live plan offer, its manual offers are hidden
- *    (offers.is_hidden_by_plan) — kept untouched, and shown again once no plan offer is live;
+ *  - while a title has a linked plan, its manual offers are hidden (offers.is_hidden_by_plan) —
+ *    kept untouched, and shown again once the last plan is unlinked;
  *  - plan offers are never deleted (purchases point at them): unlinking a plan switches them off,
  *    linking it again switches the same rows back on.
  */
@@ -333,8 +333,9 @@ class PricePlanService
             }
         }
 
-        // The plan wins: manual offers are hidden while any plan offer is live.
-        $hideManual = $liveOfferIds !== [];
+        // A title with a plan sells only at the plan's prices: manual offers are hidden (kept) while any plan is
+        // linked, even before the video for the plan's qualities is uploaded.
+        $hideManual = $plans->isNotEmpty();
         foreach ($offers as $offer) {
             if (! $offer->isPlanOffer() && $offer->is_hidden_by_plan !== $hideManual) {
                 $offer->forceFill(['is_hidden_by_plan' => $hideManual])->save();

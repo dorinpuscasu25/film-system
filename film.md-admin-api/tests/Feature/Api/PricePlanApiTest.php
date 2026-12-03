@@ -301,6 +301,20 @@ class PricePlanApiTest extends TestCase
             ->assertJsonValidationErrors(['color']);
     }
 
+    public function test_manual_offers_on_a_title_with_a_plan_do_not_need_a_video(): void
+    {
+        $plan = $this->createPlan();
+        $carbon = Content::query()->where('slug', 'carbon')->firstOrFail();
+        $payload = ['content_id' => $carbon->id, 'offer_type' => 'lifetime', 'quality' => '4K', 'price_amount' => 99];
+
+        // No 4K video and no plan: refused.
+        $this->postJson('/api/v1/admin/offers', $payload, $this->headers)->assertUnprocessable();
+
+        $this->postJson("/api/v1/admin/price-plans/{$plan->id}/apply", ['content_ids' => [$carbon->id]], $this->headers)->assertOk();
+        $created = $this->postJson('/api/v1/admin/offers', $payload, $this->headers)->assertCreated();
+        $this->assertTrue(Offer::query()->findOrFail($created->json('offer.id'))->is_hidden_by_plan);
+    }
+
     public function test_scoped_producer_cannot_edit_plans(): void
     {
         $plan = $this->createPlan();
