@@ -36,6 +36,7 @@ import {
   OfferPayload,
   PricePlan,
   PricePlanApplyResult,
+  PricePlanContent,
   PricePlanIndexResponse,
   PricePlanPayload,
   PricePlanPreview,
@@ -919,6 +920,22 @@ export const adminApi = {
   applyPricePlan(planId: number, contentIds: number[]) {
     return request<{ plan: PricePlan; results: PricePlanApplyResult[] }>("POST", `/admin/price-plans/${planId}/apply`, {
       data: { content_ids: contentIds },
+    });
+  },
+
+  getPricePlanContents(planId: number) {
+    return request<{ items: PricePlanContent[] }>("GET", `/admin/price-plans/${planId}/contents`);
+  },
+
+  detachPricePlan(planId: number, contentIds: number[]) {
+    return request<{ plan: PricePlan; results: PricePlanApplyResult[] }>("POST", `/admin/price-plans/${planId}/detach`, {
+      data: { content_ids: contentIds },
+    });
+  },
+
+  setContentPricePlans(contentId: number, planIds: number[]) {
+    return request<{ price_plan_ids: number[]; result: PricePlanApplyResult }>("PUT", `/admin/contents/${contentId}/price-plans`, {
+      data: { price_plan_ids: planIds },
     });
   },
 

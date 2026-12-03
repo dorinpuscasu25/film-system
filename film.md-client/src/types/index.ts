@@ -54,6 +54,8 @@ export interface Offer {
   currency: string;
   rentalDays?: number;
   playbackUrl?: string;
+  /** Set when the price comes from a price plan: its public name and colour. */
+  plan?: { name: string; color: string | null } | null;
 }
 
 export interface PremiereEventSummary {

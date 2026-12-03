@@ -296,7 +296,7 @@ class ApiController extends Controller
 
     protected function contentData(Content $content, string $locale = 'ro'): array
     {
-        $content->loadMissing('taxonomies', 'offers', 'formats', 'rightsWindows', 'subtitleTracks', 'creators', 'premiereEvents');
+        $content->loadMissing('taxonomies', 'offers.pricePlan', 'formats', 'rightsWindows', 'subtitleTracks', 'creators', 'premiereEvents', 'pricePlans');
         $taxonomies = $content->taxonomies;
         $offers = $content->offers;
         $offers->each(fn (Offer $offer) => $offer->setRelation('content', $content));
@@ -583,6 +583,7 @@ class ApiController extends Controller
             'offers' => $offers
                 ->map(fn (Offer $offer) => $this->offerData($offer, $resolvedLocale))
                 ->values(),
+            'price_plan_ids' => $content->pricePlans->pluck('id')->values(),
             'content_formats' => $formats
                 ->map(fn ($format) => [
                     'id' => $format->id,
@@ -1042,10 +1043,18 @@ class ApiController extends Controller
             $availabilityStatus = 'expired';
         }
 
+        if ($offer->is_active && $offer->is_hidden_by_plan) {
+            $availabilityStatus = 'hidden_by_plan';
+        }
+
         return [
             'id' => $offer->id,
             'content_id' => $offer->content_id,
             'price_plan_id' => $offer->price_plan_id,
+            // Shown on the website and apps: the plan's public name and colour, never the internal name.
+            'plan' => $offer->price_plan_id !== null && $offer->pricePlan !== null
+                ? ['name' => $offer->pricePlan->publicName(), 'color' => $offer->pricePlan->color]
+                : null,
             'content_slug' => $content?->slug,
             'content_title' => $contentTitle,
             'content_type' => $content?->type,
@@ -1064,6 +1073,7 @@ class ApiController extends Controller
                     ? 'Forever'
                     : "{$offer->rental_days} days"),
             'is_active' => $offer->is_active,
+            'is_hidden_by_plan' => (bool) $offer->is_hidden_by_plan,
             'is_currently_available' => $offer->isCurrentlyAvailable(),
             'availability_status' => $availabilityStatus,
             'starts_at' => $offer->starts_at?->toIso8601String(),

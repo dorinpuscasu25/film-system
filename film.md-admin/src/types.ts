@@ -1067,7 +1067,7 @@ export interface HomeCurationResponse {
 export type AdminContentType = "movie" | "documentary" | "short" | "animation" | "series";
 export type AdminContentStatus = "draft" | "ready" | "published" | "archived";
 export type AdminOfferType = "free" | "rental" | "lifetime";
-export type AdminOfferAvailabilityStatus = "active" | "inactive" | "scheduled" | "expired";
+export type AdminOfferAvailabilityStatus = "active" | "inactive" | "scheduled" | "expired" | "hidden_by_plan";
 
 export interface SelectOption<TValue extends string = string> {
   value: TValue;
@@ -1261,6 +1261,7 @@ export interface AdminContent {
   videos: AdminContentVideo[];
   seasons: AdminContentSeason[];
   content_formats: AdminContentFormat[];
+  price_plan_ids?: number[];
   rights_windows: AdminRightsWindow[];
   subtitle_tracks: AdminSubtitleTrack[];
   premiere_events: AdminPremiereEvent[];
@@ -1376,6 +1377,7 @@ export interface AdminOffer {
   id: number;
   content_id: number;
   price_plan_id: number | null;
+  is_hidden_by_plan?: boolean;
   content_slug: string | null;
   content_title: string | null;
   content_type: AdminContentType | null;
@@ -1630,7 +1632,12 @@ export interface PricePlanItem {
 
 export interface PricePlan {
   id: number;
+  /** Internal, admin only (e.g. "Plus Moldova"). */
   name: string;
+  /** Shown on the website and apps (e.g. "Plus"). */
+  display_name: string;
+  /** Hex colour of the plan's price cards on the website, e.g. "#E50914". */
+  color: string | null;
   description: string | null;
   currency: string;
   sort_order: number;
@@ -1643,6 +1650,8 @@ export interface PricePlan {
 
 export interface PricePlanPayload {
   name: string;
+  display_name?: string | null;
+  color?: string | null;
   description?: string | null;
   currency?: string;
   sort_order?: number;
@@ -1675,11 +1684,13 @@ export interface PricePlanPreview {
   updated: PricePlanOfferChange[];
   detached: PricePlanOfferChange[];
   unchanged_count: number;
+  contents_count: number;
 }
 
 export interface PricePlanSaveResult {
   updated_offers: number;
   detached_offers: number;
+  created_offers: number;
   affected_contents: number;
 }
 
@@ -1688,5 +1699,18 @@ export interface PricePlanApplyResult {
   content_title: string;
   linked: number;
   created: number;
+  updated: number;
+  deactivated: number;
   skipped_qualities: string[];
+  conflicts: string[];
+  manual_hidden: boolean;
+}
+
+export interface PricePlanContent {
+  id: number;
+  title: string;
+  slug: string;
+  type: string;
+  poster_url: string | null;
+  live_offers: number;
 }

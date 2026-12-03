@@ -310,7 +310,7 @@ export function Commerce() {
       key: "status",
       header: "Status",
       render: (item: OfferRow) => (
-        <Badge variant={statusVariant(item.availability_status)}>{item.availability_status}</Badge>
+        <Badge variant={statusVariant(item.availability_status)}>{item.availability_status === "hidden_by_plan" ? "ascunsă (are plan)" : item.availability_status}</Badge>
       ),
     },
     {

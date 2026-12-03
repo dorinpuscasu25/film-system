@@ -61,8 +61,8 @@ use App\Http\Controllers\Api\StorefrontCouponController;
 use App\Http\Controllers\Api\StorefrontDeviceController;
 use App\Http\Controllers\Api\StorefrontParentalController;
 use App\Http\Controllers\Api\StorefrontProfileController;
-use App\Http\Controllers\Api\StorefrontTrackingController;
 use App\Http\Controllers\Api\StorefrontSavedCardController;
+use App\Http\Controllers\Api\StorefrontTrackingController;
 use App\Http\Controllers\Api\StorefrontWalletTopUpController;
 use App\Http\Controllers\Api\StorefrontWatchPartyController;
 use Illuminate\Support\Facades\Route;
@@ -383,7 +383,10 @@ Route::prefix('v1')->group(function (): void {
             Route::post('price-plans', [PricePlanController::class, 'store'])->middleware('permission:commerce.create_offers');
             Route::patch('price-plans/{pricePlan}', [PricePlanController::class, 'update'])->middleware('permission:commerce.edit_offers');
             Route::post('price-plans/{pricePlan}/preview', [PricePlanController::class, 'preview'])->middleware('permission:commerce.view');
+            Route::get('price-plans/{pricePlan}/contents', [PricePlanController::class, 'contents'])->middleware('permission:commerce.view');
             Route::post('price-plans/{pricePlan}/apply', [PricePlanController::class, 'apply'])->middleware('permission:commerce.edit_offers');
+            Route::post('price-plans/{pricePlan}/detach', [PricePlanController::class, 'detach'])->middleware('permission:commerce.edit_offers');
+            Route::put('contents/{content}/price-plans', [PricePlanController::class, 'setForContent'])->middleware('permission:commerce.edit_offers');
             Route::delete('price-plans/{pricePlan}', [PricePlanController::class, 'destroy'])->middleware('permission:commerce.edit_offers');
 
             Route::get('taxonomies', [TaxonomyController::class, 'index'])->middleware('permission:taxonomies.view');

@@ -19,6 +19,7 @@ use Illuminate\Support\Carbon;
     'playback_url',
     'rental_days',
     'is_active',
+    'is_hidden_by_plan',
     'starts_at',
     'ends_at',
     'sort_order',
@@ -39,6 +40,12 @@ class Offer extends Model
     public function pricePlan(): BelongsTo
     {
         return $this->belongsTo(PricePlan::class);
+    }
+
+    /** Created and priced by a price plan linked to the title — not edited by hand. */
+    public function isPlanOffer(): bool
+    {
+        return $this->price_plan_id !== null;
     }
 
     public function entitlements(): HasMany
@@ -81,7 +88,7 @@ class Offer extends Model
     {
         $now ??= now();
 
-        if (! $this->is_active) {
+        if (! $this->is_active || $this->is_hidden_by_plan) {
             return false;
         }
 
@@ -103,6 +110,7 @@ class Offer extends Model
             'price_amount' => 'float',
             'rental_days' => 'integer',
             'is_active' => 'boolean',
+            'is_hidden_by_plan' => 'boolean',
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
             'sort_order' => 'integer',

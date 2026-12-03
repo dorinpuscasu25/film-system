@@ -4,18 +4,21 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * A reusable price list ("Standard", "Premieră", …) that offers can be linked to. The prices
- * are copied onto every linked offer (offers.price_amount stays the single source the
- * storefront, search, coupons and reports read), and re-copied whenever the plan changes —
- * see PricePlanService.
+ * A reusable price list ("Standard", "Premieră", …) linked to titles (content_price_plan). For
+ * every linked title the plan owns one offer per row it can play; those offers carry the plan's
+ * price (offers.price_amount stays the single column purchases, search, coupons and reports
+ * read) and are re-priced whenever the plan changes — see PricePlanService.
  *
  * @property array<int, array{offer_type: string, quality: string, price_amount: float, rental_days: ?int}> $items
  */
 #[Fillable([
     'name',
+    'display_name',
+    'color',
     'description',
     'currency',
     'items',
@@ -29,9 +32,22 @@ class PricePlan extends Model
         return [Offer::TYPE_RENTAL, Offer::TYPE_LIFETIME];
     }
 
+    /** What the website and apps show; the internal `name` is only for the admin. */
+    public function publicName(): string
+    {
+        return trim((string) $this->display_name) !== '' ? (string) $this->display_name : (string) $this->name;
+    }
+
     public function offers(): HasMany
     {
         return $this->hasMany(Offer::class);
+    }
+
+    public function contents(): BelongsToMany
+    {
+        return $this->belongsToMany(Content::class, 'content_price_plan')
+            ->withPivot('sort_order')
+            ->withTimestamps();
     }
 
     /**

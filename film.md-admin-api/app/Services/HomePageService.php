@@ -212,7 +212,7 @@ class HomePageService
             $query->where(function (Builder $builder): void {
                 $builder
                     ->where('is_free', true)
-                    ->orWhereHas('offers', fn (Builder $offerQuery) => $offerQuery->where('offer_type', Offer::TYPE_FREE));
+                    ->orWhereHas('offers', fn (Builder $offerQuery) => $offerQuery->where('offer_type', Offer::TYPE_FREE)->where('is_hidden_by_plan', false));
             });
         }
 
@@ -220,7 +220,7 @@ class HomePageService
             $query->where(function (Builder $builder): void {
                 $builder
                     ->where('price_amount', '>', 0)
-                    ->orWhereHas('offers', fn (Builder $offerQuery) => $offerQuery->whereIn('offer_type', [
+                    ->orWhereHas('offers', fn (Builder $offerQuery) => $offerQuery->where('is_hidden_by_plan', false)->whereIn('offer_type', [
                         Offer::TYPE_RENTAL,
                         Offer::TYPE_LIFETIME,
                     ]));

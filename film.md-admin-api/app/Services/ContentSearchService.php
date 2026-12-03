@@ -300,16 +300,16 @@ class ContentSearchService
                 }
 
                 $builder->orWhereHas('taxonomies', function (Builder $taxonomyQuery) use ($likeOperator, $likeTerm): void {
-                        $taxonomyQuery
-                            ->where('active', true)
-                            ->where(function (Builder $nested) use ($likeOperator, $likeTerm): void {
-                                $nested->where('slug', $likeOperator, $likeTerm);
+                    $taxonomyQuery
+                        ->where('active', true)
+                        ->where(function (Builder $nested) use ($likeOperator, $likeTerm): void {
+                            $nested->where('slug', $likeOperator, $likeTerm);
 
-                                foreach ($this->localizedJsonExpressions('name') as $expression) {
-                                    $nested->orWhereRaw("{$expression} {$likeOperator} ?", [$likeTerm]);
-                                }
-                            });
-                    });
+                            foreach ($this->localizedJsonExpressions('name') as $expression) {
+                                $nested->orWhereRaw("{$expression} {$likeOperator} ?", [$likeTerm]);
+                            }
+                        });
+                });
             });
         }
 
@@ -350,7 +350,7 @@ class ContentSearchService
             $query->where(function (Builder $builder): void {
                 $builder
                     ->where('is_free', true)
-                    ->orWhereHas('offers', fn (Builder $offerQuery) => $offerQuery->where('offer_type', Offer::TYPE_FREE));
+                    ->orWhereHas('offers', fn (Builder $offerQuery) => $offerQuery->where('offer_type', Offer::TYPE_FREE)->where('is_hidden_by_plan', false));
             });
         }
 
@@ -358,7 +358,7 @@ class ContentSearchService
             $query->where(function (Builder $builder): void {
                 $builder
                     ->where('is_free', false)
-                    ->whereDoesntHave('offers', fn (Builder $offerQuery) => $offerQuery->where('offer_type', Offer::TYPE_FREE));
+                    ->whereDoesntHave('offers', fn (Builder $offerQuery) => $offerQuery->where('offer_type', Offer::TYPE_FREE)->where('is_hidden_by_plan', false));
             });
         }
 
@@ -434,14 +434,14 @@ class ContentSearchService
             }
 
             $builder->orWhereHas('taxonomies', function (Builder $taxonomyQuery) use ($likeOperator, $likeTerm): void {
-                    $taxonomyQuery->where(function (Builder $nested) use ($likeOperator, $likeTerm): void {
-                        $nested->where('slug', $likeOperator, $likeTerm);
+                $taxonomyQuery->where(function (Builder $nested) use ($likeOperator, $likeTerm): void {
+                    $nested->where('slug', $likeOperator, $likeTerm);
 
-                        foreach ($this->localizedJsonExpressions('name') as $expression) {
-                            $nested->orWhereRaw("{$expression} {$likeOperator} ?", [$likeTerm]);
-                        }
-                    });
+                    foreach ($this->localizedJsonExpressions('name') as $expression) {
+                        $nested->orWhereRaw("{$expression} {$likeOperator} ?", [$likeTerm]);
+                    }
                 });
+            });
         });
     }
 
@@ -582,7 +582,7 @@ class ContentSearchService
         $contents->each(function (Content $content) use (&$genreCounts, &$genreLabels, &$accessCounts, $locale): void {
             $isFree = (bool) $content->is_free
                 || collect($content->offers ?? [])->contains(
-                    fn ($offer): bool => $offer instanceof Offer && $offer->offer_type === Offer::TYPE_FREE,
+                    fn ($offer): bool => $offer instanceof Offer && $offer->offer_type === Offer::TYPE_FREE && ! $offer->is_hidden_by_plan,
                 );
 
             $accessCounts[$isFree ? 'free' : 'paid']++;

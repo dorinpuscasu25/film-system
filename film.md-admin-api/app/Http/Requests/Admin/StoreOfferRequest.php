@@ -4,7 +4,6 @@ namespace App\Http\Requests\Admin;
 
 use App\Models\Content;
 use App\Models\Offer;
-use App\Models\PricePlan;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -15,57 +14,10 @@ class StoreOfferRequest extends FormRequest
         return $this->user() !== null;
     }
 
-    /**
-     * An offer linked to a price plan takes its price, rental duration and currency from the
-     * plan, whatever the client sent — so the duplicate check and the saved row below both see
-     * the plan's values.
-     */
-    protected function prepareForValidation(): void
-    {
-        $plan = $this->linkedPricePlan();
-        if ($plan === null) {
-            return;
-        }
-
-        $item = $plan->itemFor((string) $this->input('offer_type'), (string) $this->input('quality'));
-        if ($item === null) {
-            return;
-        }
-
-        $this->merge([
-            'price_amount' => $item['price_amount'],
-            'rental_days' => $item['rental_days'] ?? null,
-            'currency' => $plan->currency,
-        ]);
-    }
-
-    /**
-     * The plan this offer ends up linked to. A client that doesn't send `price_plan_id` at all
-     * (an older screen) keeps the offer's current link instead of silently detaching it.
-     */
-    protected function linkedPricePlan(): ?PricePlan
-    {
-        if (! $this->has('price_plan_id')) {
-            /** @var Offer|null $currentOffer */
-            $currentOffer = $this->route('offer');
-
-            return $currentOffer?->price_plan_id !== null
-                ? PricePlan::query()->find($currentOffer->price_plan_id)
-                : null;
-        }
-
-        if (! is_numeric($this->input('price_plan_id'))) {
-            return null;
-        }
-
-        return PricePlan::query()->find((int) $this->input('price_plan_id'));
-    }
-
     public function rules(): array
     {
         return [
             'content_id' => ['required', 'integer', Rule::exists('contents', 'id')],
-            'price_plan_id' => ['nullable', 'integer', Rule::exists('price_plans', 'id')],
             'name' => ['nullable', 'string', 'max:255'],
             'offer_type' => ['required', Rule::in(Offer::availableTypes())],
             'quality' => ['required', Rule::in(Content::availableQualities())],
@@ -86,13 +38,15 @@ class StoreOfferRequest extends FormRequest
             $offerType = (string) $this->input('offer_type');
             $content = Content::query()->find($this->integer('content_id'));
 
-            $plan = $this->linkedPricePlan();
-            if ($plan !== null) {
-                if (! in_array($offerType, PricePlan::pricedOfferTypes(), true)) {
-                    $validator->errors()->add('price_plan_id', 'Free offers cannot be linked to a price plan.');
-                } elseif ($plan->itemFor($offerType, (string) $this->input('quality')) === null) {
-                    $validator->errors()->add('price_plan_id', 'This price plan has no price for the selected type and quality.');
-                }
+            /** @var Offer|null $currentOffer */
+            $currentOffer = $this->route('offer');
+            if ($currentOffer?->isPlanOffer()) {
+                $validator->errors()->add(
+                    'price_plan_id',
+                    'Oferta vine dintr-un plan de preț. Schimbă prețul în plan sau scoate planul de la film.'
+                );
+
+                return;
             }
 
             if ($offerType === Offer::TYPE_RENTAL && ! $this->filled('rental_days')) {
@@ -131,10 +85,10 @@ class StoreOfferRequest extends FormRequest
                 ->where('offer_type', $offerType)
                 ->where('quality', (string) $this->input('quality'))
                 ->where('currency', strtoupper((string) ($this->input('currency') ?: Content::DEFAULT_CURRENCY)))
-                ->where('rental_days', $offerType === Offer::TYPE_RENTAL ? (int) $this->input('rental_days') : null);
+                ->where('rental_days', $offerType === Offer::TYPE_RENTAL ? (int) $this->input('rental_days') : null)
+                // Plan offers live beside manual ones (the plan hides them); only manual ones can clash.
+                ->whereNull('price_plan_id');
 
-            /** @var Offer|null $currentOffer */
-            $currentOffer = $this->route('offer');
             if ($currentOffer !== null) {
                 $duplicateQuery->where('id', '!=', $currentOffer->id);
             }
@@ -153,7 +107,7 @@ class StoreOfferRequest extends FormRequest
 
         return [
             'content_id' => $this->integer('content_id'),
-            'price_plan_id' => $this->linkedPricePlan()?->id,
+            'price_plan_id' => null,
             'name' => $this->filled('name')
                 ? trim((string) $this->input('name'))
                 : Offer::defaultName($offerType, $quality, $rentalDays),

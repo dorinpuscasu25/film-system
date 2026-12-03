@@ -9,9 +9,10 @@ use App\Models\Content;
 use App\Models\Offer;
 use App\Services\ContentScopeService;
 use App\Services\ContentSearchService;
-use App\Services\OfferContentSyncService;
+use App\Services\PricePlanService;
 use App\Services\StorefrontCacheService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 class OfferController extends ApiController
@@ -20,7 +21,7 @@ class OfferController extends ApiController
         protected ContentSearchService $contentSearch,
         protected StorefrontCacheService $storefrontCache,
         protected ContentScopeService $contentScope,
-        protected OfferContentSyncService $offerContentSync,
+        protected PricePlanService $pricePlans,
     ) {}
 
     public function index(): JsonResponse
@@ -29,6 +30,8 @@ class OfferController extends ApiController
         $user = request()->user();
         $offers = $this->contentScope
             ->scopeContentQuery($user, Offer::query(), 'offers.content_id')
+            // Plan offers are an internal detail of the price plan linked to a title, not offers to manage here.
+            ->whereNull('price_plan_id')
             ->with('content')
             ->orderByDesc('is_active')
             ->orderBy('sort_order')
@@ -74,9 +77,10 @@ class OfferController extends ApiController
         $this->contentScope->assertCanAccessContent($request->user(), (int) $payload['content_id']);
         $offer = Offer::query()->create($payload);
         $content = $offer->content()->first();
-        $this->offerContentSync->sync($content);
-        $this->contentSearch->syncContent($content?->fresh()->load('taxonomies', 'offers'));
-        $this->storefrontCache->clear();
+        // A new manual offer on a title that has a plan is hidden straight away (the plan wins).
+        if ($content !== null) {
+            $this->pricePlans->syncContent($content);
+        }
 
         return response()->json([
             'offer' => $this->offerData(
@@ -93,9 +97,10 @@ class OfferController extends ApiController
         $this->contentScope->assertCanAccessContent($request->user(), (int) $payload['content_id']);
         $offer->fill($payload)->save();
         $content = $offer->content()->first();
-        $this->offerContentSync->sync($content);
-        $this->contentSearch->syncContent($content?->fresh()->load('taxonomies', 'offers'));
-        $this->storefrontCache->clear();
+        // A new manual offer on a title that has a plan is hidden straight away (the plan wins).
+        if ($content !== null) {
+            $this->pricePlans->syncContent($content);
+        }
 
         return response()->json([
             'offer' => $this->offerData(
@@ -108,11 +113,17 @@ class OfferController extends ApiController
     public function destroy(Offer $offer): JsonResponse
     {
         $this->contentScope->assertCanAccessContent(request()->user(), $offer->content_id);
+        if ($offer->isPlanOffer()) {
+            throw ValidationException::withMessages([
+                'offer' => 'Oferta vine dintr-un plan de preț. Scoate planul de la film ca s-o oprești.',
+            ]);
+        }
         $content = $offer->content()->first();
         $offer->delete();
-        $this->offerContentSync->sync($content);
-        $this->contentSearch->syncContent($content?->fresh()->load('taxonomies', 'offers'));
-        $this->storefrontCache->clear();
+        // A new manual offer on a title that has a plan is hidden straight away (the plan wins).
+        if ($content !== null) {
+            $this->pricePlans->syncContent($content);
+        }
 
         return response()->json([], Response::HTTP_NO_CONTENT);
     }

@@ -9,10 +9,20 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Price plans are copied, not referenced: every offer linked to a plan stores the plan's price
- * in offers.price_amount, so purchases, search, coupons and reports keep reading one column.
- * This service is the only place that writes those copies — when a plan is saved and when a
- * plan is applied to titles.
+ * Price plans are linked to titles (content_price_plan). For every linked title a plan owns one
+ * offer per row (offer type + quality) — offers.price_plan_id marks them — and this service is the
+ * only place that creates, re-prices or switches those offers off. Everything that sells or plays
+ * keeps reading offers, so purchases, entitlements, coupons, reports and Bunny playback (which goes
+ * by the offer's quality) work the same for plan and manual offers.
+ *
+ * Rules, applied by syncContent():
+ *  - a plan row becomes a live offer only when the title can play that quality (an active Bunny
+ *    main format, or episodes for a series); when a 4K format is added later, the 4K offer appears;
+ *  - two linked plans pricing the same type, quality and duration: the first plan wins;
+ *  - while a title has at least one live plan offer, its manual offers are hidden
+ *    (offers.is_hidden_by_plan) — kept untouched, and shown again once no plan offer is live;
+ *  - plan offers are never deleted (purchases point at them): unlinking a plan switches them off,
+ *    linking it again switches the same rows back on.
  */
 class PricePlanService
 {
@@ -23,19 +33,26 @@ class PricePlanService
     ) {}
 
     /**
-     * What saving the plan with these items would do to the offers already linked to it.
+     * What saving the plan with these items would do to the titles linked to it.
      *
      * @param  array<int, array{offer_type: string, quality: string, price_amount: float, rental_days: ?int}>  $items
-     * @return array{updated: array<int, array<string, mixed>>, detached: array<int, array<string, mixed>>, unchanged_count: int}
+     * @return array{updated: array<int, array<string, mixed>>, detached: array<int, array<string, mixed>>, unchanged_count: int, contents_count: int}
      */
     public function previewChanges(PricePlan $plan, array $items, string $currency): array
     {
         $draft = (new PricePlan)->forceFill(['items' => $items, 'currency' => $currency]);
+        $linkedContentIds = $plan->contents()->pluck('contents.id')->all();
         $updated = [];
         $detached = [];
         $unchanged = 0;
 
-        foreach ($plan->offers()->with('content')->get() as $offer) {
+        $offers = $plan->offers()
+            ->with('content')
+            ->where('is_active', true)
+            ->whereIn('content_id', $linkedContentIds)
+            ->get();
+
+        foreach ($offers as $offer) {
             $item = $draft->itemFor($offer->offer_type, $offer->quality);
 
             if ($item === null) {
@@ -56,88 +73,165 @@ class PricePlanService
             }
         }
 
-        return ['updated' => $updated, 'detached' => $detached, 'unchanged_count' => $unchanged];
-    }
-
-    /**
-     * Saves the plan and re-prices every linked offer. Offers whose (type, quality) the plan no
-     * longer prices are detached and keep their current price.
-     *
-     * @return array{updated_offers: int, detached_offers: int, affected_contents: int}
-     */
-    public function save(PricePlan $plan, array $attributes): array
-    {
-        $result = DB::transaction(function () use ($plan, $attributes): array {
-            $plan->fill($attributes)->save();
-            $plan->refresh();
-
-            $updated = 0;
-            $detached = 0;
-            $contentIds = [];
-
-            foreach ($plan->offers()->lockForUpdate()->get() as $offer) {
-                $item = $plan->itemFor($offer->offer_type, $offer->quality);
-
-                if ($item === null) {
-                    $offer->forceFill(['price_plan_id' => null])->save();
-                    $detached++;
-                    $contentIds[] = $offer->content_id;
-
-                    continue;
-                }
-
-                $next = $this->valuesFromItem($item, $plan->currency);
-                if (! $this->differs($offer, $next)) {
-                    continue;
-                }
-
-                $offer->forceFill($next + ['name' => $this->nameAfterChange($offer, $next['rental_days'])])->save();
-                $updated++;
-                $contentIds[] = $offer->content_id;
-            }
-
-            return [
-                'updated_offers' => $updated,
-                'detached_offers' => $detached,
-                'content_ids' => array_values(array_unique($contentIds)),
-            ];
-        });
-
-        $this->afterOffersChanged($result['content_ids']);
-
         return [
-            'updated_offers' => $result['updated_offers'],
-            'detached_offers' => $result['detached_offers'],
-            'affected_contents' => count($result['content_ids']),
+            'updated' => $updated,
+            'detached' => $detached,
+            'unchanged_count' => $unchanged,
+            'contents_count' => count($linkedContentIds),
         ];
     }
 
     /**
-     * Links each title's offers to the plan, re-pricing them, and creates the offers the plan
-     * prices but the title doesn't have yet — only for qualities the title can actually play.
+     * Saves the plan and brings every linked title's offers in line with it.
      *
-     * @param  Collection<int, Content>  $contents
-     * @return array<int, array{content_id: int, content_title: string, linked: int, created: int, skipped_qualities: array<int, string>}>
+     * @return array{updated_offers: int, detached_offers: int, created_offers: int, affected_contents: int}
      */
-    public function applyToContents(PricePlan $plan, Collection $contents): array
+    public function save(PricePlan $plan, array $attributes): array
     {
-        $report = DB::transaction(function () use ($plan, $contents): array {
-            $report = [];
+        $totals = DB::transaction(function () use ($plan, $attributes): array {
+            $plan->fill($attributes)->save();
+            $plan->refresh();
 
-            foreach ($contents as $content) {
-                $report[] = $this->applyToContent($plan, $content);
+            $totals = ['updated' => 0, 'deactivated' => 0, 'created' => 0, 'content_ids' => []];
+            foreach ($plan->contents()->get() as $content) {
+                $report = $this->syncContentOffers($content);
+                $totals['updated'] += $report['updated'];
+                $totals['deactivated'] += $report['deactivated'];
+                $totals['created'] += $report['created'];
+                if ($report['changed']) {
+                    $totals['content_ids'][] = $content->id;
+                }
             }
 
-            return $report;
+            return $totals;
         });
 
-        $this->afterOffersChanged($contents->pluck('id')->all());
+        $this->afterOffersChanged($totals['content_ids']);
+        // The public name and colour are read live from the plan: a rename or recolour alone changes the storefront too.
+        $this->storefrontCache->clear();
+
+        return [
+            'updated_offers' => $totals['updated'],
+            'detached_offers' => $totals['deactivated'],
+            'created_offers' => $totals['created'],
+            'affected_contents' => count($totals['content_ids']),
+        ];
+    }
+
+    /**
+     * Links the plan to each title (keeping the plans they already have) and creates its offers.
+     *
+     * @param  Collection<int, Content>  $contents
+     * @return array<int, array<string, mixed>>
+     */
+    public function attachToContents(PricePlan $plan, Collection $contents): array
+    {
+        return $this->changeLinks($contents, function (Content $content) use ($plan): void {
+            if (! $content->pricePlans()->whereKey($plan->id)->exists()) {
+                $nextSort = (int) $content->pricePlans()->max('content_price_plan.sort_order') + 1;
+                $content->pricePlans()->attach($plan->id, ['sort_order' => $nextSort]);
+            }
+        });
+    }
+
+    /**
+     * Unlinks the plan from each title; its offers there are switched off.
+     *
+     * @param  Collection<int, Content>  $contents
+     * @return array<int, array<string, mixed>>
+     */
+    public function detachFromContents(PricePlan $plan, Collection $contents): array
+    {
+        return $this->changeLinks($contents, fn (Content $content) => $content->pricePlans()->detach($plan->id));
+    }
+
+    /**
+     * Sets exactly which plans a title sells at, in this order (the first wins on a clash).
+     *
+     * @param  array<int, int>  $planIds
+     * @return array<string, mixed>
+     */
+    public function setContentPlans(Content $content, array $planIds): array
+    {
+        $sync = [];
+        foreach (array_values(array_unique($planIds)) as $index => $planId) {
+            $sync[$planId] = ['sort_order' => $index];
+        }
+
+        return $this->changeLinks(collect([$content]), fn (Content $c) => $c->pricePlans()->sync($sync))[0];
+    }
+
+    /** Switches the plan's offers off and re-shows manual offers before the plan row goes away. */
+    public function delete(PricePlan $plan): int
+    {
+        $contentIds = DB::transaction(function () use ($plan): array {
+            $contents = $plan->contents()->get();
+            $plan->contents()->detach();
+            $plan->offers()->update(['is_active' => false]);
+            $contents->each(fn (Content $content) => $this->syncContentOffers($content));
+            // offers.price_plan_id is nullOnDelete: the switched-off offers stay for purchase history.
+            $plan->delete();
+
+            return $contents->pluck('id')->all();
+        });
+
+        $this->afterOffersChanged($contentIds);
+
+        return count($contentIds);
+    }
+
+    /**
+     * Brings one title's offers in line with its linked plans and Bunny formats, then refreshes
+     * search and the storefront cache. Call after anything that changes plans, offers or formats.
+     *
+     * @return array<string, mixed>
+     */
+    public function syncContent(Content $content): array
+    {
+        $report = DB::transaction(fn (): array => $this->syncContentOffers($content));
+        $this->afterOffersChanged([$content->id]);
 
         return $report;
     }
 
-    protected function applyToContent(PricePlan $plan, Content $content): array
+    /**
+     * Same as syncContent() without touching search or the storefront cache — for callers that
+     * refresh those themselves right after (saving a title, where Bunny formats may have changed).
+     *
+     * @return array<string, mixed>
+     */
+    public function syncContentOffersOnly(Content $content): array
     {
+        return DB::transaction(fn (): array => $this->syncContentOffers($content));
+    }
+
+    /**
+     * @param  Collection<int, Content>  $contents
+     * @return array<int, array<string, mixed>>
+     */
+    protected function changeLinks(Collection $contents, callable $change): array
+    {
+        $reports = DB::transaction(function () use ($contents, $change): array {
+            $reports = [];
+            foreach ($contents as $content) {
+                $change($content);
+                $reports[] = $this->syncContentOffers($content);
+            }
+
+            return $reports;
+        });
+
+        $this->afterOffersChanged($contents->pluck('id')->all());
+
+        return $reports;
+    }
+
+    /**
+     * @return array{content_id: int, content_title: string, created: int, updated: int, deactivated: int, linked: int, skipped_qualities: array<int, string>, conflicts: array<int, string>, manual_hidden: bool, changed: bool}
+     */
+    protected function syncContentOffers(Content $content): array
+    {
+        $plans = $content->pricePlans()->get();
         $offers = $content->offers()->lockForUpdate()->get();
         $playableQualities = $content->formats()
             ->where('format_type', 'main')
@@ -145,71 +239,119 @@ class PricePlanService
             ->pluck('quality')
             ->all();
         $hasEpisodePlayback = $content->hasSeriesEpisodePlayback();
-        $linked = 0;
-        $created = 0;
-        $skipped = [];
+        // Titles not on Bunny play from a URL set on a manual offer; a plan offer of that quality uses the same URL.
+        $manualPlaybackUrls = $offers
+            ->filter(fn (Offer $offer): bool => ! $offer->isPlanOffer() && trim((string) $offer->playback_url) !== '')
+            ->mapWithKeys(fn (Offer $offer): array => [$offer->quality => $offer->playback_url])
+            ->all();
         $nextSortOrder = (int) $offers->max('sort_order') + 1;
 
-        foreach ($plan->items ?? [] as $item) {
-            $values = $this->valuesFromItem($item, $plan->currency);
-            $offer = $this->matchingOffer($offers, $plan, $item);
-
-            if ($offer !== null) {
-                $offer->forceFill($values + [
-                    'price_plan_id' => $plan->id,
-                    'name' => $this->nameAfterChange($offer, $values['rental_days']),
-                ])->save();
-                $linked++;
-
-                continue;
-            }
-
-            if (! $hasEpisodePlayback && ! in_array($item['quality'], $playableQualities, true)) {
-                $skipped[] = $item['quality'].' · '.$item['offer_type'];
-
-                continue;
-            }
-
-            $offers->push($content->offers()->create($values + [
-                'price_plan_id' => $plan->id,
-                'name' => Offer::defaultName($item['offer_type'], $item['quality'], $values['rental_days']),
-                'offer_type' => $item['offer_type'],
-                'quality' => $item['quality'],
-                'is_active' => true,
-                'sort_order' => $nextSortOrder++,
-            ]));
-            $created++;
-        }
-
-        return [
+        $report = [
             'content_id' => $content->id,
             'content_title' => $content->original_title,
-            'linked' => $linked,
-            'created' => $created,
-            'skipped_qualities' => $skipped,
+            'created' => 0,
+            'updated' => 0,
+            'deactivated' => 0,
+            'linked' => 0,
+            'skipped_qualities' => [],
+            'conflicts' => [],
+            'manual_hidden' => false,
+            'changed' => false,
         ];
-    }
+        $claimed = [];
+        $liveOfferIds = [];
 
-    /**
-     * The title's existing offer for this plan row: one already on the plan's duration wins
-     * (re-linking it can't collide with the "same duration and quality" rule), then any offer
-     * of the same type and quality.
-     */
-    protected function matchingOffer(Collection $offers, PricePlan $plan, array $item): ?Offer
-    {
-        $candidates = $offers->filter(
-            fn (Offer $offer): bool => $offer->offer_type === $item['offer_type'] && $offer->quality === $item['quality']
-        );
+        foreach ($plans as $plan) {
+            foreach ($plan->items ?? [] as $item) {
+                $values = $this->valuesFromItem($item, $plan->currency);
+                $label = Offer::defaultName($item['offer_type'], $item['quality'], $values['rental_days']);
+                $key = $item['offer_type'].'|'.$item['quality'].'|'.($values['rental_days'] ?? '');
+                $hasBunnyFormat = in_array($item['quality'], $playableQualities, true);
+                $values['playback_url'] = $hasBunnyFormat || $hasEpisodePlayback
+                    ? null
+                    : ($manualPlaybackUrls[$item['quality']] ?? null);
 
-        if ($candidates->isEmpty()) {
-            return null;
+                if (! $hasBunnyFormat && ! $hasEpisodePlayback && $values['playback_url'] === null) {
+                    $report['skipped_qualities'][] = $plan->name.': '.$label;
+
+                    continue;
+                }
+
+                if (isset($claimed[$key])) {
+                    $report['conflicts'][] = $plan->name.': '.$label.' (deja în '.$claimed[$key].')';
+
+                    continue;
+                }
+                $claimed[$key] = $plan->name;
+
+                $offer = $offers->first(
+                    fn (Offer $offer): bool => $offer->price_plan_id === $plan->id
+                        && $offer->offer_type === $item['offer_type']
+                        && $offer->quality === $item['quality']
+                );
+
+                if ($offer === null) {
+                    $offer = $content->offers()->create($values + [
+                        'price_plan_id' => $plan->id,
+                        'name' => Offer::defaultName($item['offer_type'], $item['quality'], $values['rental_days']),
+                        'offer_type' => $item['offer_type'],
+                        'quality' => $item['quality'],
+                        'is_active' => true,
+                        'is_hidden_by_plan' => false,
+                        'sort_order' => $nextSortOrder++,
+                    ]);
+                    $offers->push($offer);
+                    $report['created']++;
+                } else {
+                    $wasLive = $offer->is_active && ! $offer->is_hidden_by_plan;
+                    $priceChanged = $this->differs($offer, $values);
+                    $offer->forceFill($values + [
+                        'is_active' => true,
+                        'is_hidden_by_plan' => false,
+                        'name' => $this->nameAfterChange($offer, $values['rental_days']),
+                    ]);
+                    if ($offer->isDirty()) {
+                        $offer->save();
+                        if ($priceChanged) {
+                            $report['updated']++;
+                        }
+                        if (! $wasLive) {
+                            $report['linked']++;
+                        }
+                    }
+                }
+
+                $liveOfferIds[] = $offer->id;
+            }
         }
 
-        $rentalDays = $item['offer_type'] === Offer::TYPE_RENTAL ? (int) $item['rental_days'] : null;
+        // Plan offers no longer backed by a linked plan row (or no longer playable) are switched off.
+        foreach ($offers as $offer) {
+            if ($offer->isPlanOffer() && $offer->is_active && ! in_array($offer->id, $liveOfferIds, true)) {
+                $offer->forceFill(['is_active' => false])->save();
+                $report['deactivated']++;
+            }
+        }
 
-        return $candidates->first(fn (Offer $offer): bool => $offer->rental_days === $rentalDays)
-            ?? $candidates->first(fn (Offer $offer): bool => $offer->price_plan_id === $plan->id)
-            ?? $candidates->first();
+        // The plan wins: manual offers are hidden while any plan offer is live.
+        $hideManual = $liveOfferIds !== [];
+        foreach ($offers as $offer) {
+            if (! $offer->isPlanOffer() && $offer->is_hidden_by_plan !== $hideManual) {
+                $offer->forceFill(['is_hidden_by_plan' => $hideManual])->save();
+                $report['changed'] = true;
+            }
+        }
+
+        $report['manual_hidden'] = $hideManual;
+        $report['changed'] = $report['changed']
+            || $report['created'] > 0
+            || $report['updated'] > 0
+            || $report['linked'] > 0
+            || $report['deactivated'] > 0;
+
+        $this->offerContentSync->sync($content);
+
+        return $report;
     }
 
     protected function valuesFromItem(array $item, string $currency): array
@@ -259,9 +401,7 @@ class PricePlanService
             return;
         }
 
-        Content::query()->whereIn('id', $contentIds)->get()
-            ->each(fn (Content $content) => $this->offerContentSync->sync($content));
-        $this->contentSearch->syncContentIds($contentIds);
+        $this->contentSearch->syncContentIds(array_values(array_unique($contentIds)));
         $this->storefrontCache->clear();
     }
 }

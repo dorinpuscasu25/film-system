@@ -14,6 +14,7 @@ use App\Services\AuditLogService;
 use App\Services\ContentScopeService;
 use App\Services\ContentSearchService;
 use App\Services\ImdbRatingService;
+use App\Services\PricePlanService;
 use App\Services\StorefrontCacheService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Collection;
@@ -27,6 +28,7 @@ class ContentController extends ApiController
         protected AuditLogService $auditLog,
         protected StorefrontCacheService $storefrontCache,
         protected ImdbRatingService $imdbRatings,
+        protected PricePlanService $pricePlans,
     ) {}
 
     public function index(): JsonResponse
@@ -38,11 +40,11 @@ class ContentController extends ApiController
             ? $this->contentSearch->searchAdminContentResult($locale, $search, $user)
             : [
                 'items' => $this->contentScope->scopeContentQuery($user, Content::query())
-                ->with('taxonomies', 'offers')
-                ->orderBy('sort_order')
-                ->orderByDesc('published_at')
-                ->orderByDesc('updated_at')
-                ->get(),
+                    ->with('taxonomies', 'offers')
+                    ->orderBy('sort_order')
+                    ->orderByDesc('published_at')
+                    ->orderByDesc('updated_at')
+                    ->get(),
                 'engine' => 'database',
             ];
         $items = $searchResult['items'];
@@ -88,6 +90,8 @@ class ContentController extends ApiController
         $this->imdbRatings->sync($content);
         $content->syncTaxonomyIds($request->taxonomyIds());
         $this->syncContentExtensions($content, collect($request->normalizedPayload()));
+        // Bunny formats may have changed: a newly playable quality gets its plan offers, a removed one loses them.
+        $this->pricePlans->syncContentOffersOnly($content);
         Content::recalculateTaxonomyCounts();
         $freshContent = $content->fresh()->load('taxonomies', 'offers', 'formats', 'rightsWindows', 'subtitleTracks', 'creators', 'premiereEvents');
         $this->contentSearch->syncContent($freshContent);
@@ -122,6 +126,8 @@ class ContentController extends ApiController
         }
         $content->syncTaxonomyIds($request->taxonomyIds());
         $this->syncContentExtensions($content, collect($request->normalizedPayload()));
+        // Bunny formats may have changed: a newly playable quality gets its plan offers, a removed one loses them.
+        $this->pricePlans->syncContentOffersOnly($content);
         Content::recalculateTaxonomyCounts();
         $freshContent = $content->fresh()->load('taxonomies', 'offers', 'formats', 'rightsWindows', 'subtitleTracks', 'creators', 'premiereEvents');
         $this->contentSearch->syncContent($freshContent);

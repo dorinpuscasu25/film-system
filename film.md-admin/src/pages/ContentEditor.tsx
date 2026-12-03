@@ -104,7 +104,7 @@ type ContentFormState = {
 type OfferFormState = {
   local_id: string;
   id?: number;
-  price_plan_id: number | null;
+  is_hidden_by_plan: boolean;
   name: string;
   offer_type: AdminOfferType;
   quality: string;
@@ -656,7 +656,7 @@ function mapOfferToForm(offer: AdminOffer): OfferFormState {
   return {
     local_id: `offer-${offer.id}`,
     id: offer.id,
-    price_plan_id: offer.price_plan_id ?? null,
+    is_hidden_by_plan: offer.is_hidden_by_plan ?? false,
     name: offer.name,
     offer_type: offer.offer_type,
     quality: offer.quality,
@@ -674,7 +674,7 @@ function mapOfferToForm(offer: AdminOffer): OfferFormState {
 function createEmptyOfferForm(options: AdminContentOptions): OfferFormState {
   return {
     local_id: crypto.randomUUID(),
-    price_plan_id: null,
+    is_hidden_by_plan: false,
     name: "",
     offer_type: "rental",
     quality: options.quality_options[0] ?? "HD",
@@ -689,22 +689,10 @@ function createEmptyOfferForm(options: AdminContentOptions): OfferFormState {
   };
 }
 
-function pricePlanItemFor(plan: PricePlan | undefined, offerType: string, quality: string) {
-  return plan?.items.find((item) => item.offer_type === offerType && item.quality === quality);
-}
-
-/** Copies the linked plan's price and duration onto the draft so the locked fields show the real values. */
-function withPricePlan(offer: OfferFormState, plans: PricePlan[]): OfferFormState {
-  if (offer.price_plan_id === null) {
-    return offer;
-  }
-
-  const item = pricePlanItemFor(plans.find((plan) => plan.id === offer.price_plan_id), offer.offer_type, offer.quality);
-  if (!item) {
-    return { ...offer, price_plan_id: null };
-  }
-
-  return { ...offer, price_amount: item.price_amount, rental_days: item.rental_days ?? "" };
+function planItemsLabel(plan: PricePlan) {
+  return plan.items
+    .map((item) => `${item.quality} ${item.offer_type === "rental" ? `${item.rental_days}z` : "∞"} ${item.price_amount}`)
+    .join(" · ");
 }
 
 function slugify(value: string) {
@@ -917,8 +905,11 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
   const [offerValidationErrors, setOfferValidationErrors] = useState<Record<string, Record<string, string[]>>>({});
   const [offerBusyKey, setOfferBusyKey] = useState<string | null>(null);
   const [pricePlans, setPricePlans] = useState<PricePlan[]>([]);
-  const [bulkPricePlanId, setBulkPricePlanId] = useState("");
-  const [isApplyingPricePlan, setIsApplyingPricePlan] = useState(false);
+  /** Plans linked to this title, in priority order; their offers are managed by the plan. */
+  const [contentPlanIds, setContentPlanIds] = useState<number[]>([]);
+  const [planOffers, setPlanOffers] = useState<AdminOffer[]>([]);
+  const [planToAdd, setPlanToAdd] = useState("");
+  const [isSavingPlans, setIsSavingPlans] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -996,7 +987,7 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
         setFormState(mapContentToForm(response.content));
         setSavedHeaderLabel(contentHeaderLabel(response.content));
         setSavedMovieId(response.content.movie_id?.trim() || null);
-        setOfferDrafts((response.content.offers ?? []).map((offer) => mapOfferToForm(offer)));
+        applyLoadedOffers(response.content);
         setContentFormatDrafts((response.content.content_formats ?? []).map((item) => mapContentFormatToForm(item)));
         setRightsWindowDrafts((response.content.rights_windows ?? []).map((item) => mapRightsWindowToForm(item)));
         setSubtitleTrackDrafts((response.content.subtitle_tracks ?? []).map((item) => mapSubtitleTrackToForm(item)));
@@ -1013,6 +1004,8 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
         setSavedHeaderLabel(null);
         setSavedMovieId(null);
         setOfferDrafts([]);
+        setPlanOffers([]);
+        setContentPlanIds([]);
         setContentFormatDrafts([]);
         setRightsWindowDrafts([]);
         setSubtitleTrackDrafts([]);
@@ -1050,32 +1043,39 @@ export function ContentEditor({ contentId }: { contentId?: string | null } = {})
       .catch(() => setPricePlans([]));
   }, []);
 
-  async function handleApplyPricePlan() {
-    const plan = pricePlans.find((item) => String(item.id) === bulkPricePlanId);
-    if (!numericContentId || !plan) {
+  /** Plan offers are shown read-only; only manual offers are editable drafts. */
+  function applyLoadedOffers(content: { offers?: AdminOffer[]; price_plan_ids?: number[] }) {
+    const offers = content.offers ?? [];
+    setOfferDrafts(offers.filter((offer) => offer.price_plan_id === null).map((offer) => mapOfferToForm(offer)));
+    setPlanOffers(offers.filter((offer) => offer.price_plan_id !== null));
+    setContentPlanIds(content.price_plan_ids ?? []);
+  }
+
+  async function handleSetContentPlans(nextPlanIds: number[], successText: string) {
+    if (!numericContentId) {
       return;
     }
 
-    setIsApplyingPricePlan(true);
+    setIsSavingPlans(true);
     setError(null);
     setSuccessMessage(null);
 
     try {
-      const response = await adminApi.applyPricePlan(plan.id, [numericContentId]);
-      const result = response.results[0];
-      const skipped = result?.skipped_qualities.length
-        ? ` Sărite (fără video în calitatea asta): ${result.skipped_qualities.join(", ")}.`
-        : "";
-      setSuccessMessage(
-        `Planul „${plan.name}” a fost aplicat: ${result?.linked ?? 0} oferte actualizate, ${result?.created ?? 0} create.${skipped}`,
-      );
-      setBulkPricePlanId("");
-      await loadEditor();
-    } catch (applyError) {
-      const apiError = applyError as ApiRequestError;
-      setError(friendlyErrorMessage(apiError.message ?? "Nu am putut aplica planul.", apiError.errors));
+      const response = await adminApi.setContentPricePlans(numericContentId, nextPlanIds);
+      const result = response.result;
+      const notes = [
+        result.skipped_qualities.length > 0 ? ` Fără video, sărite: ${result.skipped_qualities.join(", ")}.` : "",
+        result.conflicts.length > 0 ? ` Deja în alt plan: ${result.conflicts.join(", ")}.` : "",
+      ].join("");
+      setSuccessMessage(`${successText}${notes}`);
+      setPlanToAdd("");
+      const freshResponse = await adminApi.getContent(numericContentId);
+      applyLoadedOffers(freshResponse.content);
+    } catch (planError) {
+      const apiError = planError as ApiRequestError;
+      setError(friendlyErrorMessage(apiError.message ?? "Nu am putut salva planurile filmului.", apiError.errors));
     } finally {
-      setIsApplyingPricePlan(false);
+      setIsSavingPlans(false);
     }
   }
 
@@ -1424,7 +1424,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
   function updateOfferDraft(localId: string, field: keyof OfferFormState, value: string | number | boolean | null) {
     setOfferDrafts((current) =>
       current.map((offer) =>
-        offer.local_id === localId ? withPricePlan({ ...offer, [field]: value }, pricePlans) : offer,
+        offer.local_id === localId ? { ...offer, [field]: value } : offer,
       ),
     );
   }
@@ -1542,7 +1542,6 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
   function payloadFromOfferDraft(contentId: number, offer: OfferFormState): OfferPayload {
     return {
       content_id: contentId,
-      price_plan_id: offer.offer_type === "free" ? null : offer.price_plan_id,
       name: safeTrim(offer.name) || undefined,
       offer_type: offer.offer_type,
       quality: offer.quality,
@@ -1938,7 +1937,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
       setFormState(mapContentToForm(freshResponse.content));
       setSavedHeaderLabel(contentHeaderLabel(freshResponse.content));
       setSavedMovieId(freshResponse.content.movie_id?.trim() || null);
-      setOfferDrafts((freshResponse.content.offers ?? []).map((offer) => mapOfferToForm(offer)));
+      applyLoadedOffers(freshResponse.content);
       setContentFormatDrafts((freshResponse.content.content_formats ?? []).map((item) => mapContentFormatToForm(item)));
       setRightsWindowDrafts((freshResponse.content.rights_windows ?? []).map((item) => mapRightsWindowToForm(item)));
       setSubtitleTrackDrafts((freshResponse.content.subtitle_tracks ?? []).map((item) => mapSubtitleTrackToForm(item)));
@@ -3721,10 +3720,135 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
             </CardContent>
           </Card>
 
+          {numericContentId && can("commerce.view") ? (
+            <Card>
+              <CardHeader className="border-b pb-4">
+                <CardTitle className="text-lg">Planuri de preț</CardTitle>
+                <CardDescription>
+                  Leagă un plan și gata: filmul se vinde la prețurile planului, iar când editezi planul prețul se schimbă
+                  aici automat. Cât timp filmul are plan, ofertele manuale de mai jos nu se afișează.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4 pt-6">
+                {contentPlanIds.length === 0 ? (
+                  <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                    Niciun plan legat — se folosesc ofertele manuale de mai jos.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {contentPlanIds.map((planId, index) => {
+                      const plan = pricePlans.find((item) => item.id === planId);
+                      const offersOfPlan = planOffers.filter((offer) => offer.price_plan_id === planId);
+
+                      return (
+                        <div key={planId} className="rounded-lg border">
+                          <div className="flex items-center justify-between gap-3 border-b bg-muted/30 px-4 py-2">
+                            <div className="min-w-0">
+                              <div className="truncate font-medium">
+                                {plan?.name ?? `Plan #${planId}`}
+                                {contentPlanIds.length > 1 && index === 0 ? (
+                                  <span className="ml-2 text-xs font-normal text-muted-foreground">prioritar la suprapuneri</span>
+                                ) : null}
+                              </div>
+                            </div>
+                            {can("commerce.edit_offers") ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={isSavingPlans}
+                                onClick={() =>
+                                  void handleSetContentPlans(
+                                    contentPlanIds.filter((id) => id !== planId),
+                                    `Planul „${plan?.name ?? planId}” a fost scos de la film.`,
+                                  )
+                                }
+                              >
+                                <TrashIcon className="h-4 w-4" />
+                                Scoate
+                              </Button>
+                            ) : null}
+                          </div>
+                          <div className="divide-y">
+                            {(plan?.items ?? []).map((item) => {
+                              // The plan sells a row only where the film has video in that quality.
+                              const isSold = offersOfPlan.some(
+                                (offer) =>
+                                  offer.is_active &&
+                                  offer.offer_type === item.offer_type &&
+                                  offer.quality === item.quality,
+                              );
+
+                              return (
+                                <div
+                                  key={`${item.offer_type}-${item.quality}`}
+                                  className="flex items-center justify-between gap-3 px-4 py-2 text-sm"
+                                >
+                                  <span>
+                                    <span className="font-medium">{item.quality}</span>
+                                    <span className="text-muted-foreground">
+                                      {" "}
+                                      · {item.offer_type === "rental" ? `Închiriere ${item.rental_days} zile` : "Pentru totdeauna"}
+                                    </span>
+                                    {!isSold ? (
+                                      <span className="ml-2 text-xs text-muted-foreground">nu se vinde — filmul nu are video {item.quality}</span>
+                                    ) : null}
+                                  </span>
+                                  <span className={cn("font-medium tabular-nums", !isSold && "text-muted-foreground line-through")}>
+                                    {item.price_amount} {plan?.currency}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {can("commerce.edit_offers") && pricePlans.some((plan) => !contentPlanIds.includes(plan.id)) ? (
+                  <div className="flex flex-col gap-3 md:flex-row md:items-end">
+                    <div className="flex-1">
+                      <FormField
+                        label="Adaugă un plan"
+                        type="select"
+                        value={planToAdd}
+                        options={[
+                          { label: "Alege planul…", value: "" },
+                          ...pricePlans
+                            .filter((plan) => !contentPlanIds.includes(plan.id))
+                            .map((plan) => ({
+                              label: `${plan.name} (${planItemsLabel(plan)} ${plan.currency})`,
+                              value: String(plan.id),
+                            })),
+                        ]}
+                        onChange={(event) => setPlanToAdd(event.target.value)}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      disabled={!planToAdd || isSavingPlans}
+                      onClick={() => {
+                        const plan = pricePlans.find((item) => String(item.id) === planToAdd);
+                        void handleSetContentPlans(
+                          [...contentPlanIds, Number(planToAdd)],
+                          `Planul „${plan?.name ?? planToAdd}” a fost legat de film.`,
+                        );
+                      }}
+                    >
+                      {isSavingPlans ? "Se salvează..." : "Leagă planul"}
+                    </Button>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
+
           <Card>
             <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
               <div>
-                <CardTitle className="text-lg">Variante de ofertă</CardTitle>
+                <CardTitle className="text-lg">Oferte manuale</CardTitle>
                 <CardDescription>
                   Creezi oferte pe calități și durate. Dacă există formatul Bunny pentru calitatea respectivă, utilizatorul primește automat streamul corect după cumpărare.
                 </CardDescription>
@@ -3744,31 +3868,11 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
               </Button>
             </CardHeader>
             <CardContent className="space-y-4 pt-6">
-              {numericContentId && pricePlans.length > 0 && can("commerce.edit_offers") ? (
-                <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-4 md:flex-row md:items-end">
-                  <div className="flex-1">
-                    <FormField
-                      label="Aplică un plan de preț pe tot filmul"
-                      type="select"
-                      value={bulkPricePlanId}
-                      helperText="Ofertele existente primesc prețul planului, iar cele lipsă se creează pentru calitățile cu video încărcat."
-                      options={[
-                        { label: "Alege planul…", value: "" },
-                        ...pricePlans.map((plan) => ({
-                          label: `${plan.name} (${plan.items.map((item) => `${item.quality} ${item.price_amount}`).join(", ")} ${plan.currency})`,
-                          value: String(plan.id),
-                        })),
-                      ]}
-                      onChange={(event) => setBulkPricePlanId(event.target.value)}
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    disabled={!bulkPricePlanId || isApplyingPricePlan}
-                    onClick={() => void handleApplyPricePlan()}
-                  >
-                    {isApplyingPricePlan ? "Se aplică..." : "Aplică planul"}
-                  </Button>
+              {numericContentId && contentPlanIds.length > 0 && offerDrafts.length > 0 ? (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
+                  {planOffers.some((offer) => offer.is_currently_available)
+                    ? "Filmul are plan de preț, deci ofertele manuale de mai jos nu se afișează pe site și în aplicații. Nu se șterg: revin dacă scoți planul."
+                    : "Filmul are plan, dar nu are video în calitățile planului, așa că se vând în continuare ofertele manuale."}
                 </div>
               ) : null}
 
@@ -3789,11 +3893,6 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                 const isRental = offer.offer_type === "rental";
                 const isFreeOffer = offer.offer_type === "free";
                 const hasLinkedBunnyFormat = activeMainFormatQualities.has(offer.quality);
-                const linkedPricePlan = pricePlans.find((plan) => plan.id === offer.price_plan_id);
-                const isPlanPriced = !isFreeOffer && linkedPricePlan !== undefined;
-                const compatiblePricePlans = pricePlans.filter((plan) =>
-                  pricePlanItemFor(plan, offer.offer_type, offer.quality),
-                );
 
                 return (
                   <Card key={offer.local_id}>
@@ -3808,7 +3907,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                             : offer.offer_type === "lifetime"
                               ? "Acces permanent"
                               : `${offer.rental_days || 0} zile închiriere`}
-                          {isPlanPriced ? ` · Plan „${linkedPricePlan.name}”` : ""}
+                          {offer.is_hidden_by_plan ? " · Ascunsă: filmul are plan de preț" : ""}
                         </CardDescription>
                       </div>
                       <div className="flex gap-2">
@@ -3851,15 +3950,12 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                           setOfferDrafts((current) =>
                             current.map((item) =>
                               item.local_id === offer.local_id
-                                ? withPricePlan(
-                                    {
-                                      ...item,
-                                      offer_type: event.target.value as AdminOfferType,
-                                      price_amount: event.target.value === "free" ? "" : item.price_amount,
-                                      rental_days: event.target.value === "rental" ? item.rental_days || 2 : "",
-                                    },
-                                    pricePlans,
-                                  )
+                                ? {
+                                    ...item,
+                                    offer_type: event.target.value as AdminOfferType,
+                                    price_amount: event.target.value === "free" ? "" : item.price_amount,
+                                    rental_days: event.target.value === "rental" ? item.rental_days || 2 : "",
+                                  }
                                 : item,
                             ),
                           )
@@ -3881,43 +3977,11 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                         error={getOfferFieldError(offer.local_id, "currency")}
                         onChange={() => updateOfferDraft(offer.local_id, "currency", "MDL")}
                       />
-                      {!isFreeOffer && pricePlans.length > 0 ? (
-                        <FormField
-                          label="Plan de preț"
-                          type="select"
-                          value={offer.price_plan_id === null ? "" : String(offer.price_plan_id)}
-                          error={getOfferFieldError(offer.local_id, "price_plan_id")}
-                          helperText={
-                            isPlanPriced
-                              ? "Prețul și durata vin din plan și se actualizează automat."
-                              : compatiblePricePlans.length === 0
-                                ? `Niciun plan nu are preț pentru ${offer.quality} · ${offer.offer_type === "rental" ? "închiriere" : "permanent"}.`
-                                : undefined
-                          }
-                          options={[
-                            { label: "Preț personalizat", value: "" },
-                            ...compatiblePricePlans.map((plan) => {
-                              const item = pricePlanItemFor(plan, offer.offer_type, offer.quality);
-                              return {
-                                label: `${plan.name} — ${item?.price_amount ?? ""} ${plan.currency}`,
-                                value: String(plan.id),
-                              };
-                            }),
-                          ]}
-                          onChange={(event) =>
-                            updateOfferDraft(
-                              offer.local_id,
-                              "price_plan_id",
-                              event.target.value === "" ? null : Number(event.target.value),
-                            )
-                          }
-                        />
-                      ) : null}
                       <FormField
                         label="Preț"
                         type="number"
                         value={offer.price_amount}
-                        disabled={isFreeOffer || isPlanPriced}
+                        disabled={isFreeOffer}
                         error={getOfferFieldError(offer.local_id, "price_amount")}
                         onChange={(event) =>
                           updateOfferDraft(
@@ -3931,7 +3995,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                         label="Zile închiriere"
                         type="number"
                         value={offer.rental_days}
-                        disabled={!isRental || isPlanPriced}
+                        disabled={!isRental}
                         error={getOfferFieldError(offer.local_id, "rental_days")}
                         onChange={(event) =>
                           updateOfferDraft(

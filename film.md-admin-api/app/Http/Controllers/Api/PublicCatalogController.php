@@ -3,9 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Content;
-use App\Models\Taxonomy;
 use App\Models\HomePageSection;
 use App\Models\Offer;
+use App\Models\Taxonomy;
 use App\Services\ContentSearchService;
 use App\Services\HomePageService;
 use App\Services\IpGeoLocationService;
@@ -362,7 +362,7 @@ class PublicCatalogController extends ApiController
             'free_to_watch' => $allContent
                 ->filter(
                     fn (Content $content): bool => (bool) $content->is_free
-                        || $content->offers->contains('offer_type', Offer::TYPE_FREE),
+                        || $content->offers->contains(fn (Offer $offer): bool => $offer->offer_type === Offer::TYPE_FREE && ! $offer->is_hidden_by_plan),
                 )
                 ->take(16)
                 ->filter(fn (Content $content) => $this->isCatalogVisible($content, $countryCode))

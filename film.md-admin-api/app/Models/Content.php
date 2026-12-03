@@ -97,6 +97,17 @@ class Content extends Model
         return $this->hasMany(Offer::class)->orderBy('sort_order')->orderBy('price_amount');
     }
 
+    /** Plans whose prices this title sells at. While any of them has a live offer, manual offers are hidden. */
+    public function pricePlans(): BelongsToMany
+    {
+        return $this->belongsToMany(PricePlan::class, 'content_price_plan')
+            ->withPivot('sort_order')
+            ->withTimestamps()
+            ->orderByPivot('sort_order')
+            ->orderBy('price_plans.sort_order')
+            ->orderBy('price_plans.id');
+    }
+
     public function formats(): HasMany
     {
         return $this->hasMany(ContentFormat::class)->orderBy('sort_order')->orderByDesc('is_default');

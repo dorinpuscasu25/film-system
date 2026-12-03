@@ -38,6 +38,7 @@ interface PublicOffer {
   currency: string;
   price_amount: number;
   rental_days?: number | null;
+  plan?: { name: string; color: string | null } | null;
 }
 
 interface PublicCastMember {
@@ -429,6 +430,7 @@ function mapOffer(offer: PublicOffer): Offer {
     price: Number(offer.price_amount ?? 0),
     currency: offer.currency || "MDL",
     rentalDays: offer.rental_days ?? undefined,
+    plan: offer.plan?.name ? { name: offer.plan.name, color: offer.plan.color ?? null } : null,
   };
 }
 

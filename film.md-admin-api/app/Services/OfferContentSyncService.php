@@ -23,10 +23,14 @@ class OfferContentSyncService
             ->pluck('quality');
         $offerQualities = $content->offers()
             ->where('is_active', true)
+            ->where('is_hidden_by_plan', false)
             ->pluck('quality');
 
         $content->forceFill([
-            'is_free' => $content->offers()->where('offer_type', Offer::TYPE_FREE)->exists(),
+            'is_free' => $content->offers()
+                ->where('offer_type', Offer::TYPE_FREE)
+                ->where('is_hidden_by_plan', false)
+                ->exists(),
             'available_qualities' => $formatQualities
                 ->merge($offerQualities)
                 ->filter()

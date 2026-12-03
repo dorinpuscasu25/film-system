@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { LayersIcon, PencilIcon, PlusIcon, SendIcon, Trash2Icon, XIcon } from "lucide-react";
+import { FilmIcon, LayersIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { Modal } from "../components/shared/Modal";
 import { ContentMultiSelect } from "../components/shared/ContentMultiSelect";
 import { Button } from "../components/ui/button";
@@ -11,6 +11,7 @@ import type {
   AdCampaignOptionContent,
   PricePlan,
   PricePlanApplyResult,
+  PricePlanContent,
   PricePlanIndexResponse,
   PricePlanOfferType,
   PricePlanPayload,
@@ -33,14 +34,21 @@ interface ItemForm {
 
 interface PlanForm {
   name: string;
+  display_name: string;
+  color: string;
   description: string;
   currency: string;
   sort_order: string;
   items: ItemForm[];
 }
 
+/** Suggested plan colours; any hex works. */
+const PLAN_COLORS = ["#E50914", "#FFB800", "#00C853", "#2979FF", "#AA00FF", "#FF6D00", "#00B8D4", "#9E9E9E"];
+
 const EMPTY_FORM: PlanForm = {
   name: "",
+  display_name: "",
+  color: "#FFB800",
   description: "",
   currency: "MDL",
   sort_order: "0",
@@ -95,6 +103,8 @@ export function PricePlans() {
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [applyResults, setApplyResults] = useState<PricePlanApplyResult[] | null>(null);
+  const [linkedContents, setLinkedContents] = useState<PricePlanContent[] | null>(null);
+  const [detachingId, setDetachingId] = useState<number | null>(null);
 
   const qualities = options?.qualities ?? DEFAULT_QUALITIES;
 
@@ -128,6 +138,8 @@ export function PricePlans() {
     setEditing(plan);
     setForm({
       name: plan.name,
+      display_name: plan.display_name ?? plan.name,
+      color: plan.color ?? "",
       description: plan.description ?? "",
       currency: plan.currency,
       sort_order: String(plan.sort_order ?? 0),
@@ -178,7 +190,17 @@ export function PricePlans() {
 
   function buildPayload(): PricePlanPayload | null {
     if (!form.name.trim()) {
-      setFormError("Dă un nume planului.");
+      setFormError("Dă un nume intern planului.");
+      return null;
+    }
+
+    if (!form.display_name.trim()) {
+      setFormError("Setează numele afișat pe site.");
+      return null;
+    }
+
+    if (form.color && !/^#[0-9A-Fa-f]{6}$/.test(form.color)) {
+      setFormError("Culoarea trebuie să fie în format #RRGGBB.");
       return null;
     }
 
@@ -209,6 +231,8 @@ export function PricePlans() {
 
     return {
       name: form.name.trim(),
+      display_name: form.display_name.trim(),
+      color: form.color || null,
       description: form.description.trim() || null,
       currency: (form.currency || "MDL").toUpperCase(),
       sort_order: Number(form.sort_order || 0),
@@ -238,8 +262,8 @@ export function PricePlans() {
         return;
       }
 
-      // First save of an edited plan with linked offers: show what will change, ask to confirm.
-      if (preview === null && editing.offers_count > 0) {
+      // First save of a plan linked to films: show what will change, ask to confirm.
+      if (preview === null && editing.contents_count > 0) {
         const nextPreview = await adminApi.previewPricePlan(editing.id, payload);
         if (nextPreview.updated.length > 0 || nextPreview.detached.length > 0) {
           setPreview(nextPreview);
@@ -248,12 +272,10 @@ export function PricePlans() {
       }
 
       const response = await adminApi.updatePricePlan(editing.id, payload);
-      const { updated_offers, detached_offers, affected_contents } = response.result;
+      const { affected_contents } = response.result;
       setNotice(
-        updated_offers + detached_offers > 0
-          ? `Planul „${payload.name}” a fost salvat: ${updated_offers} oferte actualizate în ${affected_contents} filme${
-              detached_offers > 0 ? `, ${detached_offers} dezlegate` : ""
-            }.`
+        affected_contents > 0
+          ? `Planul „${payload.name}” a fost salvat. Prețul s-a schimbat la ${affected_contents} ${affected_contents === 1 ? "film" : "filme"}.`
           : `Planul „${payload.name}” a fost salvat.`,
       );
       setEditorOpen(false);
@@ -268,8 +290,8 @@ export function PricePlans() {
 
   async function remove(plan: PricePlan) {
     const message =
-      plan.offers_count > 0
-        ? `Ștergi planul „${plan.name}”? Cele ${plan.offers_count} oferte legate (${plan.contents_count} filme) rămân cu prețul actual, dar nu se mai actualizează din plan.`
+      plan.contents_count > 0
+        ? `Ștergi planul „${plan.name}”? E legat de ${plan.contents_count} filme: ofertele lui se opresc, iar filmele fără alt plan revin la ofertele lor manuale.`
         : `Ștergi planul „${plan.name}”?`;
     if (!confirm(message)) {
       return;
@@ -289,6 +311,8 @@ export function PricePlans() {
     setSelectedContentIds([]);
     setApplyResults(null);
     setApplyError(null);
+    setLinkedContents(null);
+    void loadLinkedContents(plan.id);
 
     if (contents.length === 0) {
       try {
@@ -302,6 +326,34 @@ export function PricePlans() {
     }
   }
 
+  async function loadLinkedContents(planId: number) {
+    try {
+      const response = await adminApi.getPricePlanContents(planId);
+      setLinkedContents(response.items);
+    } catch {
+      setLinkedContents([]);
+      setApplyError("Nu am putut încărca filmele legate de plan.");
+    }
+  }
+
+  async function detachContent(content: PricePlanContent) {
+    if (!applyPlan) {
+      return;
+    }
+
+    setDetachingId(content.id);
+    setApplyError(null);
+    try {
+      await adminApi.detachPricePlan(applyPlan.id, [content.id]);
+      setLinkedContents((current) => (current ?? []).filter((item) => item.id !== content.id));
+      await load();
+    } catch (error) {
+      setApplyError(firstError(error, "Nu am putut scoate filmul din plan."));
+    } finally {
+      setDetachingId(null);
+    }
+  }
+
   async function submitApply() {
     if (!applyPlan || selectedContentIds.length === 0) {
       return;
@@ -312,6 +364,8 @@ export function PricePlans() {
     try {
       const response = await adminApi.applyPricePlan(applyPlan.id, selectedContentIds);
       setApplyResults(response.results);
+      setSelectedContentIds([]);
+      void loadLinkedContents(applyPlan.id);
       await load();
     } catch (error) {
       setApplyError(firstError(error, "Nu am putut aplica planul."));
@@ -319,6 +373,11 @@ export function PricePlans() {
       setApplying(false);
     }
   }
+
+  const unlinkedContents = useMemo(() => {
+    const linkedIds = new Set((linkedContents ?? []).map((content) => content.id));
+    return contents.filter((content) => !linkedIds.has(content.id));
+  }, [contents, linkedContents]);
 
   const previewContentsCount = useMemo(
     () => new Set([...(preview?.updated ?? []), ...(preview?.detached ?? [])].map((offer) => offer.content_id)).size,
@@ -379,18 +438,21 @@ export function PricePlans() {
             <Card key={plan.id}>
               <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
                 <div className="min-w-0 space-y-1">
-                  <CardTitle className="truncate">{plan.name}</CardTitle>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <CardTitle className="break-words">{plan.name}</CardTitle>
+                    <PlanPill name={plan.display_name} color={plan.color} />
+                  </div>
                   <CardDescription>
-                    {plan.offers_count > 0
-                      ? `${plan.contents_count} ${plan.contents_count === 1 ? "film" : "filme"} · ${plan.offers_count} oferte legate`
-                      : "Nefolosit încă"}
+                    {plan.contents_count > 0
+                      ? `${plan.contents_count} ${plan.contents_count === 1 ? "film legat" : "filme legate"}`
+                      : "Nelegat de niciun film"}
                   </CardDescription>
                 </div>
                 {canEdit ? (
                   <div className="flex shrink-0 gap-2">
                     <Button variant="outline" size="sm" onClick={() => void startApply(plan)}>
-                      <SendIcon className="h-4 w-4" />
-                      Aplică pe filme
+                      <FilmIcon className="h-4 w-4" />
+                      Filme ({plan.contents_count})
                     </Button>
                     <Button variant="outline" size="icon" onClick={() => startEdit(plan)} title="Editează">
                       <PencilIcon className="h-4 w-4" />
@@ -442,8 +504,8 @@ export function PricePlans() {
         {preview ? (
           <div className="space-y-4">
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
-              Salvarea modifică <strong>{preview.updated.length}</strong> oferte din{" "}
-              <strong>{previewContentsCount}</strong> filme. Prețul nou se vede imediat pe web, iOS și TV. Cumpărările
+              Prețul se schimbă la <strong>{previewContentsCount}</strong> din cele{" "}
+              <strong>{preview.contents_count}</strong> filme legate. Se vede imediat pe web, iOS și TV. Cumpărările
               deja făcute nu se schimbă.
             </div>
             {preview.updated.length > 0 ? (
@@ -466,7 +528,7 @@ export function PricePlans() {
               </ChangeList>
             ) : null}
             {preview.detached.length > 0 ? (
-              <ChangeList title="Se dezleagă de plan (rămân cu prețul actual)">
+              <ChangeList title="Nu se mai vinde (rândul a fost scos din plan)">
                 {preview.detached.map((offer) => (
                   <ChangeRow
                     key={offer.offer_id}
@@ -478,17 +540,28 @@ export function PricePlans() {
               </ChangeList>
             ) : null}
             {preview.unchanged_count > 0 ? (
-              <p className="text-xs text-muted-foreground">{preview.unchanged_count} oferte legate rămân la fel.</p>
+              <p className="text-xs text-muted-foreground">{preview.unchanged_count} prețuri rămân la fel.</p>
             ) : null}
           </div>
         ) : (
           <div className="space-y-5">
             <div className="grid gap-4 md:grid-cols-[1fr_120px]">
-              <Field label="Nume">
+              <Field label="Nume intern (doar în admin)">
                 <Input
                   value={form.name}
-                  placeholder="ex. Standard, Premieră, Clasic"
-                  onChange={(event) => setForm({ ...form, name: event.target.value })}
+                  placeholder="ex. Plus Moldova"
+                  onChange={(event) => {
+                    const name = event.target.value;
+                    // On a new plan the display name follows the internal one until it is edited by hand.
+                    setForm((current) => ({
+                      ...current,
+                      name,
+                      display_name:
+                        !editing && (current.display_name === "" || current.display_name === current.name)
+                          ? name
+                          : current.display_name,
+                    }));
+                  }}
                 />
               </Field>
               <Field label="Monedă">
@@ -500,6 +573,48 @@ export function PricePlans() {
                     setForm({ ...form, currency: event.target.value.toUpperCase() });
                   }}
                 />
+              </Field>
+              <Field label="Nume afișat pe site">
+                <Input
+                  value={form.display_name}
+                  placeholder="ex. Plus"
+                  maxLength={60}
+                  onChange={(event) => setForm({ ...form, display_name: event.target.value })}
+                />
+              </Field>
+              <Field label="Previzualizare">
+                <div className="flex h-10 items-center">
+                  <PlanPill name={form.display_name || "Plan"} color={form.color || null} />
+                </div>
+              </Field>
+              <Field label="Culoare pe site" span={2}>
+                <div className="flex flex-wrap items-center gap-2">
+                  {PLAN_COLORS.map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      title={color}
+                      aria-label={`Culoare ${color}`}
+                      onClick={() => setForm({ ...form, color })}
+                      className={`h-8 w-8 rounded-full border-2 ${form.color.toUpperCase() === color ? "border-foreground" : "border-transparent"}`}
+                      style={{ backgroundColor: color }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="Altă culoare"
+                    value={/^#[0-9A-Fa-f]{6}$/.test(form.color) ? form.color : "#000000"}
+                    onChange={(event) => setForm({ ...form, color: event.target.value.toUpperCase() })}
+                    className="h-8 w-10 cursor-pointer rounded border bg-transparent"
+                  />
+                  <Input
+                    value={form.color}
+                    placeholder="#RRGGBB"
+                    maxLength={7}
+                    className="w-28"
+                    onChange={(event) => setForm({ ...form, color: event.target.value.toUpperCase() })}
+                  />
+                </div>
               </Field>
               <Field label="Descriere (opțional)" span={2}>
                 <Input
@@ -585,10 +700,10 @@ export function PricePlans() {
               </Button>
             </div>
 
-            {editing && editing.offers_count > 0 ? (
+            {editing && editing.contents_count > 0 ? (
               <p className="text-xs text-muted-foreground">
-                Planul e folosit de {editing.contents_count} filme. Înainte de salvare îți arăt ce oferte se schimbă.
-                Dacă elimini un rând, ofertele lui se dezleagă și își păstrează prețul.
+                Planul e legat de {editing.contents_count} filme. Înainte de salvare îți arăt la ce filme se schimbă
+                prețul.
               </p>
             ) : null}
 
@@ -609,20 +724,25 @@ export function PricePlans() {
       <Modal
         isOpen={applyPlan !== null}
         onClose={() => setApplyPlan(null)}
-        title={applyPlan ? `Aplică „${applyPlan.name}” pe filme` : ""}
+        title={applyPlan ? `Filmele planului „${applyPlan.name}”` : ""}
         size="lg"
         footer={
           applyResults ? (
-            <Button onClick={() => setApplyPlan(null)}>Gata</Button>
+            <>
+              <Button variant="outline" onClick={() => setApplyResults(null)}>
+                Adaugă alte filme
+              </Button>
+              <Button onClick={() => setApplyPlan(null)}>Gata</Button>
+            </>
           ) : (
             <>
               <Button variant="outline" onClick={() => setApplyPlan(null)}>
-                Anulează
+                Închide
               </Button>
               <Button onClick={() => void submitApply()} disabled={applying || selectedContentIds.length === 0}>
                 {applying
                   ? "Se aplică…"
-                  : `Aplică pe ${selectedContentIds.length} ${selectedContentIds.length === 1 ? "film" : "filme"}`}
+                  : `Leagă ${selectedContentIds.length} ${selectedContentIds.length === 1 ? "film" : "filme"}`}
               </Button>
             </>
           )
@@ -634,29 +754,63 @@ export function PricePlans() {
               <ChangeRow
                 key={result.content_id}
                 title={result.content_title}
-                detail={
-                  result.skipped_qualities.length > 0
-                    ? `Sărite (nu există video în calitatea asta): ${result.skipped_qualities.join(", ")}`
-                    : "Toate prețurile din plan au fost aplicate"
-                }
-                value={`${result.linked} actualizate · ${result.created} create`}
+                detail={applyResultDetail(result)}
+                value={result.created + result.linked + result.updated > 0 || result.skipped_qualities.length === 0 ? "Legat" : "Legat, fără video"}
               />
             ))}
           </ChangeList>
         ) : (
           <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              Pentru fiecare film, ofertele existente de același tip și aceeași calitate primesc prețul planului și
-              rămân legate de el. Ofertele lipsă se creează doar pentru calitățile în care filmul are video încărcat.
-            </p>
+            <div className="space-y-2">
+              <div className="text-sm font-medium">Legate acum</div>
+              {linkedContents === null ? (
+                <div className="rounded-lg border px-3 py-4 text-center text-sm text-muted-foreground">Se încarcă…</div>
+              ) : linkedContents.length === 0 ? (
+                <div className="rounded-lg border px-3 py-4 text-center text-sm text-muted-foreground">
+                  Niciun film legat încă.
+                </div>
+              ) : (
+                <div className="max-h-60 divide-y overflow-y-auto rounded-lg border">
+                  {linkedContents.map((content) => (
+                    <div key={content.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{content.title}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {content.live_offers > 0
+                            ? "Se vinde la prețurile planului"
+                            : "Nu se vinde — filmul nu are video în calitățile planului"}
+                        </div>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={detachingId === content.id}
+                        onClick={() => void detachContent(content)}
+                      >
+                        <XIcon className="h-4 w-4" />
+                        Scoate
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 border-t pt-4">
+              <div className="text-sm font-medium">Leagă filme noi</div>
+              <p className="text-sm text-muted-foreground">
+                Filmul se vinde la prețurile planului (doar în calitățile în care are video). Cât timp are plan, ofertele
+                lui manuale nu se afișează — nu se șterg și revin dacă scoți planul.
+              </p>
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 disabled={contents.length === 0}
-                onClick={() => setSelectedContentIds(contents.map((content) => content.id))}
+                onClick={() => setSelectedContentIds(unlinkedContents.map((content) => content.id))}
               >
-                Selectează toate filmele ({contents.length})
+                Selectează toate filmele nelegate ({unlinkedContents.length})
               </Button>
               {selectedContentIds.length > 0 ? (
                 <Button variant="ghost" size="sm" onClick={() => setSelectedContentIds([])}>
@@ -665,7 +819,7 @@ export function PricePlans() {
               ) : null}
             </div>
             <ContentMultiSelect
-              contents={contents}
+              contents={unlinkedContents}
               value={selectedContentIds}
               onChange={setSelectedContentIds}
               emptyLabel="Niciun film selectat."
@@ -680,6 +834,38 @@ export function PricePlans() {
       </Modal>
     </div>
   );
+}
+
+/** The plan as the website shows it: its public name on its colour. */
+function PlanPill({ name, color }: { name: string; color: string | null }) {
+  const background = color ?? "#9E9E9E";
+
+  return (
+    <span
+      className="inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide"
+      style={{ backgroundColor: background, color: readableTextColor(background) }}
+    >
+      {name}
+    </span>
+  );
+}
+
+/** Black or white text, whichever reads better on the plan colour. */
+function readableTextColor(hex: string) {
+  const value = hex.replace("#", "");
+  const [r, g, b] = [0, 2, 4].map((offset) => parseInt(value.slice(offset, offset + 2), 16));
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+  return luminance > 0.6 ? "#000000" : "#FFFFFF";
+}
+
+function applyResultDetail(result: PricePlanApplyResult) {
+  const notes = [
+    result.skipped_qualities.length > 0 ? `nu se vinde (fără video): ${result.skipped_qualities.join(", ")}` : null,
+    result.conflicts.length > 0 ? `deja în alt plan: ${result.conflicts.join(", ")}` : null,
+  ].filter(Boolean);
+
+  return notes.length > 0 ? notes.join(" · ") : "Se vinde la toate prețurile planului";
 }
 
 function ChangeList({ title, children }: { title: string; children: ReactNode }) {
