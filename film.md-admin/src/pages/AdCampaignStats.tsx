@@ -55,7 +55,7 @@ export function AdCampaignStats({ campaignId }: Props) {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold">{data.campaign.name}</h1>
           <div className="text-sm text-muted-foreground">{data.campaign.company_name}</div>
@@ -92,7 +92,7 @@ export function AdCampaignStats({ campaignId }: Props) {
       </div>
       {exportError && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{exportError}</div>}
 
-      <div className="grid grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <Stat label={t('ads.stats.impressions')} value={data.campaign.rollups.impressions} />
         <Stat label={t('ads.stats.completes')} value={data.campaign.rollups.completes} />
         <Stat label={t('ads.stats.clicks')} value={data.campaign.rollups.clicks} />
@@ -106,7 +106,7 @@ export function AdCampaignStats({ campaignId }: Props) {
         <div className="space-y-2">
           {data.events_chart.map((e) => (
             <div key={e.event} className="flex items-center gap-3 text-sm">
-              <span className="w-32 text-muted-foreground">{e.event}</span>
+              <span className="w-24 shrink-0 truncate text-muted-foreground sm:w-32">{e.event}</span>
               <div className="h-6 flex-1 overflow-hidden rounded bg-muted">
                 <div
                   className="h-full bg-primary"

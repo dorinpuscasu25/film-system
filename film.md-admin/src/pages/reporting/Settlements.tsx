@@ -91,7 +91,7 @@ export function Settlements({ canManage, onError }: { canManage: boolean; onErro
 
   return <div className="space-y-6">
     <Card>
-      <CardContent className="flex flex-col gap-4 p-5 lg:flex-row lg:items-end lg:justify-between">
+      <CardContent className="flex flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-end lg:justify-between">
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1.5 text-xs font-medium text-muted-foreground"><span>Luna raportului</span><Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
           <span className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium", closed ? "bg-slate-500/10 text-slate-700 dark:text-slate-300" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300")}>
@@ -99,10 +99,10 @@ export function Settlements({ canManage, onError }: { canManage: boolean; onErro
             {closed ? `Închisă${data?.period.closed_at ? ` la ${new Date(data.period.closed_at).toLocaleDateString("ro-MD")}` : ""}` : "Deschisă"}
           </span>
         </div>
-        <div className="grid grid-cols-3 gap-6 text-right">
-          <div><p className="text-xs text-muted-foreground">Disponibil pentru plată</p><p className="text-lg font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">{money(totals.available)}</p></div>
-          <div><p className="text-xs text-muted-foreground">Reportat</p><p className="text-lg font-semibold tabular-nums">{money(totals.carried)}</p></div>
-          <div><p className="text-xs text-muted-foreground">În curs de decontare</p><p className="text-lg font-semibold tabular-nums">{money(totals.pending)}</p></div>
+        <div className="grid gap-2 sm:grid-cols-3 sm:gap-6 sm:text-right">
+          <div className="flex items-baseline justify-between gap-3 sm:block"><p className="text-xs text-muted-foreground">Disponibil pentru plată</p><p className="text-lg font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">{money(totals.available)}</p></div>
+          <div className="flex items-baseline justify-between gap-3 sm:block"><p className="text-xs text-muted-foreground">Reportat</p><p className="text-lg font-semibold tabular-nums">{money(totals.carried)}</p></div>
+          <div className="flex items-baseline justify-between gap-3 sm:block"><p className="text-xs text-muted-foreground">În curs de decontare</p><p className="text-lg font-semibold tabular-nums">{money(totals.pending)}</p></div>
         </div>
         {canManage && !closed ? <Button onClick={() => void closeMonth()} disabled={busy || monthUnvalidated.length > 0} title={monthUnvalidated.length > 0 ? "Există vânzări nevalidate în lună" : undefined}>
           {busy ? <LoaderCircleIcon className="h-4 w-4 animate-spin" /> : <LockIcon className="h-4 w-4" />}Închide luna
@@ -123,7 +123,7 @@ export function Settlements({ canManage, onError }: { canManage: boolean; onErro
         <CardDescription>Disponibil = sold precedent + suma de achitat a lunii − plăți − sume în curs de decontare, dacă depășește pragul (sau contractul a încetat). Reportat = total acumulat − plățile executate pentru lună: până la plată, suma rămâne în sold.</CardDescription></CardHeader>
       <CardContent className="p-0">
         {loading ? <div className="flex h-32 items-center justify-center"><LoaderCircleIcon className="h-5 w-5 animate-spin text-muted-foreground" /></div> :
-        <div className="overflow-x-auto"><Table><TableHeader><TableRow>
+        <><StatementList statements={data?.statements ?? []} canManage={canManage} onPay={setPayoutFor} onToggleDocument={toggleDocument} onRemovePayout={removePayout} /><div className="hidden overflow-x-auto md:block"><Table><TableHeader><TableRow>
           <TableHead>Titular</TableHead><TableHead className="text-right">Sold precedent</TableHead><TableHead className="text-right">Net lună</TableHead>
           <TableHead className="text-right">Plăți în lună</TableHead><TableHead className="text-right">În curs</TableHead><TableHead className="text-right">Prag</TableHead>
           <TableHead className="text-right">Disponibil</TableHead><TableHead className="text-right">Rest de plată</TableHead><TableHead className="text-right">Reportat</TableHead><TableHead>Plată pentru lună</TableHead>
@@ -150,7 +150,7 @@ export function Settlements({ canManage, onError }: { canManage: boolean; onErro
             </TableCell>
           </TableRow>)}
           {data && data.statements.length === 0 ? <TableRow><TableCell colSpan={9} className="h-24 text-center text-muted-foreground">Niciun titular.</TableCell></TableRow> : null}
-        </TableBody></Table></div>}
+        </TableBody></Table></div></>}
       </CardContent>
     </Card>
 
@@ -164,6 +164,38 @@ export function Settlements({ canManage, onError }: { canManage: boolean; onErro
 
     <PayoutDialog statement={payoutFor} month={month} onClose={() => setPayoutFor(null)} onSaved={async () => { setPayoutFor(null); await load(); }} onError={onError} />
   </div>;
+}
+
+/** Phone layout of the settlement statement: one card per holder instead of a 10-column table. */
+function StatementList({ statements, canManage, onPay, onToggleDocument, onRemovePayout }: { statements: Statement[]; canManage: boolean; onPay: (statement: Statement) => void; onToggleDocument: (id: number, received: boolean) => Promise<void>; onRemovePayout: (id: number) => Promise<void> }) {
+  const row = (label: string, value: React.ReactNode, strong = false) => <div className="flex items-baseline justify-between gap-3 py-1"><dt className="text-xs text-muted-foreground">{label}</dt><dd className={cn("text-right text-sm tabular-nums", strong && "font-semibold text-emerald-700 dark:text-emerald-400")}>{value}</dd></div>;
+  return <ul className="divide-y border-t md:hidden">
+    {statements.map((s) => <li key={s.holder.id} className="px-4 py-4">
+      <p className="font-medium">{s.holder.name}</p><p className="font-mono text-[11px] text-muted-foreground">{s.holder.code}</p>
+      {s.unvalidated_sales > 0 ? <p className="text-[11px] text-amber-700">{s.unvalidated_sales} vânzări nevalidate — plata blocată</p> : s.contract_ended ? <p className="text-[11px] text-muted-foreground">contract încetat — se plătește tot</p> : s.below_minimum ? <p className="text-[11px] text-muted-foreground">sub prag — se reportează</p> : null}
+      <dl className="mt-2 divide-y divide-dashed">
+        {row("Disponibil", money(s.available), true)}
+        {row("Sold precedent", money(s.previous_balance))}
+        {row("Net lună", <>{money(s.current_net)}{s.current_adjustments ? <span className="block text-[11px] text-muted-foreground">din care regularizări {money(s.current_adjustments)}</span> : null}</>)}
+        {row("Plăți în lună", money(-s.paid_in_month))}
+        {row("În curs", money(s.pending_settlement))}
+        {row("Prag", money(s.min_payout))}
+        {row("Rest de plată", money(s.remaining_to_pay))}
+        {row("Reportat", <>{money(s.carried_over)}{s.remaining_to_pay > 0 ? <span className="block text-[11px] text-muted-foreground">după plată {money(s.carried_over_after_payment)}</span> : null}</>)}
+      </dl>
+      {s.payouts.length > 0 || (canManage && s.available > 0) ? <div className="mt-3 space-y-2 rounded-lg bg-muted/30 p-3 text-xs">
+        <p className="font-medium text-muted-foreground">Plată pentru lună</p>
+        {s.payouts.map((p) => <div key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="tabular-nums">{money(p.amount)} · {new Date(p.paid_at).toLocaleDateString("ro-MD")}</span>
+          {canManage ? <label className="flex items-center gap-1.5 py-1"><input type="checkbox" className="h-4 w-4" checked={p.fiscal_document_received} onChange={(e) => void onToggleDocument(p.id, e.target.checked)} />factură primită</label>
+            : <span>{p.fiscal_document_received ? "factură primită" : "factură în așteptare"}</span>}
+          {canManage ? <button type="button" className="ml-auto p-1 text-muted-foreground hover:text-rose-600" aria-label="Șterge plata" onClick={() => void onRemovePayout(p.id)}><Trash2Icon className="h-4 w-4" /></button> : null}
+        </div>)}
+        {canManage && s.available > 0 ? <Button size="sm" variant="outline" className="w-full" onClick={() => onPay(s)}><BanknoteIcon className="h-3.5 w-3.5" />Marchează plătit</Button> : null}
+      </div> : null}
+    </li>)}
+    {statements.length === 0 ? <li className="px-4 py-10 text-center text-sm text-muted-foreground">Niciun titular.</li> : null}
+  </ul>;
 }
 
 function PayoutDialog({ statement, month, onClose, onSaved, onError }: { statement: Statement | null; month: string; onClose: () => void; onSaved: () => Promise<void>; onError: (message: string | null) => void }) {
@@ -184,7 +216,7 @@ function PayoutDialog({ statement, month, onClose, onSaved, onError }: { stateme
   return <Modal isOpen={statement !== null} onClose={onClose} title={`Plată către ${statement?.holder.name ?? ""}`} footer={<><Button variant="outline" onClick={onClose} disabled={saving}>Anulează</Button><Button onClick={() => void save()} disabled={saving || !form.amount || !form.paid_at}>{saving ? <LoaderCircleIcon className="h-4 w-4 animate-spin" /> : <CheckCircle2Icon className="h-4 w-4" />}Salvează plata</Button></>}>
     <div className="space-y-4">
       <p className="text-xs leading-5 text-muted-foreground">Înregistrează transferul făcut deja din bancă. Suma scade din soldul titularului; disponibil pentru {monthLabel(month)}: {money(statement?.available ?? 0)}.</p>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
         <label className="space-y-1.5 text-xs font-medium text-muted-foreground"><span>Suma (MDL)</span><Input type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></label>
         <label className="space-y-1.5 text-xs font-medium text-muted-foreground"><span>Data plății</span><Input type="date" value={form.paid_at} onChange={(e) => setForm({ ...form, paid_at: e.target.value })} /></label>
       </div>

@@ -52,7 +52,7 @@ export function HelpHint({ children }: HelpHintProps) {
         <span
           id={id}
           role="tooltip"
-          className="absolute left-5 top-0 z-50 w-64 rounded-lg border border-border bg-popover p-3 text-xs font-normal leading-relaxed text-popover-foreground shadow-lg"
+          className="absolute left-5 top-0 z-50 w-[min(16rem,calc(100vw-4rem))] rounded-lg border border-border bg-popover p-3 text-xs font-normal leading-relaxed text-popover-foreground shadow-lg"
         >
           {children}
         </span>

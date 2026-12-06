@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import {
   BellIcon,
   LogOutIcon,
@@ -15,8 +16,24 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
 export function AdminLayout({ children }: { children: React.ReactNode }) {
-  const { breadcrumbs, currentUser, navigate, toggleSidebar, logout, sidebarCollapsed } = useAdmin();
+  const { breadcrumbs, currentUser, navigate, logout, sidebarCollapsed } = useAdmin();
   const [isClearingCache, setIsClearingCache] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const location = useLocation();
+
+  // A phone drawer left open would cover the page that was just opened.
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [mobileNavOpen]);
   const roleLabel = currentUser?.roles.map((role) => role.name).join(", ") || "Admin";
   const canClearCache =
     currentUser?.permission_codes.includes("settings.edit_home_curation") ?? false;
@@ -52,17 +69,24 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-shell">
-      <Sidebar />
+      <Sidebar mobileOpen={mobileNavOpen} onMobileClose={() => setMobileNavOpen(false)} />
 
-      <div className={`flex min-h-screen flex-col ${sidebarCollapsed ? "lg:pl-16" : "lg:pl-64"}`}>
+      <div className={`flex min-h-screen min-w-0 flex-col ${sidebarCollapsed ? "lg:pl-16" : "lg:pl-64"}`}>
         <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur">
-          <div className="flex h-14 items-center gap-3 px-4 lg:px-6">
-            <Button variant="ghost" size="icon" className="lg:hidden" onClick={toggleSidebar}>
-              <MenuIcon className="h-4 w-4" />
+          <div className="flex h-14 items-center gap-2 px-3 sm:gap-3 sm:px-4 lg:px-6">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-ml-1 shrink-0 lg:hidden"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Deschide meniul"
+              aria-expanded={mobileNavOpen}
+            >
+              <MenuIcon className="h-5 w-5" />
             </Button>
 
-            <div className="min-w-0">
-              <div className="text-sm font-medium">
+            <div className="min-w-0 flex-1 md:flex-none">
+              <div className="truncate text-sm font-medium">
                 {breadcrumbs[breadcrumbs.length - 1] ?? "Panou"}
               </div>
               <div className="hidden text-xs text-muted-foreground md:block">
@@ -70,7 +94,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
               <div className="relative hidden md:block">
                 <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -79,8 +103,17 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
                 />
               </div>
 
-              <Button variant="ghost" size="icon">
+              <Button variant="ghost" size="icon" className="hidden sm:inline-flex">
                 <BellIcon className="h-4 w-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="sm:hidden"
+                onClick={() => navigate("account", null, ["Setări cont"])}
+                aria-label="Setări cont"
+              >
+                <SettingsIcon className="h-4 w-4" />
               </Button>
               {canClearCache && (
                 <Button
@@ -116,16 +149,16 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
                 </div>
               </div>
 
-              <Button variant="outline" size="sm" onClick={() => void logout()}>
-                <LogOutIcon className="mr-2 h-4 w-4" />
-                Ieșire
+              <Button variant="outline" size="sm" onClick={() => void logout()} aria-label="Ieșire">
+                <LogOutIcon className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Ieșire</span>
               </Button>
             </div>
           </div>
         </header>
 
-        <main className="flex-1 bg-muted/30 px-4 py-6 lg:px-6">
-          <div className="w-full">{children}</div>
+        <main className="min-w-0 flex-1 bg-muted/30 px-3 py-4 sm:px-4 sm:py-6 lg:px-6">
+          <div className="w-full min-w-0">{children}</div>
         </main>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import React from "react";
 import {
   BarChart3Icon,
+  ChevronDownIcon,
   Clock3Icon,
   DollarSignIcon,
   EyeIcon,
@@ -150,7 +151,7 @@ export function Dashboard() {
         </div>
 
         {can("commerce.view_billing") ? (
-          <Button variant="outline" onClick={() => navigate("billing", null, ["Facturare"])}>
+          <Button variant="outline" className="w-full sm:w-auto" onClick={() => navigate("billing", null, ["Facturare"])}>
             <DollarSignIcon className="h-4 w-4" />
             Deschide finanțele
           </Button>
@@ -215,20 +216,29 @@ function AnalyticsFiltersCard({
   onReset: () => void;
   onQuickRange: (days: number) => void;
 }) {
+  // On a phone the seven filters would push every number below the fold: they fold away
+  // behind a toggle there, while the quick ranges stay one tap away.
+  const [expanded, setExpanded] = React.useState(false);
+  const activeCount = [filters.content_id, filters.genre_id, filters.country_code, filters.administrative_area].filter(Boolean).length;
+
   return (
     <Card>
-      <CardHeader className="pb-4">
+      <CardHeader className="p-4 pb-4 sm:p-6 sm:pb-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <CardTitle className="flex items-center gap-2 text-lg">
               <FilterIcon className="h-4 w-4" />
               Filtre analiză
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="hidden sm:block">
               Toți indicatorii și toate taburile folosesc simultan filtrele de mai jos.
             </CardDescription>
+            <CardDescription className="sm:hidden">
+              {filters.from ?? "…"} — {filters.to ?? "…"}
+              {activeCount > 0 ? ` · ${activeCount} ${activeCount === 1 ? "filtru activ" : "filtre active"}` : ""}
+            </CardDescription>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
             <Button size="sm" variant="outline" onClick={() => onQuickRange(7)}>
               7 zile
             </Button>
@@ -240,9 +250,20 @@ function AnalyticsFiltersCard({
             </Button>
           </div>
         </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="mt-2 w-full justify-between md:hidden"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Ascunde filtrele" : "Toate filtrele"}
+          <ChevronDownIcon className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`} />
+        </Button>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <CardContent className={`space-y-4 p-4 pt-0 sm:p-6 sm:pt-0 ${expanded ? "" : "hidden md:block"}`}>
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
           <FilterField label="De la">
             <Input
               type="date"
@@ -339,12 +360,18 @@ function AnalyticsFiltersCard({
           </FilterField>
         </div>
 
-        <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
+        <div className="grid grid-cols-2 gap-2 border-t pt-4 sm:flex sm:flex-wrap sm:justify-end">
           <Button variant="ghost" onClick={onReset}>
             <RotateCcwIcon className="h-4 w-4" />
             Resetează
           </Button>
-          <Button onClick={onApply} disabled={loading}>
+          <Button
+            onClick={() => {
+              onApply();
+              setExpanded(false);
+            }}
+            disabled={loading}
+          >
             <FilterIcon className="h-4 w-4" />
             {loading ? "Se aplică..." : "Aplică filtrele"}
           </Button>
@@ -356,8 +383,8 @@ function AnalyticsFiltersCard({
 
 function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="space-y-2 text-sm">
-      <span className="font-medium text-muted-foreground">{label}</span>
+    <label className="block min-w-0 space-y-2 text-sm">
+      <span className="block truncate font-medium text-muted-foreground">{label}</span>
       {children}
     </label>
   );
@@ -376,7 +403,7 @@ function OverviewTab({
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <MetricCard
           label="Venit din vânzări"
           value={formatCurrency(stats?.revenue_amount ?? 0, currency)}
@@ -485,7 +512,30 @@ function ContentPerformanceTab({
         </CardDescription>
       </CardHeader>
       <CardContent className="p-0">
-        <div className="overflow-x-auto">
+        <ul className="divide-y border-t md:hidden">
+          {(analytics?.content_performance ?? []).map((content) => (
+            <li key={content.content_id} className="px-4 py-3">
+              <p className="font-medium leading-snug">{content.title}</p>
+              <p className="text-xs text-muted-foreground">
+                {content.genres.join(", ") || "Fără gen"} · {content.type}
+              </p>
+              <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2 text-sm">
+                <MobileStat label="Venit" value={`+${formatCurrency(content.revenue_amount, currency)}`} className="font-semibold text-emerald-600" />
+                <MobileStat label="Vânzări" value={formatNumber(content.sales_count)} />
+                <MobileStat label="Vizionări" value={formatNumber(content.views_count)} className="font-medium text-sky-600" />
+                <MobileStat label="Spectatori" value={formatNumber(content.unique_viewers_count)} />
+                <MobileStat label="Timp vizionat" value={formatDuration(content.watch_time_seconds)} />
+                <MobileStat label="Sesiuni" value={formatNumber(content.sessions_count)} />
+              </dl>
+            </li>
+          ))}
+          {(analytics?.content_performance.length ?? 0) === 0 ? (
+            <li className="px-4 py-12 text-center text-sm text-muted-foreground">
+              {loading ? "Se încarcă performanța filmelor..." : "Nu există rezultate pentru filtrele curente."}
+            </li>
+          ) : null}
+        </ul>
+        <div className="hidden overflow-x-auto md:block">
           <Table>
             <TableHeader>
               <TableRow>
@@ -562,7 +612,7 @@ function AudienceTab({
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-3 sm:gap-4 md:grid-cols-3">
         <MetricCard
           label="Țări active"
           value={formatNumber(countries.length)}
@@ -594,7 +644,39 @@ function AudienceTab({
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <ul className="divide-y border-t md:hidden">
+            {countries.map((country) => {
+              const share = (country.views_count / totalViews) * 100;
+
+              return (
+                <li key={country.country_code} className="px-4 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-medium">
+                      <span className="mr-2 text-lg">{countryFlag(country.country_code)}</span>
+                      {country.country_code}
+                    </p>
+                    <p className="text-sm font-semibold text-emerald-600">
+                      +{formatCurrency(country.revenue_amount, currency)}
+                    </p>
+                  </div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
+                    <div className="h-full rounded-full bg-sky-500" style={{ width: `${Math.min(100, share)}%` }} />
+                  </div>
+                  <dl className="mt-2 grid grid-cols-3 gap-3 text-sm">
+                    <MobileStat label="Vizionări" value={`${formatNumber(country.views_count)} · ${share.toFixed(1)}%`} className="font-medium text-sky-600" />
+                    <MobileStat label="Timp vizionat" value={formatDuration(country.watch_time_seconds)} />
+                    <MobileStat label="Vânzări" value={formatNumber(country.sales_count)} />
+                  </dl>
+                </li>
+              );
+            })}
+            {countries.length === 0 ? (
+              <li className="px-4 py-12 text-center text-sm text-muted-foreground">
+                {loading ? "Se încarcă audiența..." : "Nu există date geografice pentru filtrele curente."}
+              </li>
+            ) : null}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -653,6 +735,15 @@ function AudienceTab({
   );
 }
 
+function MobileStat({ label, value, className = "" }: { label: string; value: string; className?: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="truncate text-[11px] text-muted-foreground">{label}</dt>
+      <dd className={`truncate tabular-nums ${className}`}>{value}</dd>
+    </div>
+  );
+}
+
 function MetricCard({
   label,
   value,
@@ -675,16 +766,16 @@ function MetricCard({
 
   return (
     <Card className={classes}>
-      <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-2">
-        <div>
-          <CardDescription>{label}</CardDescription>
-          <CardTitle className="mt-2 text-2xl">{value}</CardTitle>
+      <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 p-3 pb-1 sm:p-6 sm:pb-2">
+        <div className="min-w-0">
+          <CardDescription className="text-xs sm:text-sm">{label}</CardDescription>
+          <CardTitle className="mt-1 break-words text-lg tabular-nums sm:mt-2 sm:text-2xl">{value}</CardTitle>
         </div>
-        <div className="rounded-lg border border-current/20 bg-background/70 p-2">
+        <div className="hidden rounded-lg border border-current/20 bg-background/70 p-2 min-[420px]:block">
           <Icon className="h-5 w-5" />
         </div>
       </CardHeader>
-      <CardContent>
+      <CardContent className="p-3 pt-0 sm:p-6 sm:pt-0">
         <p className="text-xs text-muted-foreground">{detail}</p>
       </CardContent>
     </Card>
@@ -709,6 +800,16 @@ function PerformanceTimeline({
   };
   const maxValue = Math.max(1, ...points.map(valueFor));
   const minWidth = Math.max(600, points.length * 34);
+  // Phones have no hover: a tapped column is described above the chart instead, and the
+  // axis shows only the first, middle and last date so it stays legible at 375px.
+  const [selectedPeriod, setSelectedPeriod] = React.useState<string | null>(null);
+  const axisLabels = Array.from(new Set([0, Math.floor((points.length - 1) / 2), points.length - 1]))
+    .map((index) => points[index])
+    .filter(Boolean);
+  const selectedPoint = points.find((point) => point.period === selectedPeriod) ?? null;
+  const format = (value: number) =>
+    metric === "revenue" ? formatCurrency(value, currency) : formatNumber(value);
+  const total = points.reduce((sum, point) => sum + valueFor(point), 0);
 
   if (points.length === 0) {
     return <EmptyState label={loading ? "Se încarcă evoluția..." : "Nu există date pentru intervalul selectat."} />;
@@ -727,27 +828,40 @@ function PerformanceTimeline({
         onChange={(value) => setMetric(value as TimelineMetric)}
       />
 
-      <div className="overflow-x-auto pb-2">
+      <div className="flex items-baseline justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2 text-sm lg:hidden" aria-live="polite">
+        <span className="text-muted-foreground">{selectedPoint ? selectedPoint.label : "Total perioadă"}</span>
+        <span className="font-semibold tabular-nums">{format(selectedPoint ? valueFor(selectedPoint) : total)}</span>
+      </div>
+
+      <div className="overflow-hidden pb-2 lg:overflow-x-auto">
         <div
-          className="grid h-72 items-end gap-2"
-          style={{
-            minWidth,
-            gridTemplateColumns: `repeat(${points.length}, minmax(22px, 1fr))`,
-          }}
+          className="grid h-56 items-end gap-0.5 [grid-template-columns:repeat(var(--chart-points),minmax(0,1fr))] sm:h-72 sm:gap-1 lg:h-72 lg:min-w-[var(--chart-min-width)] lg:gap-2 lg:[grid-template-columns:repeat(var(--chart-points),minmax(22px,1fr))]"
+          style={
+            {
+              "--chart-points": points.length,
+              "--chart-min-width": `${minWidth}px`,
+            } as React.CSSProperties
+          }
         >
           {points.map((point) => {
             const value = valueFor(point);
             const height = Math.max(2, (value / maxValue) * 100);
-            const displayValue =
-              metric === "revenue" ? formatCurrency(value, currency) : formatNumber(value);
+            const isSelected = point.period === selectedPeriod;
 
             return (
-              <div key={point.period} className="group flex h-full min-w-0 flex-col justify-end gap-2">
-                <div className="invisible rounded-md border bg-popover px-2 py-1 text-center text-[11px] shadow-sm group-hover:visible">
-                  <p className="font-semibold">{displayValue}</p>
+              <button
+                type="button"
+                key={point.period}
+                className="group flex h-full min-w-0 cursor-default flex-col justify-end gap-2 lg:cursor-auto"
+                onClick={() => setSelectedPeriod(isSelected ? null : point.period)}
+                aria-label={`${point.label}: ${format(value)}`}
+                aria-pressed={isSelected}
+              >
+                <div className="invisible hidden rounded-md border bg-popover px-2 py-1 text-center text-[11px] shadow-sm group-hover:visible lg:block">
+                  <p className="font-semibold">{format(value)}</p>
                   <p className="text-muted-foreground">{point.label}</p>
                 </div>
-                <div className="flex flex-1 items-end">
+                <div className="flex w-full flex-1 items-end">
                   <div
                     className={`w-full rounded-t-sm ${
                       metric === "revenue"
@@ -757,14 +871,21 @@ function PerformanceTimeline({
                           : metric === "sales"
                             ? "bg-violet-500"
                             : "bg-amber-500"
-                    }`}
+                    } ${selectedPeriod && !isSelected ? "max-lg:opacity-40" : ""}`}
                     style={{ height: `${height}%` }}
                   />
                 </div>
-                <p className="truncate text-center text-[10px] text-muted-foreground">{point.label}</p>
-              </div>
+                <p className="hidden w-full truncate text-center text-[10px] text-muted-foreground lg:block">
+                  {point.label}
+                </p>
+              </button>
             );
           })}
+        </div>
+        <div className="mt-2 flex justify-between gap-2 text-[10px] text-muted-foreground lg:hidden" aria-hidden="true">
+          {axisLabels.map((point) => (
+            <span key={point.period}>{point.label}</span>
+          ))}
         </div>
       </div>
     </div>

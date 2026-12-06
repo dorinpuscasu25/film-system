@@ -122,7 +122,7 @@ export function ImageUploadField({
           </button>
           <div
             role="tooltip"
-            className="pointer-events-none absolute left-1/2 top-full z-30 mt-2 w-72 -translate-x-1/2 rounded-md border bg-popover p-3 text-sm text-popover-foreground opacity-0 shadow-lg transition group-hover:opacity-100 group-focus-within:opacity-100"
+            className="pointer-events-none absolute left-1/2 top-full z-30 mt-2 w-[min(18rem,calc(100vw-2rem))] -translate-x-1/2 rounded-md border bg-popover p-3 text-sm text-popover-foreground opacity-0 shadow-lg transition group-hover:opacity-100 group-focus-within:opacity-100 max-lg:hidden max-lg:group-hover:block max-lg:group-focus-within:block"
           >
             <div className="font-medium">Recomandări imagine</div>
             <div className="mt-2 space-y-1 text-muted-foreground">

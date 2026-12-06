@@ -35,7 +35,7 @@ export function Modal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
 
       <div
@@ -45,11 +45,11 @@ export function Modal({
         className={cn(
           "relative z-10 flex w-full flex-col overflow-hidden rounded-xl border bg-background",
           sizeClasses[size],
-          size === "full" ? "h-[95vh]" : "max-h-[90vh]",
+          size === "full" ? "h-[calc(100dvh-1rem)] sm:h-[95vh]" : "max-h-[calc(100dvh-1rem)] sm:max-h-[90vh]",
         )}
       >
-        <div className="flex items-center justify-between border-b px-6 py-4">
-          <div>
+        <div className="flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-6 sm:py-4">
+          <div className="min-w-0">
             <h3 id={titleId} className="text-lg font-semibold">{title}</h3>
           </div>
 
@@ -58,9 +58,9 @@ export function Modal({
           </Button>
         </div>
 
-        <div className="admin-scrollbar flex-1 overflow-y-auto px-6 py-5">{children}</div>
+        <div className="admin-scrollbar flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">{children}</div>
 
-        {footer ? <div className="flex flex-wrap justify-end gap-3 border-t px-6 py-4">{footer}</div> : null}
+        {footer ? <div className="flex flex-wrap justify-end gap-2 border-t px-4 py-3 sm:gap-3 sm:px-6 sm:py-4">{footer}</div> : null}
       </div>
     </div>
   );

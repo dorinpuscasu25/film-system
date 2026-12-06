@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { useEffect, useState } from "react";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -19,6 +20,7 @@ import {
   UserCircleIcon,
   UsersIcon,
   Video as VideoIcon,
+  XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../lib/utils";
@@ -34,10 +36,37 @@ type MenuItem = {
   show: boolean;
 };
 
-export function Sidebar() {
-  const { currentPage, navigate, sidebarCollapsed, toggleSidebar, can } =
+const DESKTOP_QUERY = "(min-width: 1024px)";
+
+function useIsDesktop() {
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window === "undefined" ? true : window.matchMedia(DESKTOP_QUERY).matches,
+  );
+
+  useEffect(() => {
+    const query = window.matchMedia(DESKTOP_QUERY);
+    const update = () => setIsDesktop(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  return isDesktop;
+}
+
+interface SidebarProps {
+  /** Below the lg breakpoint the sidebar is a drawer, shown only while this is true. */
+  mobileOpen: boolean;
+  onMobileClose: () => void;
+}
+
+export function Sidebar({ mobileOpen, onMobileClose }: SidebarProps) {
+  const { currentPage, navigate, sidebarCollapsed: collapsedSetting, toggleSidebar, can } =
     useAdmin();
   const { t } = useTranslation();
+  const isDesktop = useIsDesktop();
+  // The icon-only rail is a desktop feature; the phone drawer always shows labels.
+  const sidebarCollapsed = isDesktop && collapsedSetting;
 
   const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
     {
@@ -174,12 +203,20 @@ export function Sidebar() {
   ];
 
   return (
+    <>
+    {mobileOpen && !isDesktop ? (
+      <div
+        className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+        aria-hidden="true"
+        onClick={onMobileClose}
+      />
+    ) : null}
     <aside
+      aria-label="Navigare principală"
       className={cn(
-        "fixed inset-y-0 left-0 z-40 flex flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 lg:translate-x-0",
-        sidebarCollapsed
-          ? "-translate-x-full lg:w-16 lg:translate-x-0"
-          : "w-64 translate-x-0",
+        "fixed inset-y-0 left-0 z-50 flex w-[min(18rem,85vw)] flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 lg:z-40 lg:translate-x-0",
+        mobileOpen ? "translate-x-0" : "-translate-x-full",
+        sidebarCollapsed ? "lg:w-16" : "lg:w-64",
       )}
     >
       <div className="border-b border-sidebar-border px-4 py-4">
@@ -193,12 +230,23 @@ export function Sidebar() {
             <PlayCircleIcon className="h-4 w-4" />
           </div>
           {!sidebarCollapsed ? (
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="text-sm font-semibold">filmoteca.md</div>
               {/*<div className="text-xs text-white/60">
                 Workspace administrare
               </div>*/}
             </div>
+          ) : null}
+          {!isDesktop ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="ml-auto text-white/70 hover:bg-sidebar-accent hover:text-white"
+              onClick={onMobileClose}
+              aria-label="Închide meniul"
+            >
+              <XIcon className="h-5 w-5" />
+            </Button>
           ) : null}
         </div>
       </div>
@@ -235,9 +283,12 @@ export function Sidebar() {
                 return (
                   <button
                     key={item.id}
-                    onClick={() => navigate(item.id, null, [item.label])}
+                    onClick={() => {
+                      navigate(item.id, null, [item.label]);
+                      onMobileClose();
+                    }}
                     className={cn(
-                      "flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
+                      "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors lg:py-2",
                       isActive
                         ? "bg-sidebar-accent text-sidebar-accent-foreground"
                         : "text-white/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
@@ -266,7 +317,7 @@ export function Sidebar() {
         ) : null}
         <Button
           variant="ghost"
-          className="w-full justify-start border border-sidebar-border text-white/70 hover:bg-sidebar-accent hover:text-white"
+          className="hidden w-full justify-start border border-sidebar-border text-white/70 hover:bg-sidebar-accent hover:text-white lg:inline-flex"
           onClick={toggleSidebar}
         >
           {sidebarCollapsed ? (
@@ -278,5 +329,6 @@ export function Sidebar() {
         </Button>
       </div>
     </aside>
+    </>
   );
 }

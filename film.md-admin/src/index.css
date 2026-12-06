@@ -78,7 +78,7 @@
   }
 
   .page-title {
-    @apply text-3xl font-semibold tracking-tight text-foreground;
+    @apply text-2xl font-semibold tracking-tight text-foreground sm:text-3xl;
   }
 
   .page-description {
@@ -95,6 +95,15 @@
 
   .table-toolbar {
     @apply flex flex-col gap-3 border-b px-4 py-4 sm:flex-row sm:items-center sm:justify-between;
+  }
+
+  /* Phones and tablets: a grid item may never be wider than its column. Without this a
+     wide table or a long word inside a one-column grid stretches the page sideways.
+     Desktop (lg and up) keeps the browser default so its layouts stay as they are. */
+  @media (max-width: 1023.98px) {
+    main .grid > * {
+      min-width: 0;
+    }
   }
 
   .admin-scrollbar::-webkit-scrollbar {
