@@ -5,6 +5,8 @@ import { ContentMultiSelect } from "../components/shared/ContentMultiSelect";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { Input } from "../components/ui/input";
+import { RentalDurationInput } from "../components/shared/RentalDurationInput";
+import { rentalDurationLabel, rentalFormValue, rentalMax, rentalPayload, type RentalUnit } from "../lib/rentalDuration";
 import { useAdmin } from "../hooks/useAdmin";
 import { adminApi, type ApiRequestError } from "../lib/api";
 import type {
@@ -29,7 +31,9 @@ interface ItemForm {
   offer_type: PricePlanOfferType;
   quality: string;
   price_amount: string;
-  rental_days: string;
+  /** How long a rental lasts, in `rental_unit`. */
+  rental_value: string;
+  rental_unit: RentalUnit;
 }
 
 interface PlanForm {
@@ -52,7 +56,7 @@ const EMPTY_FORM: PlanForm = {
   description: "",
   currency: "MDL",
   sort_order: "0",
-  items: [{ offer_type: "rental", quality: "HD", price_amount: "", rental_days: "2" }],
+  items: [{ offer_type: "rental", quality: "HD", price_amount: "", rental_value: "2", rental_unit: "days" }],
 };
 
 const selectClassName =
@@ -62,9 +66,9 @@ function formatMoney(amount: number, currency: string) {
   return `${Number(amount).toLocaleString("ro-RO", { maximumFractionDigits: 2 })} ${currency}`;
 }
 
-function accessLabel(offerType: string, rentalDays: number | null | undefined) {
+function accessLabel(offerType: string, rentalDays: number | null | undefined, rentalHours?: number | null) {
   if (offerType === "rental") {
-    return `Închiriere ${rentalDays ?? "?"} ${rentalDays === 1 ? "zi" : "zile"}`;
+    return `Închiriere ${rentalDurationLabel(rentalDays, rentalHours)}`;
   }
 
   return OFFER_TYPE_LABELS[offerType as PricePlanOfferType] ?? offerType;
@@ -147,7 +151,10 @@ export function PricePlans() {
         offer_type: item.offer_type,
         quality: item.quality,
         price_amount: String(item.price_amount),
-        rental_days: item.rental_days ? String(item.rental_days) : "",
+        ...(() => {
+          const { unit, value } = rentalFormValue(item.rental_days, item.rental_hours);
+          return { rental_value: value, rental_unit: unit };
+        })(),
       })),
     });
     setFormError(null);
@@ -177,7 +184,7 @@ export function PricePlans() {
         ...current,
         items: [
           ...current.items,
-          { ...next, price_amount: "", rental_days: next.offer_type === "rental" ? "2" : "" },
+          { ...next, price_amount: "", rental_value: next.offer_type === "rental" ? "2" : "", rental_unit: "days" as RentalUnit },
         ],
       };
     });
@@ -223,8 +230,15 @@ export function PricePlans() {
         return null;
       }
 
-      if (item.offer_type === "rental" && !(Number(item.rental_days) > 0)) {
-        setFormError(`Setează numărul de zile pentru închirierea ${item.quality}.`);
+      if (item.offer_type === "rental" && !(Number(item.rental_value) > 0)) {
+        setFormError(`Setează durata pentru închirierea ${item.quality}.`);
+        return null;
+      }
+
+      if (item.offer_type === "rental" && Number(item.rental_value) > rentalMax(item.rental_unit)) {
+        setFormError(
+          `Închirierea ${item.quality} poate dura cel mult ${rentalMax(item.rental_unit)} ${item.rental_unit === "hours" ? "ore" : "zile"}.`,
+        );
         return null;
       }
     }
@@ -240,7 +254,9 @@ export function PricePlans() {
         offer_type: item.offer_type,
         quality: item.quality,
         price_amount: Number(item.price_amount),
-        rental_days: item.offer_type === "rental" ? Number(item.rental_days) : null,
+        ...(item.offer_type === "rental"
+          ? rentalPayload(item.rental_unit, item.rental_value)
+          : { rental_days: null, rental_hours: null }),
       })),
     };
   }
@@ -473,7 +489,7 @@ export function PricePlans() {
                     >
                       <span>
                         <span className="font-medium">{item.quality}</span>
-                        <span className="text-muted-foreground"> · {accessLabel(item.offer_type, item.rental_days)}</span>
+                        <span className="text-muted-foreground"> · {accessLabel(item.offer_type, item.rental_days, item.rental_hours)}</span>
                       </span>
                       <span className="font-medium tabular-nums">{formatMoney(item.price_amount, plan.currency)}</span>
                     </div>
@@ -514,7 +530,11 @@ export function PricePlans() {
                   <ChangeRow
                     key={offer.offer_id}
                     title={offer.content_title ?? `Film #${offer.content_id}`}
-                    detail={`${offer.quality} · ${accessLabel(offer.offer_type, offer.new_rental_days ?? offer.rental_days)}`}
+                    detail={`${offer.quality} · ${accessLabel(
+                      offer.offer_type,
+                      offer.new_rental_days !== undefined ? offer.new_rental_days : offer.rental_days,
+                      offer.new_rental_hours !== undefined ? offer.new_rental_hours : offer.rental_hours,
+                    )}`}
                     value={
                       <>
                         <span className="text-muted-foreground line-through">
@@ -533,7 +553,7 @@ export function PricePlans() {
                   <ChangeRow
                     key={offer.offer_id}
                     title={offer.content_title ?? `Film #${offer.content_id}`}
-                    detail={`${offer.quality} · ${accessLabel(offer.offer_type, offer.rental_days)}`}
+                    detail={`${offer.quality} · ${accessLabel(offer.offer_type, offer.rental_days, offer.rental_hours)}`}
                     value={formatMoney(offer.price_amount, offer.currency)}
                   />
                 ))}
@@ -631,7 +651,7 @@ export function PricePlans() {
                 {form.items.map((item, index) => (
                   <div
                     key={index}
-                    className="grid grid-cols-2 items-end gap-2 rounded-lg border bg-muted/30 p-3 md:grid-cols-[1.3fr_1fr_1fr_0.8fr_auto]"
+                    className="grid grid-cols-2 items-end gap-2 rounded-lg border bg-muted/30 p-3 md:grid-cols-[1.2fr_1fr_0.9fr_1.2fr_auto]"
                   >
                     <Field label="Tip">
                       <select
@@ -641,7 +661,7 @@ export function PricePlans() {
                           const offerType = event.target.value as PricePlanOfferType;
                           updateItem(index, {
                             offer_type: offerType,
-                            rental_days: offerType === "rental" ? item.rental_days || "2" : "",
+                            rental_value: offerType === "rental" ? item.rental_value || "2" : "",
                           });
                         }}
                       >
@@ -671,15 +691,12 @@ export function PricePlans() {
                         onChange={(event) => updateItem(index, { price_amount: event.target.value })}
                       />
                     </Field>
-                    <Field label="Zile">
-                      <Input
-                        type="number"
-                        min={1}
-                        max={365}
+                    <Field label="Durată">
+                      <RentalDurationInput
                         disabled={item.offer_type !== "rental"}
-                        value={item.offer_type === "rental" ? item.rental_days : ""}
-                        placeholder={item.offer_type === "rental" ? "" : "—"}
-                        onChange={(event) => updateItem(index, { rental_days: event.target.value })}
+                        value={item.rental_value}
+                        unit={item.rental_unit}
+                        onChange={({ value, unit }) => updateItem(index, { rental_value: value, rental_unit: unit })}
                       />
                     </Field>
                     <Button

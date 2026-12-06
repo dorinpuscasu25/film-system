@@ -1390,6 +1390,7 @@ export interface AdminOffer {
   price_amount: number;
   playback_url: string | null;
   rental_days: number | null;
+  rental_hours?: number | null;
   access_label: string;
   is_active: boolean;
   is_currently_available: boolean;
@@ -1447,6 +1448,7 @@ export interface OfferPayload {
   price_amount: number;
   playback_url?: string | null;
   rental_days?: number | null;
+  rental_hours?: number | null;
   is_active: boolean;
   starts_at?: string | null;
   ends_at?: string | null;
@@ -1628,6 +1630,8 @@ export interface PricePlanItem {
   quality: string;
   price_amount: number;
   rental_days: number | null;
+  /** Set instead of rental_days for a rental sold by the hour. */
+  rental_hours?: number | null;
 }
 
 export interface PricePlan {
@@ -1674,9 +1678,11 @@ export interface PricePlanOfferChange {
   quality: string;
   price_amount: number;
   rental_days: number | null;
+  rental_hours?: number | null;
   currency: string;
   new_price_amount?: number;
   new_rental_days?: number | null;
+  new_rental_hours?: number | null;
   new_currency?: string;
 }
 

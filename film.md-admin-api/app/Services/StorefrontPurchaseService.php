@@ -169,14 +169,11 @@ class StorefrontPurchaseService
             return null;
         }
 
-        if ($offer->offer_type === Offer::TYPE_FREE && empty($offer->rental_days)) {
-            return null;
-        }
+        // A rental runs for its hours, or for its days counted in hours; free offers without a length never end.
+        $hours = max((int) ($offer->accessHours() ?? 0), 0);
 
-        $rentalDays = max((int) ($offer->rental_days ?? 0), 0);
-
-        return $rentalDays > 0
-            ? $now->copy()->addDays($rentalDays)
+        return $hours > 0
+            ? $now->copy()->addHours($hours)
             : null;
     }
 }

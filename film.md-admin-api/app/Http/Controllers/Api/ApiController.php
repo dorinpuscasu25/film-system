@@ -1076,11 +1076,12 @@ class ApiController extends Controller
             'price_amount' => (float) $offer->price_amount,
             'playback_url' => $offer->playback_url,
             'rental_days' => $offer->rental_days,
+            'rental_hours' => $offer->rental_hours,
             'access_label' => $offer->offer_type === Offer::TYPE_FREE
                 ? 'Free'
                 : ($offer->offer_type === Offer::TYPE_LIFETIME
                     ? 'Forever'
-                    : "{$offer->rental_days} days"),
+                    : $offer->rentalDurationLabel()),
             'is_active' => $offer->is_active,
             'is_hidden_by_plan' => (bool) $offer->is_hidden_by_plan,
             'is_currently_available' => $offer->isCurrentlyAvailable(),

@@ -38,6 +38,7 @@ interface PublicOffer {
   currency: string;
   price_amount: number;
   rental_days?: number | null;
+  rental_hours?: number | null;
   plan?: { name: string; color: string | null } | null;
 }
 
@@ -417,6 +418,9 @@ function mapGenreLinks(value: PublicContentCard["genre_items"]): Array<{ slug: s
 
 function deriveAccessDuration(offers: Offer[], fallbackPrice: number) {
   const rentalOffer = offers.find((offer) => offer.accessType === "rental");
+  if (rentalOffer?.rentalHours) {
+    return rentalOffer.rentalHours;
+  }
   if (rentalOffer?.rentalDays) {
     return rentalOffer.rentalDays * 24;
   }
@@ -437,6 +441,7 @@ function mapOffer(offer: PublicOffer): Offer {
     price: Number(offer.price_amount ?? 0),
     currency: offer.currency || "MDL",
     rentalDays: offer.rental_days ?? undefined,
+    rentalHours: offer.rental_hours ?? undefined,
     plan: offer.plan?.name ? { name: offer.plan.name, color: offer.plan.color ?? null } : null,
   };
 }

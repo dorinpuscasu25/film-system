@@ -35,7 +35,7 @@ class PricePlanService
     /**
      * What saving the plan with these items would do to the titles linked to it.
      *
-     * @param  array<int, array{offer_type: string, quality: string, price_amount: float, rental_days: ?int}>  $items
+     * @param  array<int, array{offer_type: string, quality: string, price_amount: float, rental_days: ?int, rental_hours?: ?int}>  $items
      * @return array{updated: array<int, array<string, mixed>>, detached: array<int, array<string, mixed>>, unchanged_count: int, contents_count: int}
      */
     public function previewChanges(PricePlan $plan, array $items, string $currency): array
@@ -66,6 +66,7 @@ class PricePlanService
                 $updated[] = $this->offerSummary($offer) + [
                     'new_price_amount' => $next['price_amount'],
                     'new_rental_days' => $next['rental_days'],
+                    'new_rental_hours' => $next['rental_hours'],
                     'new_currency' => $next['currency'],
                 ];
             } else {
@@ -264,8 +265,8 @@ class PricePlanService
         foreach ($plans as $plan) {
             foreach ($plan->items ?? [] as $item) {
                 $values = $this->valuesFromItem($item, $plan->currency);
-                $label = Offer::defaultName($item['offer_type'], $item['quality'], $values['rental_days']);
-                $key = $item['offer_type'].'|'.$item['quality'].'|'.($values['rental_days'] ?? '');
+                $label = Offer::defaultName($item['offer_type'], $item['quality'], $values['rental_days'], $values['rental_hours']);
+                $key = $item['offer_type'].'|'.$item['quality'].'|'.($values['rental_days'] ?? '').'|'.($values['rental_hours'] ?? '');
                 $hasBunnyFormat = in_array($item['quality'], $playableQualities, true);
                 $values['playback_url'] = $hasBunnyFormat || $hasEpisodePlayback
                     ? null
@@ -293,7 +294,7 @@ class PricePlanService
                 if ($offer === null) {
                     $offer = $content->offers()->create($values + [
                         'price_plan_id' => $plan->id,
-                        'name' => Offer::defaultName($item['offer_type'], $item['quality'], $values['rental_days']),
+                        'name' => Offer::defaultName($item['offer_type'], $item['quality'], $values['rental_days'], $values['rental_hours']),
                         'offer_type' => $item['offer_type'],
                         'quality' => $item['quality'],
                         'is_active' => true,
@@ -308,7 +309,7 @@ class PricePlanService
                     $offer->forceFill($values + [
                         'is_active' => true,
                         'is_hidden_by_plan' => false,
-                        'name' => $this->nameAfterChange($offer, $values['rental_days']),
+                        'name' => $this->nameAfterChange($offer, $values['rental_days'], $values['rental_hours']),
                     ]);
                     if ($offer->isDirty()) {
                         $offer->save();
@@ -357,9 +358,13 @@ class PricePlanService
 
     protected function valuesFromItem(array $item, string $currency): array
     {
+        $isRental = $item['offer_type'] === Offer::TYPE_RENTAL;
+        $hours = $isRental && ! empty($item['rental_hours']) ? (int) $item['rental_hours'] : null;
+
         return [
             'price_amount' => round((float) $item['price_amount'], 2),
-            'rental_days' => $item['offer_type'] === Offer::TYPE_RENTAL ? (int) $item['rental_days'] : null,
+            'rental_days' => $isRental && $hours === null ? (int) ($item['rental_days'] ?? 0) : null,
+            'rental_hours' => $hours,
             'currency' => $currency,
         ];
     }
@@ -368,16 +373,17 @@ class PricePlanService
     {
         return round((float) $offer->price_amount, 2) !== $next['price_amount']
             || $offer->rental_days !== $next['rental_days']
+            || $offer->rental_hours !== $next['rental_hours']
             || $offer->currency !== $next['currency'];
     }
 
     /** Keeps an auto-generated name ("2 days HD") in step with a new duration; custom names stay. */
-    protected function nameAfterChange(Offer $offer, ?int $rentalDays): string
+    protected function nameAfterChange(Offer $offer, ?int $rentalDays, ?int $rentalHours = null): string
     {
-        $autoName = Offer::defaultName($offer->offer_type, $offer->quality, $offer->rental_days);
+        $autoName = Offer::defaultName($offer->offer_type, $offer->quality, $offer->rental_days, $offer->rental_hours);
 
         return $offer->name === $autoName
-            ? Offer::defaultName($offer->offer_type, $offer->quality, $rentalDays)
+            ? Offer::defaultName($offer->offer_type, $offer->quality, $rentalDays, $rentalHours)
             : $offer->name;
     }
 
@@ -391,6 +397,7 @@ class PricePlanService
             'quality' => $offer->quality,
             'price_amount' => round((float) $offer->price_amount, 2),
             'rental_days' => $offer->rental_days,
+            'rental_hours' => $offer->rental_hours,
             'currency' => $offer->currency,
         ];
     }

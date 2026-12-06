@@ -93,6 +93,7 @@ class RightsReportingService
                 'offer_name' => $entitlement->offer?->name ?: Arr::get($entitlement->meta ?? [], 'offer_name'),
                 'quality' => $entitlement->quality,
                 'rental_days' => $this->rentalDaysOf($entitlement),
+                'rental_hours' => $this->rentalHoursOf($entitlement),
                 'gross_amount' => $gross,
                 'vat_rate' => $vatRate,
                 'vat_amount' => $vatAmount,
@@ -107,6 +108,7 @@ class RightsReportingService
                     'offer_type' => $entitlement->access_type,
                     'quality' => $entitlement->quality,
                     'rental_days' => $this->rentalDaysOf($entitlement),
+                    'rental_hours' => $this->rentalHoursOf($entitlement),
                     'access_location' => $entitlement->access_location,
                     'wallet_funding' => $walletTransaction?->meta,
                 ],
@@ -610,6 +612,9 @@ class RightsReportingService
      */
     protected function rentalDaysOf(ContentEntitlement $entitlement): ?int
     {
+        if ($entitlement->offer?->rental_hours) {
+            return null;
+        }
         if ($entitlement->offer?->rental_days) {
             return (int) $entitlement->offer->rental_days;
         }
@@ -622,9 +627,21 @@ class RightsReportingService
         return null;
     }
 
-    /** "2" (days), "rental" (a rental whose length is unknown) or "permanent" — never a rental shown as permanent. */
+    /** The hours of a rental sold by the hour (e.g. 12), else null: such a sale has no rental_days. */
+    protected function rentalHoursOf(ContentEntitlement $entitlement): ?int
+    {
+        return $entitlement->offer?->rental_hours ? (int) $entitlement->offer->rental_hours : null;
+    }
+
+    /**
+     * "2" (days), "12h" (hours), "rental" (a rental whose length is unknown) or "permanent" — never a
+     * rental shown as permanent.
+     */
     protected function durationOf(ReportingSale $sale): string
     {
+        if ($sale->rental_hours) {
+            return $sale->rental_hours.'h';
+        }
         if ($sale->rental_days) {
             return (string) $sale->rental_days;
         }
@@ -720,7 +737,7 @@ class RightsReportingService
             'timeline' => $this->dimension($sales, fn (ReportingSale $s) => $s->purchased_at?->format('Y-m-d') ?? 'N/A'),
             'countries' => $this->dimension($sales, fn (ReportingSale $s) => $s->country_code ?: 'N/A'),
             'qualities' => $this->dimension($sales, fn (ReportingSale $s) => $s->quality ?: 'N/A'),
-            'durations' => $this->dimension($sales, fn (ReportingSale $s) => match ($key = $this->durationOf($s)) { 'permanent' => 'Permanent', 'rental' => 'Închiriere', default => $key.' zile' }),
+            'durations' => $this->dimension($sales, fn (ReportingSale $s) => match ($key = $this->durationOf($s)) { 'permanent' => 'Permanent', 'rental' => 'Închiriere', default => str_ends_with($key, 'h') ? ((int) $key).' ore' : $key.' zile' }),
             'channels' => $this->dimension($sales, fn (ReportingSale $s) => $s->sales_channel ?: 'N/A'),
             'payment_methods' => $this->dimension($sales, fn (ReportingSale $s) => $s->payment_method ?: 'N/A'),
             'transactions' => $sales->sortByDesc('purchased_at')->take(100)->map(fn (ReportingSale $sale) => $this->saleData($sale))->values(),
@@ -824,6 +841,7 @@ class RightsReportingService
                 'offer' => $sale->offer_name,
                 'quality' => $sale->quality,
                 'rental_days' => $sale->rental_days,
+                'rental_hours' => $sale->rental_hours,
                 'access_type' => $this->accessOf($sale)['access_type'],
                 'access_label' => $this->accessOf($sale)['label'],
                 'country_code' => $sale->country_code,
@@ -1333,8 +1351,10 @@ class RightsReportingService
         $duration = $this->durationOf($sale);
         $rental = $duration !== 'permanent';
         $days = ctype_digit($duration) ? (int) $duration : null;
+        $hours = str_ends_with($duration, 'h') ? (int) $duration : null;
         $durationLabel = match (true) {
             ! $rental => 'Nelimitat',
+            $hours !== null => $hours.' '.($hours === 1 ? 'oră' : 'ore'),
             $days === null => 'Închiriere',
             $days <= 3 => ($days * 24).' ore',
             default => $days.' zile',
@@ -1577,7 +1597,7 @@ class RightsReportingService
             'id' => $sale->uuid, 'purchased_at' => $sale->purchased_at?->toIso8601String(), 'content_id' => $sale->content_id,
             'film' => $sale->content_title, 'country_code' => $sale->country_code, 'market' => $sale->market,
             'offer' => $sale->offer_name, 'quality' => $sale->quality, 'rental_days' => $sale->rental_days,
-            'gross_amount' => $sale->gross_amount, 'vat_amount' => $sale->vat_amount, 'net_ex_vat_amount' => $sale->net_ex_vat_amount,
+            'rental_hours' => $sale->rental_hours, 'gross_amount' => $sale->gross_amount, 'vat_amount' => $sale->vat_amount, 'net_ex_vat_amount' => $sale->net_ex_vat_amount,
             'platform_share_amount' => $sale->platform_share_amount, 'payment_method' => $sale->payment_method,
             'sales_channel' => $sale->sales_channel, 'currency' => $sale->currency, 'calculation_status' => $sale->calculation_status,
             'allocations' => $sale->allocations->map(fn ($a) => [
@@ -1593,7 +1613,7 @@ class RightsReportingService
         return [
             'data' => $sale->purchased_at?->format('Y-m-d H:i:s'), 'id_tranzactie' => $sale->uuid, 'film' => $sale->content_title,
             'titular' => $allocation?->holder_name, 'tara' => $sale->country_code, 'piata' => strtoupper($sale->market),
-            'oferta' => $sale->offer_name, 'calitate' => $sale->quality, 'durata_zile' => $sale->rental_days,
+            'oferta' => $sale->offer_name, 'calitate' => $sale->quality, 'durata_zile' => $sale->rental_days, 'durata_ore' => $sale->rental_hours,
             'suma_achitata' => $includeSaleAmounts ? $sale->gross_amount : 0, 'tva_vanzare' => $includeSaleAmounts ? $sale->vat_amount : 0,
             'suma_fara_tva' => $includeSaleAmounts ? $sale->net_ex_vat_amount : 0,
             'cota_609_film' => $includeSaleAmounts ? $sale->platform_share_amount : 0, 'cota_titular' => $allocation?->gross_share_amount ?? 0,

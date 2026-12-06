@@ -85,6 +85,10 @@ function periodLabel(report: Report): string {
 function durationLabel(value: string): string {
   if (value === "permanent") return "Cumpărare permanentă";
   if (value === "rental") return "Închiriere (durată nespecificată)";
+  if (/^\d+h$/.test(value)) {
+    const hours = parseInt(value, 10);
+    return `Închiriere ${hours} ${hours === 1 ? "oră" : "ore"}`;
+  }
   const days = Number(value);
   return Number.isFinite(days) ? `Închiriere ${days} ${days === 1 ? "zi" : "zile"}` : value;
 }
@@ -1022,7 +1026,7 @@ export async function createFinanceReportPdf(report: Report): Promise<any> {
                 [headerCell("Data", "left"), headerCell("Film", "left"), headerCell("Țara", "left"), headerCell("Preț"), headerCell("TVA vânzare"), headerCell("Remunerație fără TVA")],
                 ...transactions.map((t) => [
                   cell(t.purchased_at ? dateTimeFormat.format(new Date(t.purchased_at)) : "—", "left"),
-                  { stack: [{ text: t.film ?? "—", fontSize: 8 }, { text: t.access_label ? `${t.access_type ?? ""} · ${t.access_label}`.replace(/^ · /, "") : [t.rental_days ? `închiriere ${t.rental_days} ${t.rental_days === 1 ? "zi" : "zile"}` : null, t.quality].filter(Boolean).join(" · "), fontSize: 6.5, color: color(MUTED) }] },
+                  { stack: [{ text: t.film ?? "—", fontSize: 8 }, { text: t.access_label ? `${t.access_type ?? ""} · ${t.access_label}`.replace(/^ · /, "") : [t.rental_hours ? `închiriere ${t.rental_hours} ${t.rental_hours === 1 ? "oră" : "ore"}` : t.rental_days ? `închiriere ${t.rental_days} ${t.rental_days === 1 ? "zi" : "zile"}` : null, t.quality].filter(Boolean).join(" · "), fontSize: 6.5, color: color(MUTED) }] },
                   cell(countryLabel(t.country_code), "left"),
                   cell(m(t.gross_amount)),
                   cell(m(t.vat_amount)),

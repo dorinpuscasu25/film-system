@@ -85,11 +85,16 @@ struct Offer: Codable, Identifiable, Hashable {
     let currency: String
     let priceAmount: Double
     let rentalDays: Int?
+    /// Set instead of rentalDays for a rental sold by the hour.
+    var rentalHours: Int? = nil
     var id: String { idValue.stringValue }
+    /// How long the access lasts, in hours (0 when unknown).
+    var accessHours: Int { rentalHours ?? (rentalDays ?? 0) * 24 }
     var durationLabel: String {
         switch offerType.lowercased() {
         case "rental", "rent":
-            return rentalDays.map { "Pentru \($0) zile" } ?? "Acces temporar"
+            if let hours = rentalHours { return hours == 1 ? "Pentru 1 oră" : "Pentru \(hours) ore" }
+            return rentalDays.map { $0 == 1 ? "Pentru 1 zi" : "Pentru \($0) zile" } ?? "Acces temporar"
         case "lifetime", "purchase", "buy":
             return "Acces permanent"
         case "free":
@@ -105,7 +110,7 @@ struct Offer: Codable, Identifiable, Hashable {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmedName.isEmpty ? "Acces" : trimmedName
     }
-    enum CodingKeys: String, CodingKey { case idValue = "id", name, quality, currency; case offerType = "offer_type"; case priceAmount = "price_amount"; case rentalDays = "rental_days" }
+    enum CodingKeys: String, CodingKey { case idValue = "id", name, quality, currency; case offerType = "offer_type"; case priceAmount = "price_amount"; case rentalDays = "rental_days"; case rentalHours = "rental_hours" }
 }
 
 struct Person: Codable, Identifiable, Hashable {
@@ -224,6 +229,7 @@ struct Content: Codable, Identifiable, Hashable {
                 String(offer.priceAmount),
                 offer.currency.uppercased(),
                 offer.rentalDays.map(String.init) ?? "",
+                offer.rentalHours.map { "\($0)h" } ?? "",
             ].joined(separator: "|")
             return seen.insert(key).inserted
         }

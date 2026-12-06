@@ -17,6 +17,9 @@ import { ContentCostsTab } from "../components/content/ContentCostsTab";
 import { ContentReviewsTab } from "../components/content/ContentReviewsTab";
 import { AddLocaleMenu } from "../components/content/AddLocaleMenu";
 import { FormField } from "../components/shared/FormField";
+import { RentalDurationInput } from "../components/shared/RentalDurationInput";
+import { Label } from "../components/ui/label";
+import { rentalDurationLabel, rentalMax, rentalPayload, type RentalUnit } from "../lib/rentalDuration";
 import { CountryMultiSelect } from "../components/shared/CountrySelect";
 import { ImageUploadField } from "../components/shared/ImageUploadField";
 import { Button } from "../components/ui/button";
@@ -122,7 +125,9 @@ type OfferFormState = {
   currency: string;
   price_amount: number | "";
   playback_url: string;
-  rental_days: number | "";
+  /** How long a rental lasts, in `rental_unit`. */
+  rental_value: number | "";
+  rental_unit: RentalUnit;
   is_active: boolean;
   starts_at: string;
   ends_at: string;
@@ -671,7 +676,8 @@ function offerSignature(offer: OfferFormState) {
     offer.quality,
     offer.price_amount,
     offer.playback_url,
-    offer.rental_days,
+    offer.rental_value,
+    offer.rental_unit,
     offer.is_active,
     offer.starts_at,
     offer.ends_at,
@@ -695,7 +701,8 @@ function mapOfferToFormFields(offer: AdminOffer): OfferFormState {
     currency: offer.currency,
     price_amount: offer.offer_type === "free" ? "" : offer.price_amount,
     playback_url: offer.playback_url ?? "",
-    rental_days: offer.rental_days ?? "",
+    rental_value: offer.rental_hours ?? offer.rental_days ?? "",
+    rental_unit: offer.rental_hours ? "hours" : "days",
     is_active: offer.is_active,
     starts_at: offer.starts_at ? offer.starts_at.slice(0, 10) : "",
     ends_at: offer.ends_at ? offer.ends_at.slice(0, 10) : "",
@@ -713,7 +720,8 @@ function createEmptyOfferForm(options: AdminContentOptions): OfferFormState {
     currency: "MDL",
     price_amount: "",
     playback_url: "",
-    rental_days: 2,
+    rental_value: 2,
+    rental_unit: "days",
     is_active: true,
     starts_at: "",
     ends_at: "",
@@ -723,7 +731,7 @@ function createEmptyOfferForm(options: AdminContentOptions): OfferFormState {
 
 function planItemsLabel(plan: PricePlan) {
   return plan.items
-    .map((item) => `${item.quality} ${item.offer_type === "rental" ? `${item.rental_days}z` : "∞"} ${item.price_amount}`)
+    .map((item) => `${item.quality} ${item.offer_type === "rental" ? (item.rental_hours ? `${item.rental_hours}h` : `${item.rental_days}z`) : "∞"} ${item.price_amount}`)
     .join(" · ");
 }
 
@@ -1599,8 +1607,10 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
       localErrors.price_amount = ["Setează prețul pentru oferta plătită."];
     }
 
-    if (offer.offer_type === "rental" && offer.rental_days === "") {
-      localErrors.rental_days = ["Setează numărul de zile pentru rental."];
+    if (offer.offer_type === "rental" && !(Number(offer.rental_value) > 0)) {
+      localErrors.rental_days = ["Setează durata închirierii, în zile sau în ore."];
+    } else if (offer.offer_type === "rental" && Number(offer.rental_value) > rentalMax(offer.rental_unit)) {
+      localErrors.rental_days = [`Închirierea poate dura cel mult ${rentalMax(offer.rental_unit)} ${offer.rental_unit === "hours" ? "ore" : "zile"}.`];
     }
 
     return localErrors;
@@ -1615,7 +1625,9 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
       currency: "MDL",
       price_amount: offer.offer_type === "free" ? 0 : Number(offer.price_amount || 0),
       playback_url: safeTrim(offer.playback_url) || null,
-      rental_days: offer.offer_type === "rental" ? Number(offer.rental_days || 0) : null,
+      ...(offer.offer_type === "rental"
+        ? rentalPayload(offer.rental_unit, offer.rental_value)
+        : { rental_days: null, rental_hours: null }),
       is_active: offer.is_active,
       starts_at: offer.starts_at || null,
       ends_at: offer.ends_at || null,
@@ -3900,7 +3912,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                                     <span className="font-medium">{item.quality}</span>
                                     <span className="text-muted-foreground">
                                       {" "}
-                                      · {item.offer_type === "rental" ? `Închiriere ${item.rental_days} zile` : "Pentru totdeauna"}
+                                      · {item.offer_type === "rental" ? `Închiriere ${rentalDurationLabel(item.rental_days, item.rental_hours)}` : "Pentru totdeauna"}
                                     </span>
                                     {!isSold ? (
                                       <span className="ml-2 text-xs text-muted-foreground">nu se vinde — filmul nu are video {item.quality}</span>
@@ -4018,7 +4030,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                             ? "Acces gratuit"
                             : offer.offer_type === "lifetime"
                               ? "Acces permanent"
-                              : `${offer.rental_days || 0} zile închiriere`}
+                              : `Închiriere ${offer.rental_value || 0} ${offer.rental_unit === "hours" ? "ore" : "zile"}`}
                           {offer.is_hidden_by_plan ? " · Ascunsă: filmul are plan de preț" : ""}
                         </CardDescription>
                       </div>
@@ -4066,7 +4078,7 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                                     ...item,
                                     offer_type: event.target.value as AdminOfferType,
                                     price_amount: event.target.value === "free" ? "" : item.price_amount,
-                                    rental_days: event.target.value === "rental" ? item.rental_days || 2 : "",
+                                    rental_value: event.target.value === "rental" ? item.rental_value || 2 : "",
                                   }
                                 : item,
                             ),
@@ -4103,20 +4115,29 @@ function appendSortable<T extends { sort_order?: number | "" }>(items: T[], item
                           )
                         }
                       />
-                      <FormField
-                        label="Zile închiriere"
-                        type="number"
-                        value={offer.rental_days}
-                        disabled={!isRental}
-                        error={getOfferFieldError(offer.local_id, "rental_days")}
-                        onChange={(event) =>
-                          updateOfferDraft(
-                            offer.local_id,
-                            "rental_days",
-                            event.target.value === "" ? "" : Number(event.target.value),
-                          )
-                        }
-                      />
+                      <div className="space-y-2">
+                        <Label htmlFor={`offer-${offer.local_id}-duration`}>Durata închirierii</Label>
+                        <RentalDurationInput
+                          id={`offer-${offer.local_id}-duration`}
+                          disabled={!isRental}
+                          value={String(offer.rental_value)}
+                          unit={offer.rental_unit}
+                          onChange={({ value, unit }) =>
+                            setOfferDrafts((current) =>
+                              current.map((item) =>
+                                item.local_id === offer.local_id
+                                  ? { ...item, rental_value: value === "" ? "" : Number(value), rental_unit: unit }
+                                  : item,
+                              ),
+                            )
+                          }
+                        />
+                        {getOfferFieldError(offer.local_id, "rental_days") || getOfferFieldError(offer.local_id, "rental_hours") ? (
+                          <p className="text-sm text-destructive">
+                            {getOfferFieldError(offer.local_id, "rental_days") ?? getOfferFieldError(offer.local_id, "rental_hours")}
+                          </p>
+                        ) : null}
+                      </div>
                       <FormField
                         label="Începe la"
                         type="date"

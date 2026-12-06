@@ -215,7 +215,8 @@ class PricePlanController extends ApiController
             'items.*.offer_type' => ['required', Rule::in(PricePlan::pricedOfferTypes())],
             'items.*.quality' => ['required', Rule::in(Content::availableQualities())],
             'items.*.price_amount' => ['required', 'numeric', 'min:0', 'max:9999.99'],
-            'items.*.rental_days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'items.*.rental_days' => ['nullable', 'integer', 'min:1', 'max:'.Offer::MAX_RENTAL_DAYS],
+            'items.*.rental_hours' => ['nullable', 'integer', 'min:1', 'max:'.Offer::MAX_RENTAL_HOURS],
         ]);
 
         $items = [];
@@ -230,15 +231,18 @@ class PricePlanController extends ApiController
             $seen[$key] = true;
 
             $isRental = $item['offer_type'] === Offer::TYPE_RENTAL;
-            if ($isRental && empty($item['rental_days'])) {
-                $errors["items.{$index}.rental_days"] = 'Închirierea are nevoie de un număr de zile.';
+            $hours = $isRental && ! empty($item['rental_hours']) ? (int) $item['rental_hours'] : null;
+            if ($isRental && $hours === null && empty($item['rental_days'])) {
+                $errors["items.{$index}.rental_days"] = 'Închirierea are nevoie de o durată, în zile sau în ore.';
             }
 
             $items[] = [
                 'offer_type' => $item['offer_type'],
                 'quality' => $item['quality'],
                 'price_amount' => round((float) $item['price_amount'], 2),
-                'rental_days' => $isRental ? (int) ($item['rental_days'] ?? 0) : null,
+                // A rental lasts either some hours or some days.
+                'rental_days' => $isRental && $hours === null ? (int) ($item['rental_days'] ?? 0) : null,
+                'rental_hours' => $hours,
             ];
         }
 

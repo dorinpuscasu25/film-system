@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
     'price_amount',
     'playback_url',
     'rental_days',
+    'rental_hours',
     'is_active',
     'is_hidden_by_plan',
     'starts_at',
@@ -71,7 +72,11 @@ class Offer extends Model
         ];
     }
 
-    public static function defaultName(string $offerType, string $quality, ?int $rentalDays): string
+    public const MAX_RENTAL_DAYS = 365;
+
+    public const MAX_RENTAL_HOURS = 720;
+
+    public static function defaultName(string $offerType, string $quality, ?int $rentalDays, ?int $rentalHours = null): string
     {
         if ($offerType === self::TYPE_FREE) {
             return "Free {$quality}";
@@ -81,7 +86,27 @@ class Offer extends Model
             return "Forever {$quality}";
         }
 
+        if ($rentalHours) {
+            return "{$rentalHours} hours {$quality}";
+        }
+
         return "{$rentalDays} days {$quality}";
+    }
+
+    /** How long the access lasts, in hours: a rental's hours or days, else null (no end). */
+    public function accessHours(): ?int
+    {
+        if ($this->rental_hours) {
+            return (int) $this->rental_hours;
+        }
+
+        return $this->rental_days ? (int) $this->rental_days * 24 : null;
+    }
+
+    /** "12 hours" / "2 days", for a rental. */
+    public function rentalDurationLabel(): string
+    {
+        return $this->rental_hours ? "{$this->rental_hours} hours" : "{$this->rental_days} days";
     }
 
     public function isCurrentlyAvailable(?Carbon $now = null): bool
@@ -109,6 +134,7 @@ class Offer extends Model
             'price_plan_id' => 'integer',
             'price_amount' => 'float',
             'rental_days' => 'integer',
+            'rental_hours' => 'integer',
             'is_active' => 'boolean',
             'is_hidden_by_plan' => 'boolean',
             'starts_at' => 'datetime',

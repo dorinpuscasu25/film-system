@@ -437,7 +437,7 @@ private struct PurchaseSheet: View {
     private var offerGroups: [PurchaseOfferGroup] {
         let grouped = Dictionary(grouping: content.purchaseOffers) { offer in
             switch offer.offerType.lowercased() {
-            case "rental", "rent": return "days-\(offer.rentalDays ?? 0)"
+            case "rental", "rent": return "hours-\(offer.accessHours)"
             case "lifetime", "purchase", "buy": return "lifetime"
             case "free": return "free"
             default: return "\(offer.offerType)-\(offer.rentalDays ?? 0)"
@@ -496,7 +496,7 @@ private struct PurchaseOfferGroup: Identifiable {
 
     var isLifetime: Bool { id == "lifetime" }
     /// Longer access ranks higher when two groups cost the same.
-    var durationRank: Int { isLifetime ? Int.max : offers.first?.rentalDays ?? 0 }
+    var durationRank: Int { isLifetime ? Int.max : offers.first?.accessHours ?? 0 }
 
     /// One colour per duration block, in display order: gold for the top (most expensive),
     /// brand red next, then green.

@@ -173,6 +173,44 @@ class PricePlanApiTest extends TestCase
             ->assertJsonFragment(['quality' => 'HD', 'price_amount' => 45]);
     }
 
+    public function test_a_plan_rental_can_last_hours(): void
+    {
+        $plan = $this->createPlan([
+            'items' => [
+                ['offer_type' => 'rental', 'quality' => 'HD', 'price_amount' => 3.99, 'rental_hours' => 12],
+                ['offer_type' => 'rental', 'quality' => 'Full HD', 'price_amount' => 49, 'rental_days' => 2],
+            ],
+        ]);
+        $this->assertSame(12, $plan->items[0]['rental_hours']);
+        $this->assertNull($plan->items[0]['rental_days']);
+
+        $teambuilding = Content::query()->where('slug', 'teambuilding')->firstOrFail();
+        $this->postJson("/api/v1/admin/price-plans/{$plan->id}/apply", ['content_ids' => [$teambuilding->id]], $this->headers)->assertOk();
+
+        $offer = Offer::query()->where('content_id', $teambuilding->id)->where('price_plan_id', $plan->id)->where('quality', 'HD')->firstOrFail();
+        $this->assertSame(12, $offer->rental_hours);
+        $this->assertNull($offer->rental_days);
+        $this->assertSame('12 hours HD', $offer->name);
+
+        $this->getJson('/api/v1/public/content/teambuilding')
+            ->assertOk()
+            ->assertJsonFragment(['quality' => 'HD', 'rental_hours' => 12, 'rental_days' => null, 'access_label' => '12 hours']);
+
+        // Switching the row back to days updates the title's offer and its auto name.
+        $this->patchJson("/api/v1/admin/price-plans/{$plan->id}", $this->standardPlanPayload([
+            'items' => [['offer_type' => 'rental', 'quality' => 'HD', 'price_amount' => 3.99, 'rental_days' => 1]],
+        ]), $this->headers)->assertOk()->assertJsonPath('result.updated_offers', 1);
+        $offer->refresh();
+        $this->assertSame([1, null, '1 days HD'], [$offer->rental_days, $offer->rental_hours, $offer->name]);
+    }
+
+    public function test_plan_rental_needs_days_or_hours_within_limits(): void
+    {
+        $this->postJson('/api/v1/admin/price-plans', $this->standardPlanPayload([
+            'items' => [['offer_type' => 'rental', 'quality' => 'HD', 'price_amount' => 3, 'rental_hours' => 721]],
+        ]), $this->headers)->assertUnprocessable()->assertJsonValidationErrors(['items.0.rental_hours']);
+    }
+
     public function test_a_title_can_have_several_plans_and_the_first_wins_a_clash(): void
     {
         $basic = $this->createPlan(['name' => 'Basic', 'items' => [

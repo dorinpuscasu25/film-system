@@ -238,6 +238,24 @@ class StorefrontCommerceApiTest extends TestCase
         ]);
     }
 
+    public function test_an_hourly_rental_ends_after_its_hours(): void
+    {
+        $token = $this->registerViewerAndReturnToken();
+        $offer = Offer::query()
+            ->where('name', '2 days HD')
+            ->whereHas('content', fn ($query) => $query->where('slug', 'teambuilding'))
+            ->firstOrFail();
+        $offer->forceFill(['rental_days' => null, 'rental_hours' => 6])->save();
+        $this->travelTo(now()->startOfSecond());
+
+        $this->postJson("/api/v1/storefront/offers/{$offer->id}/purchase?locale=en", [], [
+            'Authorization' => 'Bearer '.$token,
+        ])->assertOk();
+
+        $entitlement = \App\Models\ContentEntitlement::query()->where('offer_id', $offer->id)->firstOrFail();
+        $this->assertSame(now()->addHours(6)->toIso8601String(), $entitlement->expires_at->toIso8601String());
+    }
+
     public function test_purchase_records_declared_access_location(): void
     {
         $token = $this->registerViewerAndReturnToken();

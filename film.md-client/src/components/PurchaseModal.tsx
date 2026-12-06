@@ -66,12 +66,16 @@ function buildFallbackOffers(movie: Movie): Offer[] {
 
 function groupLabel(offer: Offer, t: (key: string, options?: Record<string, unknown>) => string) {
   if (offer.accessType === 'free') return t('checkout.free_access');
-  return offer.accessType === 'lifetime' ? t('checkout.forever') : t('checkout.for_days', { count: offer.rentalDays || 2 });
+  if (offer.accessType === 'lifetime') return t('checkout.forever');
+  return offer.rentalHours
+    ? t('checkout.for_hours', { count: offer.rentalHours })
+    : t('checkout.for_days', { count: offer.rentalDays || 2 });
 }
 
 /** Longer access ranks higher when two groups cost the same. */
 function durationRank(offer: Offer) {
-  return offer.accessType === 'lifetime' ? Number.MAX_SAFE_INTEGER : offer.rentalDays ?? 0;
+  if (offer.accessType === 'lifetime') return Number.MAX_SAFE_INTEGER;
+  return offer.rentalHours ?? (offer.rentalDays ?? 0) * 24;
 }
 
 /**

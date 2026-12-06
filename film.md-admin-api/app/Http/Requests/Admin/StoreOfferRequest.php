@@ -24,7 +24,8 @@ class StoreOfferRequest extends FormRequest
             'currency' => ['nullable', 'string', 'size:3'],
             'price_amount' => ['required', 'numeric', 'min:0', 'max:9999.99'],
             'playback_url' => ['nullable', 'url', 'max:2048'],
-            'rental_days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'rental_days' => ['nullable', 'integer', 'min:1', 'max:'.Offer::MAX_RENTAL_DAYS],
+            'rental_hours' => ['nullable', 'integer', 'min:1', 'max:'.Offer::MAX_RENTAL_HOURS],
             'is_active' => ['sometimes', 'boolean'],
             'starts_at' => ['nullable', 'date'],
             'ends_at' => ['nullable', 'date', 'after:starts_at'],
@@ -49,8 +50,8 @@ class StoreOfferRequest extends FormRequest
                 return;
             }
 
-            if ($offerType === Offer::TYPE_RENTAL && ! $this->filled('rental_days')) {
-                $validator->errors()->add('rental_days', 'Rental offers require a number of days.');
+            if ($offerType === Offer::TYPE_RENTAL && ! $this->filled('rental_days') && ! $this->filled('rental_hours')) {
+                $validator->errors()->add('rental_days', 'Închirierea are nevoie de o durată, în zile sau în ore.');
             }
 
             if ($offerType === Offer::TYPE_FREE && (float) $this->input('price_amount', 0) > 0) {
@@ -89,7 +90,8 @@ class StoreOfferRequest extends FormRequest
                 ->where('offer_type', $offerType)
                 ->where('quality', (string) $this->input('quality'))
                 ->where('currency', strtoupper((string) ($this->input('currency') ?: Content::DEFAULT_CURRENCY)))
-                ->where('rental_days', $offerType === Offer::TYPE_RENTAL ? (int) $this->input('rental_days') : null)
+                ->where('rental_days', $this->rentalDuration()['rental_days'])
+                ->where('rental_hours', $this->rentalDuration()['rental_hours'])
                 // Plan offers live beside manual ones (the plan hides them); only manual ones can clash.
                 ->whereNull('price_plan_id');
 
@@ -107,24 +109,41 @@ class StoreOfferRequest extends FormRequest
     {
         $offerType = (string) $this->input('offer_type');
         $quality = (string) $this->input('quality');
-        $rentalDays = $offerType === Offer::TYPE_RENTAL ? (int) $this->input('rental_days') : null;
+        ['rental_days' => $rentalDays, 'rental_hours' => $rentalHours] = $this->rentalDuration();
 
         return [
             'content_id' => $this->integer('content_id'),
             'price_plan_id' => null,
             'name' => $this->filled('name')
                 ? trim((string) $this->input('name'))
-                : Offer::defaultName($offerType, $quality, $rentalDays),
+                : Offer::defaultName($offerType, $quality, $rentalDays, $rentalHours),
             'offer_type' => $offerType,
             'quality' => $quality,
             'currency' => strtoupper((string) ($this->input('currency') ?: Content::DEFAULT_CURRENCY)),
             'price_amount' => $offerType === Offer::TYPE_FREE ? 0 : (float) $this->input('price_amount'),
             'playback_url' => $this->filled('playback_url') ? trim((string) $this->input('playback_url')) : null,
             'rental_days' => $rentalDays,
+            'rental_hours' => $rentalHours,
             'is_active' => $this->boolean('is_active', true),
             'starts_at' => $this->filled('starts_at') ? (string) $this->input('starts_at') : null,
             'ends_at' => $this->filled('ends_at') ? (string) $this->input('ends_at') : null,
             'sort_order' => (int) $this->input('sort_order', 0),
         ];
+    }
+
+    /**
+     * A rental lasts either some hours or some days: hours win when both are sent.
+     *
+     * @return array{rental_days: ?int, rental_hours: ?int}
+     */
+    protected function rentalDuration(): array
+    {
+        if ((string) $this->input('offer_type') !== Offer::TYPE_RENTAL) {
+            return ['rental_days' => null, 'rental_hours' => null];
+        }
+
+        return $this->filled('rental_hours')
+            ? ['rental_days' => null, 'rental_hours' => (int) $this->input('rental_hours')]
+            : ['rental_days' => (int) $this->input('rental_days'), 'rental_hours' => null];
     }
 }

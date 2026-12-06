@@ -1557,6 +1557,7 @@ export interface FinanceReportResponse {
     offer: string | null;
     quality: string | null;
     rental_days: number | null;
+    rental_hours?: number | null;
     access_type?: string;
     access_label?: string;
     country_code: string | null;

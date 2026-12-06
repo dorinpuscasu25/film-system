@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * price (offers.price_amount stays the single column purchases, search, coupons and reports
  * read) and are re-priced whenever the plan changes — see PricePlanService.
  *
- * @property array<int, array{offer_type: string, quality: string, price_amount: float, rental_days: ?int}> $items
+ * @property array<int, array{offer_type: string, quality: string, price_amount: float, rental_days: ?int, rental_hours?: ?int}> $items
  */
 #[Fillable([
     'name',
@@ -51,7 +51,7 @@ class PricePlan extends Model
     }
 
     /**
-     * @return array{offer_type: string, quality: string, price_amount: float, rental_days: ?int}|null
+     * @return array{offer_type: string, quality: string, price_amount: float, rental_days: ?int, rental_hours?: ?int}|null
      */
     public function itemFor(string $offerType, string $quality): ?array
     {

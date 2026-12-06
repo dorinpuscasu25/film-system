@@ -53,6 +53,8 @@ export interface Offer {
   price: number;
   currency: string;
   rentalDays?: number;
+  /** Set instead of rentalDays for a rental sold by the hour. */
+  rentalHours?: number;
   playbackUrl?: string;
   /** Set when the price comes from a price plan: its public name and colour. */
   plan?: { name: string; color: string | null } | null;
