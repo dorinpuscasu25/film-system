@@ -1154,6 +1154,36 @@ export const adminApi = {
       }>;
     }>("GET", `/admin/content-creators/${creatorId}/statements`);
   },
+  getCreatorStatementDetail(creatorId: number, statementId: number) {
+    return request<{
+      statement: {
+        id: number;
+        month: string;
+        revenue_usd: number;
+        costs_usd: number;
+        payout_usd: number;
+        profit_usd: number;
+        is_locked: boolean;
+        platform_fee_percent: number;
+      };
+      items: Array<{
+        id: number;
+        content_id: number;
+        title: string;
+        format: string | null;
+        views: number;
+        watch_time_seconds: number;
+        bandwidth_gb: number;
+        revenue_usd: number;
+        storage_cost_usd: number;
+        delivery_cost_usd: number;
+        drm_cost_usd: number;
+        costs_usd: number;
+        payout_usd: number;
+        profit_usd: number;
+      }>;
+    }>("GET", `/admin/content-creators/${creatorId}/statements/${statementId}`);
+  },
 
   // === Watch parties ===
   getWatchParties() {

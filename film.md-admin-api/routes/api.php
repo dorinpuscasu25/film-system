@@ -288,6 +288,7 @@ Route::prefix('v1')->group(function (): void {
             Route::post('content-creators/{creator}/access/link', [ContentCreatorController::class, 'linkAccess'])->middleware('permission:users.edit');
             Route::delete('content-creators/{creator}/access', [ContentCreatorController::class, 'unlinkAccess'])->middleware('permission:users.edit');
             Route::get('content-creators/{creator}/statements', [ContentCreatorController::class, 'statements'])->middleware('permission:commerce.view_billing');
+            Route::get('content-creators/{creator}/statements/{statement}', [ContentCreatorController::class, 'statementDetail'])->middleware('permission:commerce.view_billing');
 
             // Per-campaign stats (caiet §3 enhanced)
             Route::get('ad-campaigns/{campaign}/stats', [AdStatsController::class, 'show'])->middleware('permission:advertising.view');

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckIcon, ChevronsUpDownIcon, ClockIcon, LinkIcon, MailIcon, PlusIcon, SearchIcon, SendIcon, UnlinkIcon, UserCheckIcon, UserXIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, ChevronsUpDownIcon, ClockIcon, LinkIcon, MailIcon, PlusIcon, SearchIcon, SendIcon, UnlinkIcon, UserCheckIcon, UserXIcon, XIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Badge } from "../components/shared/Badge";
 import { Modal } from "../components/shared/Modal";
@@ -25,6 +25,7 @@ type HolderForm = {
   email: string;
   company_name: string;
   person_type: "PF" | "PJ";
+  code: string;
   idno: string;
   legal_address: string;
   iban: string;
@@ -50,6 +51,7 @@ const EMPTY_FORM: HolderForm = {
   email: "",
   company_name: "",
   person_type: "PJ",
+  code: "",
   idno: "",
   legal_address: "",
   iban: "",
@@ -81,6 +83,18 @@ export function ContentCreators() {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<RightsHolder | null>(null);
   const [statementsFor, setStatementsFor] = useState<RightsHolder | null>(null);
+  const [statementDetail, setStatementDetail] = useState<Awaited<ReturnType<typeof adminApi.getCreatorStatementDetail>> | null>(null);
+  const [loadingStatementId, setLoadingStatementId] = useState<number | null>(null);
+
+  async function openStatement(statementId: number) {
+    if (!statementsFor) return;
+    setLoadingStatementId(statementId);
+    try {
+      setStatementDetail(await adminApi.getCreatorStatementDetail(statementsFor.id, statementId));
+    } finally {
+      setLoadingStatementId(null);
+    }
+  }
   const [statements, setStatements] = useState<Awaited<ReturnType<typeof adminApi.getCreatorStatements>>["items"]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -134,6 +148,7 @@ export function ContentCreators() {
         email: holder.email ?? "",
         company_name: holder.company_name ?? "",
         person_type: holder.person_type ?? "PJ",
+        code: holder.code ?? "",
         idno: holder.idno ?? "",
         legal_address: holder.legal_address ?? "",
         iban: holder.iban ?? "",
@@ -171,6 +186,7 @@ export function ContentCreators() {
       name: form.name,
       email: form.email || null,
       company_name: form.company_name || null,
+      code: form.code.trim() || null,
       idno: form.idno || null,
       legal_address: form.legal_address || null,
       iban: form.iban || null,
@@ -223,6 +239,7 @@ export function ContentCreators() {
   }
 
   async function viewStatements(holder: RightsHolder) {
+    setStatementDetail(null);
     setStatementsFor(holder);
     const response = await adminApi.getCreatorStatements(holder.id);
     setStatements(response.items);
@@ -283,6 +300,19 @@ export function ContentCreators() {
       legal_address: current.legal_address || addressLine,
     }));
     setContactSource("account");
+  }
+  /** Switches to a separate person; fields still holding the account's details are emptied for them. */
+  function chooseOtherContact() {
+    if (contactSource !== "other" && accountPerson) {
+      const same = (a: string, b: string | null | undefined) => Boolean(b) && a.trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+      setForm((current) => ({
+        ...current,
+        contact_person: same(current.contact_person, accountPerson.name) ? "" : current.contact_person,
+        email: same(current.email, accountPerson.email) ? "" : current.email,
+        phone: same(current.phone, accountPerson.phone) ? "" : current.phone,
+      }));
+    }
+    setContactSource("other");
   }
   const fieldError = (key: string) => errors[key]?.[0];
 
@@ -404,6 +434,24 @@ export function ContentCreators() {
             ) : null}
 
             <Section title="Identificare">
+              <Field
+                label="ID titular"
+                error={fieldError("code")}
+                hint={
+                  editing
+                    ? "Apare în rapoarte și în ID-urile contractelor (ex. T0609-C001). Șterge-l ca să revii la cel generat."
+                    : "Gol = se generează automat (T0001, T0002…). Apare în rapoarte și în ID-urile contractelor."
+                }
+              >
+                <Input
+                  value={form.code}
+                  onChange={(event) => set("code", event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                  placeholder="T0609"
+                  maxLength={16}
+                  className="font-mono"
+                />
+              </Field>
+              <div className="hidden md:block" aria-hidden="true" />
               <Field label={t("creators.form.name")} error={fieldError("name")}>
                 <Input value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="Kantora Film" />
               </Field>
@@ -500,29 +548,29 @@ export function ContentCreators() {
             </Section>
 
             <Section title="Contact">
-              <div className="flex flex-col gap-2 md:col-span-2">
-                <Label>Persoana de contact</Label>
-                <div className="flex w-fit flex-wrap rounded-md border p-0.5 text-sm" role="radiogroup" aria-label="Persoana de contact">
-                  {([["account", accountPerson ? `Utilizatorul contului (${accountPerson.label})` : "Utilizatorul contului"], ["other", "Altcineva"]] as const).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      role="radio"
-                      aria-checked={contactSource === value}
-                      disabled={value === "account" && !accountPerson}
-                      title={value === "account" && !accountPerson ? "Alege întâi un cont în „Cont de acces”." : undefined}
-                      onClick={() => (value === "account" ? fillContactFromAccount() : setContactSource("other"))}
-                      className={`rounded px-3 py-1 disabled:cursor-not-allowed disabled:opacity-50 ${contactSource === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"}`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {contactSource === "account" && accountPerson
-                    ? "Datele de mai jos sunt precompletate din contul ales; le poți corecta."
-                    : "O persoană separată de contul de acces (ex. contabilul sau directorul)."}
+              <div className="space-y-2 md:col-span-2" role="radiogroup" aria-label="Cine este persoana de contact">
+                <p className="text-sm text-muted-foreground">
+                  Cu cine vorbim despre contract, rapoarte și plăți?
                 </p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <ContactChoice
+                    checked={contactSource === "account"}
+                    disabled={!accountPerson}
+                    title="Titularul contului de acces"
+                    description={
+                      accountPerson
+                        ? `Folosim datele lui ${accountPerson.name || accountPerson.email} (${accountPerson.email}).`
+                        : "Leagă întâi un cont în „Cont de acces” de mai sus."
+                    }
+                    onSelect={fillContactFromAccount}
+                  />
+                  <ContactChoice
+                    checked={contactSource === "other"}
+                    title="O altă persoană"
+                    description="De ex. directorul sau contabilul companiei. Completezi datele de mai jos."
+                    onSelect={chooseOtherContact}
+                  />
+                </div>
               </div>
               <Field label={t("creators.form.contact_person")} error={fieldError("contact_person")}>
                 <Input value={form.contact_person} onChange={(event) => set("contact_person", event.target.value)} />
@@ -559,33 +607,53 @@ export function ContentCreators() {
         title={statementsFor ? `${t("creators.statements")} — ${statementsFor.name}` : t("creators.statements")}
         size="lg"
       >
-        {statements.length === 0 ? (
+        {statementDetail ? (
+          <StatementDetailView detail={statementDetail} onBack={() => setStatementDetail(null)} />
+        ) : statements.length === 0 ? (
           <div className="text-sm text-muted-foreground">Nu există statemente încă.</div>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Lună</TableHead>
-                <TableHead className="text-right">Venit USD</TableHead>
-                <TableHead className="text-right">Costuri USD</TableHead>
-                <TableHead className="text-right">Plată USD</TableHead>
-                <TableHead className="text-right">Profit USD</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {statements.map((statement) => (
-                <TableRow key={statement.id}>
-                  <TableCell>{statement.month}</TableCell>
-                  <TableCell className="text-right">{statement.revenue_usd.toFixed(2)}</TableCell>
-                  <TableCell className="text-right">{statement.costs_usd.toFixed(2)}</TableCell>
-                  <TableCell className="text-right">{statement.payout_usd.toFixed(2)}</TableCell>
-                  <TableCell className="text-right">{statement.profit_usd.toFixed(2)}</TableCell>
-                  <TableCell>{statement.is_locked ? "lock" : "open"}</TableCell>
+          <div className="space-y-3">
+            <p className="text-xs text-muted-foreground">Apasă pe o lună ca să vezi detaliile pe fiecare film.</p>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Lună</TableHead>
+                  <TableHead className="text-right">Venit USD</TableHead>
+                  <TableHead className="text-right">Costuri USD</TableHead>
+                  <TableHead className="text-right">Plată USD</TableHead>
+                  <TableHead className="text-right">Profit USD</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="w-8" />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {statements.map((statement) => (
+                  <TableRow
+                    key={statement.id}
+                    className="cursor-pointer"
+                    tabIndex={0}
+                    onClick={() => void openStatement(statement.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        void openStatement(statement.id);
+                      }
+                    }}
+                  >
+                    <TableCell className="font-medium">{monthName(statement.month)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{statement.revenue_usd.toFixed(2)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{statement.costs_usd.toFixed(2)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{statement.payout_usd.toFixed(2)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{statement.profit_usd.toFixed(2)}</TableCell>
+                    <TableCell>{statement.is_locked ? "Închisă" : "Deschisă"}</TableCell>
+                    <TableCell className="text-right text-muted-foreground">
+                      {loadingStatementId === statement.id ? "…" : <ChevronRightIcon className="ml-auto h-4 w-4" />}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         )}
       </Modal>
     </div>
@@ -828,6 +896,162 @@ function AccessCard({
   );
 }
 
+const monthName = (month: string) => {
+  const [year, m] = month.split("-").map(Number);
+  if (!year || !m) return month;
+  const label = new Date(year, m - 1, 1).toLocaleDateString("ro-RO", { month: "long", year: "numeric" });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
+
+function formatWatchTime(seconds: number) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.round((seconds % 3600) / 60);
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+
+function StatementDetailView({
+  detail,
+  onBack,
+}: {
+  detail: Awaited<ReturnType<typeof adminApi.getCreatorStatementDetail>>;
+  onBack: () => void;
+}) {
+  const { statement, items } = detail;
+  const usd = (value: number) => value.toFixed(2);
+  const totals = [
+    { label: "Venit", value: statement.revenue_usd, tone: "" },
+    { label: "Costuri", value: statement.costs_usd, tone: "" },
+    { label: "Plată titular", value: statement.payout_usd, tone: "text-emerald-700 dark:text-emerald-400" },
+    { label: "Profit", value: statement.profit_usd, tone: "" },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
+          <ArrowLeftIcon className="h-4 w-4" />
+          Toate lunile
+        </Button>
+        <span className="text-sm text-muted-foreground">
+          {monthName(statement.month)} · {statement.is_locked ? "închisă" : "deschisă"} · comision platformă {statement.platform_fee_percent}%
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {totals.map((item) => (
+          <div key={item.label} className="rounded-lg border p-3">
+            <p className="text-xs text-muted-foreground">{item.label}</p>
+            <p className={`mt-1 text-lg font-semibold tabular-nums ${item.tone}`}>{usd(item.value)} USD</p>
+          </div>
+        ))}
+      </div>
+
+      {items.length === 0 ? (
+        <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+          Nu există detalii pe filme pentru această lună.
+        </p>
+      ) : (
+        <div className="divide-y rounded-lg border">
+          {items.map((item) => (
+            <div key={item.id} className="space-y-2 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-medium">{item.title}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {[item.format, `${item.views} vizionări`, formatWatchTime(item.watch_time_seconds), `${item.bandwidth_gb.toFixed(2)} GB`]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs text-muted-foreground">Plată titular</p>
+                  <p className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">{usd(item.payout_usd)} USD</p>
+                </div>
+              </div>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4">
+                <div><dt className="text-muted-foreground">Venit</dt><dd className="tabular-nums">{usd(item.revenue_usd)}</dd></div>
+                <div>
+                  <dt className="text-muted-foreground">Costuri</dt>
+                  <dd className="tabular-nums" title={`Stocare ${usd(item.storage_cost_usd)} · livrare ${usd(item.delivery_cost_usd)} · DRM ${usd(item.drm_cost_usd)}`}>
+                    {usd(item.costs_usd)}
+                  </dd>
+                </div>
+                <div><dt className="text-muted-foreground">Stocare / livrare / DRM</dt><dd className="tabular-nums">{usd(item.storage_cost_usd)} / {usd(item.delivery_cost_usd)} / {usd(item.drm_cost_usd)}</dd></div>
+                <div><dt className="text-muted-foreground">Profit</dt><dd className="tabular-nums">{usd(item.profit_usd)}</dd></div>
+              </dl>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Sume în USD. Plata titularului se împarte pe filme proporțional cu venitul fiecăruia, deci rândurile însumate dau totalul lunii.
+      </p>
+    </div>
+  );
+}
+
+function ContactChoice({
+  checked,
+  disabled = false,
+  title,
+  description,
+  onSelect,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  title: string;
+  description: string;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={onSelect}
+      className={`flex items-start gap-3 rounded-lg border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+        checked ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/50"
+      }`}
+    >
+      <span
+        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+          checked ? "border-primary" : "border-input"
+        }`}
+      >
+        {checked ? <span className="h-2 w-2 rounded-full bg-primary" /> : null}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="mt-0.5 block break-words text-xs text-muted-foreground">{description}</span>
+      </span>
+    </button>
+  );
+}
+
+/** Closes a dropdown when the user clicks or taps anywhere outside it, or presses Escape. */
+function useDismiss(ref: RefObject<HTMLElement>, isOpen: boolean, close: () => void) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        // Only the dropdown closes, not the dialog around it.
+        event.stopPropagation();
+        close();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [ref, isOpen, close]);
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-3">
@@ -870,6 +1094,9 @@ function UserSelect({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const closePicker = useMemo(() => () => setIsOpen(false), []);
+  useDismiss(containerRef, isOpen, closePicker);
   const selectedUser = users.find((user) => user.id === selectedId) ?? null;
   const filteredUsers = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -885,7 +1112,7 @@ function UserSelect({
   }, [query, users]);
 
   return (
-    <div className="relative">
+    <div ref={containerRef} className="relative">
       <Button
         type="button"
         variant="outline"
@@ -899,7 +1126,7 @@ function UserSelect({
       </Button>
 
       {isOpen ? (
-        <div className="absolute left-0 top-11 z-40 w-full min-w-[340px] overflow-hidden rounded-xl border bg-popover shadow-xl">
+        <div className="absolute left-0 top-11 z-40 w-full min-w-[min(340px,calc(100vw-2rem))] overflow-hidden rounded-xl border bg-popover shadow-xl">
           <div className="flex items-center gap-2 border-b px-3 py-2">
             <SearchIcon className="h-4 w-4 text-muted-foreground" />
             <input
@@ -983,6 +1210,9 @@ function ContentMultiSelect({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const closePicker = useMemo(() => () => setIsOpen(false), []);
+  useDismiss(containerRef, isOpen, closePicker);
   const selectedItems = useMemo(
     () => selectedIds.map((id) => items.find((item) => item.id === id)).filter((item): item is AdminContent => Boolean(item)),
     [items, selectedIds],
@@ -1018,7 +1248,7 @@ function ContentMultiSelect({
   }
 
   return (
-    <div className="relative space-y-3">
+    <div ref={containerRef} className="relative space-y-3">
       <Button
         type="button"
         variant="outline"

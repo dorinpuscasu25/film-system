@@ -4,7 +4,10 @@ namespace Tests\Feature\Api;
 
 use App\Models\Content;
 use App\Models\ContentCreator;
+use App\Models\CreatorContractVersion;
 use App\Models\CreatorFiscalProfile;
+use App\Models\CreatorMonthlyStatement;
+use App\Models\VideoMonthlyCost;
 use App\Models\PersonalAccessToken;
 use App\Models\User;
 use App\Services\RightsReportingService;
@@ -309,6 +312,66 @@ class RightsHolderApiTest extends TestCase
     private function holderIdsOf(Content $content): array
     {
         return DB::table('content_creator_assignments')->where('content_id', $content->id)->pluck('content_creator_id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    public function test_the_titular_id_can_be_set_and_its_contract_ids_follow_it(): void
+    {
+        $holder = ContentCreator::query()->create(['name' => '609 FILM']);
+        $this->assertSame(sprintf('T%04d', $holder->id), $holder->fresh()->code);
+        $contract = CreatorContractVersion::query()->create([
+            'content_creator_id' => $holder->id, 'content_id' => $this->carbon->id, 'share_percent' => 50,
+            'effective_from' => '2026-01-01', 'status' => 'active',
+        ]);
+        $this->assertSame($holder->fresh()->code.'-C001', $contract->contract_code);
+
+        $this->patchJson("/api/v1/admin/content-creators/{$holder->id}", ['name' => '609 FILM', 'code' => ' t0609 '], $this->auth())
+            ->assertOk()
+            ->assertJsonPath('creator.code', 'T0609');
+        $this->assertSame('T0609-C001', $contract->fresh()->contract_code);
+
+        // Another titular cannot take it, and only letters and digits are accepted.
+        $other = ContentCreator::query()->create(['name' => 'Alt titular']);
+        $this->patchJson("/api/v1/admin/content-creators/{$other->id}", ['name' => 'Alt titular', 'code' => 'T0609'], $this->auth())
+            ->assertUnprocessable()->assertJsonValidationErrors('code');
+        $this->patchJson("/api/v1/admin/content-creators/{$other->id}", ['name' => 'Alt titular', 'code' => 'T 06/09'], $this->auth())
+            ->assertUnprocessable()->assertJsonValidationErrors('code');
+
+        // Saving without a code leaves it alone; a new titular can be created with its own.
+        $this->patchJson("/api/v1/admin/content-creators/{$holder->id}", ['name' => '609 FILM SRL'], $this->auth())->assertOk();
+        $this->assertSame('T0609', $holder->fresh()->code);
+        $this->postJson('/api/v1/admin/content-creators', ['name' => 'Nou', 'code' => 'T0777'], $this->auth())
+            ->assertCreated()->assertJsonPath('creator.code', 'T0777');
+    }
+
+    public function test_a_monthly_statement_opens_per_title_and_the_payout_adds_up(): void
+    {
+        $holder = ContentCreator::query()->create(['name' => 'Titular', 'platform_fee_percent' => 50]);
+        $other = Content::query()->whereKeyNot($this->carbon->id)->firstOrFail();
+        foreach ([[$this->carbon, 60.0, 120], [$other, 40.0, 30]] as [$content, $revenue, $views]) {
+            VideoMonthlyCost::query()->create([
+                'content_id' => $content->id, 'content_creator_id' => $holder->id, 'month' => '2026-11',
+                'storage_cost_usd' => 1, 'delivery_cost_usd' => 2, 'drm_cost_usd' => 0.5,
+                'revenue_usd' => $revenue, 'profit_usd' => $revenue - 3.5, 'meta' => ['views' => $views, 'watch_time_seconds' => 3600],
+            ]);
+        }
+        $statement = CreatorMonthlyStatement::query()->create([
+            'content_creator_id' => $holder->id, 'month' => '2026-11', 'revenue_usd' => 100, 'costs_usd' => 7,
+            'payout_usd' => 50, 'profit_usd' => 93, 'meta' => ['content_ids' => [$this->carbon->id, $other->id]],
+        ]);
+
+        $response = $this->getJson("/api/v1/admin/content-creators/{$holder->id}/statements/{$statement->id}", $this->auth())
+            ->assertOk()
+            ->assertJsonPath('statement.month', '2026-11')
+            ->assertJsonCount(2, 'items')
+            ->assertJsonPath('items.0.content_id', $this->carbon->id)
+            ->assertJsonPath('items.0.views', 120);
+        $this->assertEqualsWithDelta(30.0, $response->json('items.0.payout_usd'), 0.001);
+        $this->assertEqualsWithDelta(50.0, collect($response->json('items'))->sum('payout_usd'), 0.001);
+        $this->assertEqualsWithDelta(3.5, $response->json('items.1.costs_usd'), 0.001);
+
+        // A statement of another titular is not reachable through this one.
+        $stranger = ContentCreator::query()->create(['name' => 'Altul']);
+        $this->getJson("/api/v1/admin/content-creators/{$stranger->id}/statements/{$statement->id}", $this->auth())->assertNotFound();
     }
 
     private function auth(): array

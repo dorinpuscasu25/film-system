@@ -7,9 +7,11 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Http\Controllers\Api\ApiController;
 use App\Models\Content;
 use App\Models\ContentCreator;
+use App\Models\CreatorContractVersion;
 use App\Models\CreatorMonthlyStatement;
 use App\Models\Invitation;
 use App\Models\User;
+use App\Models\VideoMonthlyCost;
 use App\Services\AuditLogService;
 use App\Services\HolderAccessService;
 use App\Services\RightsHolderService;
@@ -40,7 +42,7 @@ class ContentCreatorController extends ApiController
         'platform_fee_percent', 'is_active',
     ];
 
-    /** Legal/fiscal fields written from the form (code is generated, never edited). */
+    /** Legal/fiscal fields written from the form (code: see applyCode()). */
     private const EDITABLE_FIELDS = [
         'name', 'email', 'company_name', 'person_type', 'tax_residency', 'idno', 'legal_address', 'iban', 'bank_name',
         'bank_swift', 'vat_status', 'vat_deductible', 'invoice_vat_rate', 'vat_code', 'contact_person', 'phone',
@@ -85,6 +87,7 @@ class ContentCreatorController extends ApiController
                 'platform_fee_percent' => $payload['platform_fee_percent'] ?? 0,
                 'is_active' => $payload['is_active'] ?? true,
             ]);
+            $this->applyCode($creator, $payload);
             if (! empty($payload['content_ids'])) {
                 $creator->assignTitles($payload['content_ids']);
             }
@@ -112,8 +115,9 @@ class ContentCreatorController extends ApiController
 
     public function update(Request $request, ContentCreator $creator): JsonResponse
     {
-        $payload = $this->validatePayload($request);
+        $payload = $this->validatePayload($request, $creator);
         DB::transaction(function () use ($payload, $creator, $request): void {
+            $this->applyCode($creator, $payload);
             $creator->fill([
                 ...$this->holderAttributes($payload, $creator),
                 'platform_fee_percent' => $payload['platform_fee_percent'] ?? $creator->platform_fee_percent,
@@ -209,6 +213,59 @@ class ContentCreatorController extends ApiController
     }
 
     /**
+     * One monthly statement broken down per title and format: views, watch time, revenue, the
+     * hosting costs and the titular's payout. The payout is shared out by revenue, so the rows add
+     * up to the statement's total.
+     */
+    public function statementDetail(ContentCreator $creator, CreatorMonthlyStatement $statement): JsonResponse
+    {
+        abort_unless((int) $statement->content_creator_id === (int) $creator->id, Response::HTTP_NOT_FOUND);
+
+        $contentIds = array_map('intval', (array) data_get($statement->meta, 'content_ids', []));
+        $rows = VideoMonthlyCost::query()
+            ->with(['content:id,original_title,slug', 'format'])
+            ->where('month', $statement->month)
+            ->whereIn('content_id', $contentIds)
+            ->orderByDesc('revenue_usd')
+            ->get();
+        $totalRevenue = (float) $rows->sum('revenue_usd');
+        $payout = (float) $statement->payout_usd;
+
+        return response()->json([
+            'statement' => [
+                'id' => $statement->id,
+                'month' => $statement->month,
+                'revenue_usd' => (float) $statement->revenue_usd,
+                'costs_usd' => (float) $statement->costs_usd,
+                'payout_usd' => $payout,
+                'profit_usd' => (float) $statement->profit_usd,
+                'is_locked' => (bool) $statement->is_locked,
+                'platform_fee_percent' => (float) $creator->platform_fee_percent,
+            ],
+            'items' => $rows->map(function (VideoMonthlyCost $row) use ($totalRevenue, $payout): array {
+                $costs = $row->storage_cost_usd + $row->delivery_cost_usd + $row->drm_cost_usd;
+
+                return [
+                    'id' => $row->id,
+                    'content_id' => $row->content_id,
+                    'title' => $row->content?->original_title ?? "Film #{$row->content_id}",
+                    'format' => data_get($row->meta, 'quality') ?? $row->format?->quality ?? null,
+                    'views' => (int) data_get($row->meta, 'views', 0),
+                    'watch_time_seconds' => (int) data_get($row->meta, 'watch_time_seconds', 0),
+                    'bandwidth_gb' => (float) data_get($row->meta, 'bandwidth_gb', 0),
+                    'revenue_usd' => $row->revenue_usd,
+                    'storage_cost_usd' => $row->storage_cost_usd,
+                    'delivery_cost_usd' => $row->delivery_cost_usd,
+                    'drm_cost_usd' => $row->drm_cost_usd,
+                    'costs_usd' => round($costs, 4),
+                    'payout_usd' => $totalRevenue > 0 ? round($payout * $row->revenue_usd / $totalRevenue, 4) : 0.0,
+                    'profit_usd' => $row->profit_usd,
+                ];
+            })->values(),
+        ]);
+    }
+
+    /**
      * The submitted legal/payment fields; on update, fields left out keep their value.
      *
      * @return array<string, mixed>
@@ -258,9 +315,40 @@ class ContentCreatorController extends ApiController
         return $attributes;
     }
 
-    private function validatePayload(Request $request): array
+    /**
+     * The titular ID (T0001) is generated, but the admin may set their own (e.g. T0609). The
+     * titular's contract IDs follow it (T0609-C001); sales already reported keep the contract
+     * snapshot they were calculated with.
+     */
+    private function applyCode(ContentCreator $creator, array $payload): void
+    {
+        if (! array_key_exists('code', $payload)) {
+            return;
+        }
+        $code = strtoupper(trim((string) $payload['code']));
+        if ($code === '' && $creator->exists) {
+            $code = sprintf('T%04d', $creator->id);
+        }
+        if ($code === '' || $code === $creator->code) {
+            return;
+        }
+        $previous = $creator->code;
+        $creator->forceFill(['code' => $code])->save();
+        if ($previous) {
+            CreatorContractVersion::query()
+                ->where('content_creator_id', $creator->id)
+                ->where('contract_code', 'like', $previous.'-C%')
+                ->get()
+                ->each(fn (CreatorContractVersion $contract) => $contract->forceFill([
+                    'contract_code' => $code.substr((string) $contract->contract_code, strlen($previous)),
+                ])->saveQuietly());
+        }
+    }
+
+    private function validatePayload(Request $request, ?ContentCreator $creator = null): array
     {
         return $request->validate([
+            'code' => ['sometimes', 'nullable', 'string', 'max:16', 'regex:/^\s*[A-Za-z0-9]+\s*$/', Rule::unique('content_creators', 'code')->ignore($creator?->id)],
             'user_id' => ['nullable', 'integer', 'exists:users,id'],
             // On create: invite = account + emailed invitation, user = link user_id, none = no login.
             'access_mode' => ['sometimes', 'nullable', Rule::in(['invite', 'user', 'none'])],
@@ -288,6 +376,8 @@ class ContentCreatorController extends ApiController
             'content_ids' => ['nullable', 'array'],
             'content_ids.*' => ['integer'],
         ], [
+            'code.regex' => 'ID-ul titularului poate conține doar litere și cifre (ex. T0609).',
+            'code.unique' => 'Acest ID este deja folosit de alt titular.',
             'iban.regex' => 'IBAN-ul nu pare valid (ex. MD24AG000225100013104168).',
             'bank_swift.regex' => 'Codul SWIFT/BIC are 8 sau 11 caractere (ex. AGRNMD2X).',
         ]);
