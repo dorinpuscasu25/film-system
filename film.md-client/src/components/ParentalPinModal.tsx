@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldIcon } from 'lucide-react';
+import { PasswordInput } from "./PasswordInput";
 
 interface Props {
   /** Profile id whose PIN we're verifying */
@@ -60,9 +61,8 @@ export function ParentalPinModal({ profileId, apiBase, authToken, onUnlocked, on
           <h2 className="text-lg font-semibold text-white">{t('parental.unlock_title')}</h2>
         </div>
         <p className="text-sm text-white/70 mb-4">{t('parental.unlock_description')}</p>
-        <input
+        <PasswordInput
           autoFocus
-          type="password"
           inputMode="numeric"
           pattern="\d*"
           maxLength={6}
@@ -71,7 +71,7 @@ export function ParentalPinModal({ profileId, apiBase, authToken, onUnlocked, on
           onKeyDown={(e) => {
             if (e.key === 'Enter') void submit();
           }}
-          className="w-full text-center tracking-[0.5em] text-2xl bg-white/5 border border-white/15 rounded-lg py-3 text-white"
+          className="w-full pl-12 text-center tracking-[0.5em] text-2xl bg-white/5 border border-white/15 rounded-lg py-3 text-white"
           placeholder="••••"
         />
         {error && <div className="mt-2 text-sm text-red-400">{error}</div>}

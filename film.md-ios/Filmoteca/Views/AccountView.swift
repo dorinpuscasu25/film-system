@@ -796,8 +796,7 @@ private struct DeleteAccountSheet: View {
                 }
 
                 Section(app.tr("Confirmare")) {
-                    SecureField(app.tr("Parola actuală"), text: $password)
-                        .textContentType(.password)
+                    RevealableSecureField(placeholder: app.tr("Parola actuală"), text: $password, contentType: .password, showLabel: app.tr("Arată parola"), hideLabel: app.tr("Ascunde parola"))
                     Toggle(isOn: $acknowledged) {
                         Text(app.tr("Înțeleg că pierd soldul și filmele cumpărate"))
                             .font(.subheadline)
@@ -891,9 +890,9 @@ private struct PasswordSettingsSheet: View {
         NavigationStack {
             Form {
                 Section(app.tr("Schimbă parola")) {
-                    SecureField(app.tr("Parola actuală"), text: $currentPassword)
-                    SecureField(app.tr("Parola nouă"), text: $newPassword)
-                    SecureField(app.tr("Confirmă parola nouă"), text: $confirmation)
+                    RevealableSecureField(placeholder: app.tr("Parola actuală"), text: $currentPassword, contentType: .password, showLabel: app.tr("Arată parola"), hideLabel: app.tr("Ascunde parola"))
+                    RevealableSecureField(placeholder: app.tr("Parola nouă"), text: $newPassword, contentType: .newPassword, showLabel: app.tr("Arată parola"), hideLabel: app.tr("Ascunde parola"))
+                    RevealableSecureField(placeholder: app.tr("Confirmă parola nouă"), text: $confirmation, contentType: .newPassword, showLabel: app.tr("Arată parola"), hideLabel: app.tr("Ascunde parola"))
                     Text(app.t("password_min_length"))
                         .font(.caption)
                         .foregroundStyle(FilmotecaTheme.muted)

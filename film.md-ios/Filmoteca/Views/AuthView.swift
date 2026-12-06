@@ -284,7 +284,7 @@ private struct PasswordField: View {
 /// A secure field whose content can be revealed. Both inputs stay mounted and
 /// focus moves between them on toggle, so the keyboard stays up and nothing
 /// typed is lost. Focus is bound to the inputs only, never to the toggle.
-private struct RevealableSecureField: View {
+struct RevealableSecureField: View {
     let placeholder: String
     @Binding var text: String
     let contentType: UITextContentType

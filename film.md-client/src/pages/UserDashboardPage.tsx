@@ -13,6 +13,7 @@ import { getFullCatalog } from "../lib/storefront";
 import { deleteCurrentAccount, fetchContinueWatching } from "../lib/session";
 import { resizedImageUrl } from "../lib/images";
 import { Movie } from "../types";
+import { PasswordInput } from "../components/PasswordInput";
 
 const DASHBOARD_TABS = ["myfilms", "favorites", "wallet", "settings"];
 
@@ -591,8 +592,7 @@ export function UserDashboardPage() {
                 <div className="grid max-w-xl gap-4">
                   <div>
                     <label className="mb-2 block text-sm font-medium text-gray-400">{t("dashboard.current_password")}</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       value={currentPassword}
                       onChange={(event) => setCurrentPassword(event.target.value)}
                       className="w-full rounded-lg border border-white/10 bg-surface px-4 py-3 text-white outline-none focus:border-accent"
@@ -601,8 +601,7 @@ export function UserDashboardPage() {
                   </div>
                   <div>
                     <label className="mb-2 block text-sm font-medium text-gray-400">{t("dashboard.new_password")}</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       value={newPassword}
                       onChange={(event) => setNewPassword(event.target.value)}
                       className="w-full rounded-lg border border-white/10 bg-surface px-4 py-3 text-white outline-none focus:border-accent"
@@ -611,8 +610,7 @@ export function UserDashboardPage() {
                   </div>
                   <div>
                     <label className="mb-2 block text-sm font-medium text-gray-400">{t("dashboard.confirm_new_password")}</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       value={confirmPassword}
                       onChange={(event) => setConfirmPassword(event.target.value)}
                       className="w-full rounded-lg border border-white/10 bg-surface px-4 py-3 text-white outline-none focus:border-accent"
@@ -728,8 +726,7 @@ export function UserDashboardPage() {
                 <label className="mb-2 block text-sm font-medium text-gray-400">
                   {t("dashboard.current_password")}
                 </label>
-                <input
-                  type="password"
+                <PasswordInput
                   value={deletePassword}
                   onChange={(event) => setDeletePassword(event.target.value)}
                   className="w-full rounded-lg border border-white/10 bg-black/40 px-4 py-3 text-white outline-none focus:border-red-500/60"

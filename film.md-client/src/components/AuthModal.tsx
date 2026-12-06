@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeftIcon, EyeIcon, EyeOffIcon, MailIcon, RefreshCcwIcon, ShieldCheckIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, MailIcon, RefreshCcwIcon, ShieldCheckIcon, XIcon } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
 import { correctPopularEmailAddress } from "../lib/emailAddress";
 import { confirmPasswordReset, requestPasswordReset, type LoginChallengePayload } from "../lib/session";
 import { BrandLogo } from './BrandMark';
+import { PasswordInput } from "./PasswordInput";
 
 export function AuthModal() {
   const {
@@ -27,7 +28,6 @@ export function AuthModal() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [code, setCode] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -143,7 +143,6 @@ export function AuthModal() {
     setInfoMessage(null);
     setCorrectedEmail(null);
     setCode("");
-    setShowPassword(false);
 
     if (pendingRegistration) {
       clearPendingRegistration();
@@ -321,8 +320,7 @@ export function AuthModal() {
                   <ShieldCheckIcon className="mt-0.5 h-5 w-5 shrink-0 text-amber-200" />
                   <p className="text-sm text-amber-100">{t("auth.new_password_intro")}</p>
                 </div>
-                <input
-                  type="password"
+                <PasswordInput
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
                   placeholder={t("auth.new_password")}
@@ -331,8 +329,7 @@ export function AuthModal() {
                   className="w-full rounded-lg border border-white/10 bg-surfaceHover px-4 py-3 text-white placeholder-gray-500 transition-colors focus:border-accent focus:outline-none"
                   required
                 />
-                <input
-                  type="password"
+                <PasswordInput
                   value={newPasswordConfirm}
                   onChange={(event) => setNewPasswordConfirm(event.target.value)}
                   placeholder={t("auth.new_password_confirm")}
@@ -432,8 +429,7 @@ export function AuthModal() {
                       <label className="mb-2 block text-sm font-medium text-gray-400">
                         {t("auth.new_password")}
                       </label>
-                      <input
-                        type="password"
+                      <PasswordInput
                         value={resetPassword}
                         onChange={(event) => setResetPassword(event.target.value)}
                         autoComplete="new-password"
@@ -557,25 +553,13 @@ export function AuthModal() {
                 ) : null}
               </div>
 
-              <div className="relative">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder={t("auth.password")}
-                  className="w-full rounded-lg border border-white/10 bg-surfaceHover px-4 py-3 pr-12 text-white placeholder-gray-500 transition-colors focus:border-accent focus:outline-none"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((current) => !current)}
-                  aria-label={showPassword ? t("auth.hide_password") : t("auth.show_password")}
-                  title={showPassword ? t("auth.hide_password") : t("auth.show_password")}
-                  className="absolute inset-y-0 right-0 flex w-12 items-center justify-center text-gray-400 transition hover:text-white"
-                >
-                  {showPassword ? <EyeOffIcon className="h-5 w-5" /> : <EyeIcon className="h-5 w-5" />}
-                </button>
-              </div>
+              <PasswordInput
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder={t("auth.password")}
+                className="w-full rounded-lg border border-white/10 bg-surfaceHover px-4 py-3 text-white placeholder-gray-500 transition-colors focus:border-accent focus:outline-none"
+                required
+              />
             </>
           )}
 

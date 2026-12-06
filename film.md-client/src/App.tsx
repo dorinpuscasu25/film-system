@@ -10,6 +10,7 @@ import { AuthModal } from './components/AuthModal';
 import { stripHashRouteFromUrl } from './lib/url';
 import { applyDefaultSeo } from './lib/seo';
 import filmotecaCover from './assets/filmoteca-cover.png';
+import { PasswordInput } from "./components/PasswordInput";
 
 const HomePage = lazy(() => import('./pages/HomePage').then((module) => ({ default: module.HomePage })));
 const ProfileSelectPage = lazy(() => import('./pages/ProfileSelectPage').then((module) => ({ default: module.ProfileSelectPage })));
@@ -120,9 +121,8 @@ function MaintenanceGate({ onUnlock }: { onUnlock: () => void }) {
                 <label htmlFor="maintenance-password" className="text-sm font-medium text-white/80">
                   Parolă
                 </label>
-                <input
+                <PasswordInput
                   id="maintenance-password"
-                  type="password"
                   value={password}
                   onChange={(event) => {
                     setPassword(event.target.value);
