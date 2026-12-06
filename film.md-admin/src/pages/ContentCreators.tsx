@@ -707,6 +707,32 @@ const ACCESS_OPTIONS: Array<{ value: AccessMode; title: string; description: str
   { value: "none", title: "Fără cont", description: "Doar evidență și rapoarte trimise de echipă; contul se poate crea oricând." },
 ];
 
+/** The three ways to give a titular access, as radio cards; the same in "add" and "edit". */
+function AccessOptions({ mode, onSelect }: { mode: AccessMode; onSelect: (mode: AccessMode) => void }) {
+  return (
+    <div className="grid gap-2" role="radiogroup" aria-label="Cont de acces">
+      {ACCESS_OPTIONS.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={mode === option.value}
+          onClick={() => onSelect(option.value)}
+          className={`rounded-lg border p-3 text-left transition ${mode === option.value ? "border-foreground bg-muted/60 ring-1 ring-foreground" : "hover:border-foreground/40"}`}
+        >
+          <span className="flex items-center gap-2 text-sm font-medium">
+            <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${mode === option.value ? "border-foreground" : "border-input"}`}>
+              {mode === option.value ? <span className="h-2 w-2 rounded-full bg-foreground" /> : null}
+            </span>
+            {option.title}
+          </span>
+          <span className="mt-1 block text-xs text-muted-foreground">{option.description}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** "Cont de acces" when adding a titular. */
 function AccessChoice({
   mode, email, fallbackEmail, users, userId, errors, onChange,
@@ -721,26 +747,7 @@ function AccessChoice({
 }) {
   return (
     <div className="space-y-3">
-      <div className="grid gap-2" role="radiogroup" aria-label="Cont de acces">
-        {ACCESS_OPTIONS.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={mode === option.value}
-            onClick={() => onChange({ access_mode: option.value })}
-            className={`rounded-lg border p-3 text-left transition ${mode === option.value ? "border-foreground bg-muted/60 ring-1 ring-foreground" : "hover:border-foreground/40"}`}
-          >
-            <span className="flex items-center gap-2 text-sm font-medium">
-              <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${mode === option.value ? "border-foreground" : "border-input"}`}>
-                {mode === option.value ? <span className="h-2 w-2 rounded-full bg-foreground" /> : null}
-              </span>
-              {option.title}
-            </span>
-            <span className="mt-1 block text-xs text-muted-foreground">{option.description}</span>
-          </button>
-        ))}
-      </div>
+      <AccessOptions mode={mode} onSelect={(value) => onChange({ access_mode: value })} />
       {mode === "invite" ? (
         <Field label="Emailul pe care se trimite invitația" error={errors.email} hint="Dacă există deja un cont cu acest email, titularul se leagă direct de el, fără invitație.">
           <Input type="email" value={email} placeholder={fallbackEmail || "nume@companie.md"} onChange={(event) => onChange({ access_email: event.target.value })} />
@@ -769,7 +776,7 @@ function AccessCard({
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState(defaultEmail);
   const [linkUserId, setLinkUserId] = useState<number | null>(null);
-  const [mode, setMode] = useState<"invite" | "user">("invite");
+  const [mode, setMode] = useState<AccessMode>("none");
 
   async function run(key: string, action: () => Promise<HolderAccessResult>, message: (result: HolderAccessResult) => string, confirmText?: string) {
     if (confirmText && !window.confirm(confirmText)) return;
@@ -791,7 +798,7 @@ function AccessCard({
       : `Invitația pentru ${holder.name} a plecat pe ${result.access.invitation?.email}.`);
 
   return (
-    <div className="space-y-3 rounded-lg border p-4">
+    <div className={`space-y-3 ${access.user || access.invitation ? "rounded-lg border p-4" : ""}`}>
       {error ? <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
 
       {access.user ? (
@@ -859,37 +866,33 @@ function AccessCard({
         </div>
       ) : (
         <div className="space-y-3">
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <UserXIcon className="h-4 w-4" />
-            Titularul nu are încă un cont de acces.
-          </p>
-          <div className="inline-flex rounded-md border p-0.5 text-sm">
-            {([["invite", "Trimite invitație"], ["user", "Leagă utilizator existent"]] as const).map(([value, label]) => (
-              <button key={value} type="button" onClick={() => setMode(value)} className={`rounded px-3 py-1 ${mode === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"}`}>
-                {label}
-              </button>
-            ))}
-          </div>
+          <AccessOptions mode={mode} onSelect={setMode} />
           {mode === "invite" ? (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="nume@companie.md" />
-              <Button disabled={busy !== null || !email.trim()} onClick={() => void invite()}>
-                <SendIcon className="h-4 w-4" />
-                {busy === "invite" ? "Se trimite..." : "Creează cont și invită"}
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <div className="flex-1"><UserSelect users={users} selectedId={linkUserId} onChange={(user) => setLinkUserId(user?.id ?? null)} /></div>
-              <Button
-                disabled={busy !== null || linkUserId === null}
-                onClick={() => linkUserId !== null && void run("link", () => adminApi.linkHolderAccess(holder.id, linkUserId), (result) => `${holder.name} a fost legat de ${result.access.user?.email}.`)}
-              >
-                <LinkIcon className="h-4 w-4" />
-                {busy === "link" ? "Se leagă..." : "Leagă"}
-              </Button>
-            </div>
-          )}
+            <Field label="Emailul pe care se trimite invitația" hint="Dacă există deja un cont cu acest email, titularul se leagă direct de el, fără invitație. Se aplică imediat, fără „Salvează”.">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="nume@companie.md" />
+                <Button className="shrink-0" disabled={busy !== null || !email.trim()} onClick={() => void invite()}>
+                  <SendIcon className="h-4 w-4" />
+                  {busy === "invite" ? "Se trimite..." : "Trimite invitația"}
+                </Button>
+              </div>
+            </Field>
+          ) : null}
+          {mode === "user" ? (
+            <Field label="Utilizator" hint="Se aplică imediat, fără „Salvează”.">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <div className="min-w-0 flex-1"><UserSelect users={users} selectedId={linkUserId} onChange={(user) => setLinkUserId(user?.id ?? null)} /></div>
+                <Button
+                  className="shrink-0"
+                  disabled={busy !== null || linkUserId === null}
+                  onClick={() => linkUserId !== null && void run("link", () => adminApi.linkHolderAccess(holder.id, linkUserId), (result) => `${holder.name} a fost legat de ${result.access.user?.email}.`)}
+                >
+                  <LinkIcon className="h-4 w-4" />
+                  {busy === "link" ? "Se leagă..." : "Leagă"}
+                </Button>
+              </div>
+            </Field>
+          ) : null}
         </div>
       )}
     </div>
