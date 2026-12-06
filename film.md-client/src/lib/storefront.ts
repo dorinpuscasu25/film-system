@@ -111,6 +111,7 @@ interface PublicContentCard {
   audio_locales?: string[] | null;
   subtitle_locales?: string[] | null;
   genres: string[];
+  genre_items?: Array<{ slug: string; label: string; color?: string | null }> | null;
   badges?: PublicBadge[];
   is_free?: boolean;
   poster_url: string;
@@ -408,6 +409,12 @@ async function fetchJson<T>(
   return response.json() as Promise<T>;
 }
 
+function mapGenreLinks(value: PublicContentCard["genre_items"]): Array<{ slug: string; label: string }> {
+  return arrayOf(value ?? [])
+    .filter((genre) => genre && typeof genre.slug === "string" && genre.slug !== "" && typeof genre.label === "string" && isDisplayString(genre.label))
+    .map((genre) => ({ slug: genre.slug, label: genre.label }));
+}
+
 function deriveAccessDuration(offers: Offer[], fallbackPrice: number) {
   const rentalOffer = offers.find((offer) => offer.accessType === "rental");
   if (rentalOffer?.rentalDays) {
@@ -458,6 +465,7 @@ function mapCardToMovie(item: PublicContentCard): Movie {
     originalTitle: item.original_title,
     year,
     genres: compactStrings(item.genres),
+    genreLinks: mapGenreLinks(item.genre_items),
     country: countryNames.join(", ") || item.country_name || item.country_code || "Unknown",
     countryCodes: countryCodes.length > 0 ? countryCodes : (item.country_code ? [item.country_code] : []),
     rating: Number(item.imdb_rating ?? 0),
@@ -518,6 +526,7 @@ function mapDetailToMovie(item: PublicContentDetail): Movie {
     originalTitle: item.original_title,
     year,
     genres: compactStrings(item.genres),
+    genreLinks: mapGenreLinks(item.genre_items),
     country: countryNames.join(", ") || item.country_name || item.country_code || "Unknown",
     countryCodes: countryCodes.length > 0 ? countryCodes : (item.country_code ? [item.country_code] : []),
     rating: Number(item.imdb_rating ?? 0),

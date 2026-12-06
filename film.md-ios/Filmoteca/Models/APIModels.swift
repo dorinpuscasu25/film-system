@@ -190,6 +190,8 @@ struct Content: Codable, Identifiable, Hashable {
     @FlexibleOptionalArray var audioLocales: [String]?
     @FlexibleOptionalArray var subtitleLocales: [String]?
     @FlexibleArray var genres: [String]
+    /// The genres with their slugs (and admin colour), to open the catalog filtered on one.
+    @FlexibleOptionalArray var genreItems: [GenreItemDTO]? = nil
     @FlexibleOptionalArray var badges: [BadgeDTO]?
     let isFree: Bool?
     let posterURL: String
@@ -240,12 +242,25 @@ struct Content: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case slug, type, title, description, genres, badges, cast, crew, videos, seasons, offers, currency
-        case extraTranslations = "extra_translations"
+        case extraTranslations = "extra_translations"; case genreItems = "genre_items"
         case numericID = "id"; case typeLabel = "type_label"; case originalTitle = "original_title"; case shortDescription = "short_description"; case tagline
         case releaseYear = "release_year"; case countryName = "country_name"; case countryNames = "country_names"; case imdbRating = "imdb_rating"; case platformRating = "platform_rating"
         case runtimeMinutes = "runtime_minutes"; case ageRating = "age_rating"; case audioLocales = "audio_locales"; case subtitleLocales = "subtitle_locales"
         case isFree = "is_free"; case posterURL = "poster_url"; case backdropURL = "backdrop_url"
         case heroDesktopURL = "hero_desktop_url"; case heroMobileURL = "hero_mobile_url"; case trailerURL = "trailer_url"; case previewImages = "preview_images"; case premiereEvent = "premiere_event"; case lowestPrice = "lowest_price"
+    }
+}
+
+struct GenreItemDTO: Codable, Hashable { let slug: String; let label: String; var color: String? = nil }
+
+extension Content {
+    /// One catalog route per genre chip on the title page: by slug when the API sends it, else by name.
+    var genreRoutes: [GenreRoute] {
+        let items = (genreItems ?? []).filter { !$0.slug.isEmpty && !$0.label.isEmpty && !$0.label.contains("\\") }
+        if !items.isEmpty {
+            return items.map { GenreRoute(value: $0.slug, label: $0.label, color: $0.color, index: GenreStyle.index(forName: $0.label)) }
+        }
+        return genres.filter { !$0.contains("\\") }.map { GenreRoute(value: $0, label: $0, index: GenreStyle.index(forName: $0)) }
     }
 }
 

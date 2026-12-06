@@ -180,7 +180,12 @@ enum GenreStyle {
 
     /// For places that only know the genre's name (the title page): a stable red shade.
     static func gradient(forName name: String) -> LinearGradient {
-        gradient(hex: nil, index: name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF })
+        gradient(hex: nil, index: index(forName: name))
+    }
+
+    /// The shade index `gradient(forName:)` uses, so a genre's grid can keep its chip's colour.
+    static func index(forName name: String) -> Int {
+        name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
     }
 }
 

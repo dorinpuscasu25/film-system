@@ -165,6 +165,22 @@ class PublicCatalogApiTest extends TestCase
             ->assertJsonPath('items.0.slug', 'hackerville');
     }
 
+    public function test_title_genres_carry_slugs_that_filter_the_catalog(): void
+    {
+        $genre = $this->getJson('/api/v1/public/content/carbon?locale=en')
+            ->assertOk()
+            ->json('genre_items.0');
+
+        $this->assertNotEmpty($genre['slug'] ?? null);
+        $this->assertNotEmpty($genre['label'] ?? null);
+
+        $slugs = collect($this->getJson('/api/v1/public/catalog?locale=en&page_size=50&genre='.urlencode($genre['slug']))
+            ->assertOk()
+            ->json('items'))->pluck('slug');
+
+        $this->assertContains('carbon', $slugs);
+    }
+
     public function test_public_content_returns_localized_detail_payload(): void
     {
         $response = $this->getJson('/api/v1/public/content/carbon?locale=ru');

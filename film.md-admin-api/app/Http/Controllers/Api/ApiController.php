@@ -694,6 +694,15 @@ class ApiController extends Controller
             'audio_locales' => $adminData['audio_locales'],
             'subtitle_locales' => $adminData['subtitle_locales'],
             'genres' => collect($adminData['genres'])->pluck('localized_name')->filter()->values(),
+            // The same genres with their slugs, so the apps can open the catalog filtered on one.
+            'genre_items' => collect($adminData['genres'])
+                ->filter(fn (array $genre) => filled($genre['localized_name'] ?? null))
+                ->map(fn (array $genre) => [
+                    'slug' => $genre['slug'],
+                    'label' => $genre['localized_name'],
+                    'color' => $genre['color'] ?? null,
+                ])
+                ->values(),
             'collections' => collect($adminData['collections'])->pluck('localized_name')->filter()->values(),
             'tags' => collect($adminData['tags'])->pluck('localized_name')->filter()->values(),
             'badges' => collect($adminData['badges'])

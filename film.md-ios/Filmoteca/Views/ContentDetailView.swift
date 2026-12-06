@@ -145,7 +145,24 @@ struct ContentDetailView: View {
                         if let rating = movie.imdbRating, rating > 0 { Label("\(rating, specifier: "%.1f")", systemImage: "star.fill").font(.caption.weight(.heavy)).foregroundStyle(.black).padding(.horizontal, 8).padding(.vertical, 4).background(FilmotecaTheme.goldGradient, in: Capsule()) }
                         Text(movie.metadata)
                     }.font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
-                    ScrollView(.horizontal, showsIndicators: false) { HStack { ForEach(movie.genres.filter { !$0.contains("\\") }, id: \.self) { genre in Text(genre).font(.caption.weight(.bold)).padding(.horizontal, 11).padding(.vertical, 6).background(GenreStyle.gradient(forName: genre).opacity(0.85), in: Capsule()).overlay(Capsule().stroke(.white.opacity(0.2))) } } }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            // Each chip opens every title of that genre.
+                            ForEach(movie.genreRoutes, id: \.value) { route in
+                                NavigationLink(value: route) {
+                                    HStack(spacing: 4) {
+                                        Text(route.label)
+                                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .heavy)).opacity(0.7)
+                                    }
+                                    .font(.caption.weight(.bold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 11).padding(.vertical, 6)
+                                    .background(GenreStyle.gradient(hex: route.color, index: route.index).opacity(0.85), in: Capsule())
+                                    .overlay(Capsule().stroke(.white.opacity(0.2)))
+                                }
+                                .buttonStyle(PressableCardStyle())
+                            }
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18)

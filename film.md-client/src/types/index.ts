@@ -81,6 +81,8 @@ export interface Movie {
   originalTitle: string;
   year: number;
   genres: string[];
+  /** Genres with their slugs, to open the catalog filtered on one. */
+  genreLinks?: Array<{ slug: string; label: string }>;
   country: string;
   countryCodes?: string[];
   rating: number;

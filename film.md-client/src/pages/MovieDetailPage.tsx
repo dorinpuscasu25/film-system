@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   PlayIcon,
@@ -745,8 +745,12 @@ export function MovieDetailPage() {
   const subtitleLabel = formatLocaleList(movie.subtitleLocales, currentLanguage.code);
   const typeLabel = contentTypeLabel(movie, t);
   const typeComparableLabel = comparableLabel(typeLabel);
-  const genreLabels = Array.from(new Set(movie.genres))
-    .filter((genre) => comparableLabel(genre) !== typeComparableLabel);
+  // Each genre opens the catalog filtered on it: by slug when the API sends one, else by name.
+  const genreLinks = (movie.genreLinks && movie.genreLinks.length > 0
+    ? movie.genreLinks
+    : movie.genres.map((genre) => ({ slug: genre, label: genre })))
+    .filter((genre, index, all) => all.findIndex((other) => other.label === genre.label) === index)
+    .filter((genre) => comparableLabel(genre.label) !== typeComparableLabel);
   const movieFacts = [
     runtimeLabel ? { label: t("movie.duration"), value: runtimeLabel } : null,
     movie.ageRating
@@ -839,15 +843,24 @@ export function MovieDetailPage() {
               ) : null}
               <span className="text-gray-300">{movie.year}</span>
               <span className="text-gray-500">•</span>
-              <span className="text-gray-300">{typeLabel}</span>
-              {genreLabels.length > 0 ? (
+              <Link
+                to={`/search?type=${encodeURIComponent(movie.type)}`}
+                className="text-gray-300 underline-offset-4 transition-colors hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              >
+                {typeLabel}
+              </Link>
+              {genreLinks.length > 0 ? (
                 <>
                   <span className="text-gray-500">•</span>
                   <div className="flex flex-wrap gap-2">
-                    {genreLabels.map((genre) => (
-                      <span key={genre} className="rounded border border-white/20 px-2 py-0.5 text-sm text-gray-300">
-                        {genre}
-                      </span>
+                    {genreLinks.map((genre) => (
+                      <Link
+                        key={genre.slug}
+                        to={`/search?genre=${encodeURIComponent(genre.slug)}`}
+                        className="rounded border border-white/20 px-2 py-0.5 text-sm text-gray-300 transition-colors hover:border-white/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      >
+                        {genre.label}
+                      </Link>
                     ))}
                   </div>
                 </>
