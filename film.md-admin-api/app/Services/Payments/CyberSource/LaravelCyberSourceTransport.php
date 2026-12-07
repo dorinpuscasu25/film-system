@@ -25,6 +25,12 @@ class LaravelCyberSourceTransport implements Transport
     /** Endpoints that only answer application/json. */
     protected const JSON_ONLY_PATHS = ['/tss/v2/searches'];
 
+    /**
+     * Path prefixes that only answer application/json: the token service rejects hal+json
+     * with 406 on GET/PATCH payment-instruments (found 2026-12-07, saved card not selectable).
+     */
+    protected const JSON_ONLY_PREFIXES = ['/tms/'];
+
     public function __construct(
         protected Client $signer,
         protected int $timeoutSeconds = 65,
@@ -38,9 +44,7 @@ class LaravelCyberSourceTransport implements Transport
     public function request(string $method, string $path, ?array $body = null): array
     {
         $json = $body === null ? null : json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-        $accept = in_array(strtok($path, '?'), self::JSON_ONLY_PATHS, true)
-            ? 'application/json;charset=utf-8'
-            : 'application/hal+json;charset=utf-8';
+        $accept = $this->jsonOnly($path) ? 'application/json;charset=utf-8' : 'application/hal+json;charset=utf-8';
 
         $request = Http::withHeaders([
             'Accept' => $accept,
@@ -78,5 +82,12 @@ class LaravelCyberSourceTransport implements Transport
         }
 
         return [$status, $decoded];
+    }
+
+    protected function jsonOnly(string $path): bool
+    {
+        $path = (string) strtok($path, '?');
+
+        return in_array($path, self::JSON_ONLY_PATHS, true) || \Illuminate\Support\Str::startsWith($path, self::JSON_ONLY_PREFIXES);
     }
 }

@@ -43,6 +43,25 @@ class CyberSourceTransportTest extends TestCase
         $this->assertInstanceOf(LaravelCyberSourceTransport::class, $factory->transport());
     }
 
+    public function test_the_token_service_and_searches_get_plain_json_and_payments_get_hal_json(): void
+    {
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['id' => 'x'], 200)]);
+        $transport = (new CyberSourceSdkFactory)->transport();
+
+        $transport->request('PATCH', '/tms/v2/customers/C1/payment-instruments/P1', ['default' => true]);
+        $transport->request('GET', '/tms/v2/customers/C1/payment-instruments/P1');
+        $transport->request('POST', '/tss/v2/searches', ['query' => 'x']);
+        $transport->request('GET', '/pts/v2/payments/123');
+
+        $accepts = collect(\Illuminate\Support\Facades\Http::recorded())->map(fn ($pair) => $pair[0]->header('Accept')[0])->all();
+        $this->assertSame([
+            'application/json;charset=utf-8',
+            'application/json;charset=utf-8',
+            'application/json;charset=utf-8',
+            'application/hal+json;charset=utf-8',
+        ], $accepts);
+    }
+
     public function test_the_official_transport_can_be_chosen_in_test_without_mle(): void
     {
         config(['services.cybersource.transport' => 'official']);
