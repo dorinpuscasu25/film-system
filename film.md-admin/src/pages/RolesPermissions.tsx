@@ -1,20 +1,11 @@
 import React, { Fragment, useEffect, useMemo, useState } from "react";
-import { CheckIcon, PlusIcon, ShieldIcon, XIcon } from "lucide-react";
+import { CheckIcon, ShieldIcon, XIcon } from "lucide-react";
 import { Badge } from "../components/shared/Badge";
-import { FormField } from "../components/shared/FormField";
-import { Modal } from "../components/shared/Modal";
 import { useAdmin } from "../hooks/useAdmin";
 import { adminApi } from "../lib/api";
 import { AdminPermission, AdminRole } from "../types";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
-
-interface RoleFormState {
-  name: string;
-  description: string;
-  admin_panel_access: boolean;
-  permission_ids: number[];
-}
 
 function toggleId(values: number[], value: number) {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
@@ -29,14 +20,7 @@ export function RolesPermissions() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [roleForm, setRoleForm] = useState<RoleFormState>({
-    name: "",
-    description: "",
-    admin_panel_access: false,
-    permission_ids: [],
-  });
 
   async function loadData() {
     setIsLoading(true);
@@ -102,37 +86,14 @@ export function RolesPermissions() {
     }
   }
 
-  async function handleCreateRole() {
-    setIsSaving(true);
-    setError(null);
-    setMessage(null);
-
-    try {
-      const response = await adminApi.createRole(roleForm);
-      setIsCreateModalOpen(false);
-      setRoleForm({
-        name: "",
-        description: "",
-        admin_panel_access: false,
-        permission_ids: [],
-      });
-      await loadData();
-      setSelectedRoleId(response.role.id);
-      setMessage("Rolul nou a fost creat.");
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Nu am putut crea rolul.");
-    } finally {
-      setIsSaving(false);
-    }
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div className="page-header">
           <h1 className="page-title">Roluri și permisiuni</h1>
           <p className="page-description">
-            Rolurile de bază pornesc de la <code>Admin</code> și <code>Viewer</code>.
+            Platforma are trei roluri: Administrator (tot panoul), Client (doar site-ul: vede și cumpără filme) și
+            Titular (în admin doar filmele lui și cât aduc; pe site privește filme ca un client).
           </p>
         </div>
 
@@ -143,12 +104,6 @@ export function RolesPermissions() {
               {currentUser?.roles.map((role) => role.name).join(", ")}
             </span>
           </div>
-          {can("settings.manage_roles") ? (
-            <Button onClick={() => setIsCreateModalOpen(true)}>
-              <PlusIcon className="mr-2 h-4 w-4" />
-              Adaugă rol
-            </Button>
-          ) : null}
         </div>
       </div>
 
@@ -259,83 +214,6 @@ export function RolesPermissions() {
           </Card>
         </div>
       )}
-
-      <Modal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        title="Creează rol"
-        size="lg"
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setIsCreateModalOpen(false)}>
-              Anulează
-            </Button>
-            <Button onClick={() => void handleCreateRole()} disabled={isSaving || roleForm.permission_ids.length === 0}>
-              {isSaving ? "Se creează..." : "Creează rolul"}
-            </Button>
-          </>
-        }
-      >
-        <div className="form-grid">
-          <FormField
-            label="Nume rol"
-            value={roleForm.name}
-            onChange={(event) => setRoleForm((current) => ({ ...current, name: event.target.value }))}
-          />
-          <FormField
-            label="Descriere"
-            type="textarea"
-            value={roleForm.description}
-            onChange={(event) =>
-              setRoleForm((current) => ({ ...current, description: event.target.value }))
-            }
-          />
-          <FormField
-            label="Acces în panoul admin"
-            type="toggle"
-            helperText="Permite rolului să intre în dashboard-ul administrativ."
-            checked={roleForm.admin_panel_access}
-            onChange={(event) =>
-              setRoleForm((current) => ({
-                ...current,
-                admin_panel_access: Boolean(event.target.checked),
-              }))
-            }
-          />
-
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Permisiuni</p>
-            <div className="admin-scrollbar max-h-80 space-y-4 overflow-y-auto rounded-md border p-4">
-              {Object.entries(groupedPermissions).map(([group, groupPermissions]) => (
-                <div key={group}>
-                  <h3 className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">{group}</h3>
-                  <div className="grid gap-2 md:grid-cols-2">
-                    {groupPermissions.map((permission) => (
-                      <label key={permission.id} className="flex items-start gap-3 rounded-md border p-3 text-sm">
-                        <input
-                          type="checkbox"
-                          className="mt-1 h-4 w-4 rounded border-input"
-                          checked={roleForm.permission_ids.includes(permission.id)}
-                          onChange={() =>
-                            setRoleForm((current) => ({
-                              ...current,
-                              permission_ids: toggleId(current.permission_ids, permission.id),
-                            }))
-                          }
-                        />
-                        <span>
-                          <span className="block font-medium">{permission.name}</span>
-                          <span className="block text-xs text-muted-foreground">{permission.code}</span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }

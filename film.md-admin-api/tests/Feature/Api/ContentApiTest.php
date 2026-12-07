@@ -71,8 +71,8 @@ class ContentApiTest extends TestCase
 
     public function test_admin_role_can_list_all_content_even_with_scoped_role(): void
     {
-        $adminRole = Role::query()->where('name', 'Admin')->firstOrFail();
-        $producerRole = Role::query()->where('name', 'Producer')->firstOrFail();
+        $adminRole = Role::query()->where('name', 'Administrator')->firstOrFail();
+        $producerRole = Role::query()->where('name', 'Titular')->firstOrFail();
 
         $this->admin->roles()->sync([$adminRole->id, $producerRole->id]);
         $this->admin->syncAssignedContentIds([]);

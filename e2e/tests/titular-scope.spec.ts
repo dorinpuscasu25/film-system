@@ -4,7 +4,7 @@ import { expectJsonFreeOf, expectPageFreeOf, forbiddenForA, showSeedMonth } from
 import { seed } from '../support/seed';
 
 /**
- * Signed in as titular A (Producer linked to titular A): only film A, only A's sales,
+ * Signed in as titular A (login with role Titular, linked to titular A): only film A, only A's sales,
  * never B, never the buyer, never platform or wallet totals — in the screens and in the API behind them.
  */
 const m = seed();
@@ -157,7 +157,7 @@ test.describe('known gaps (fail until the API is fixed)', () => {
 
   test('GET /admin/dashboard does not expose who bought A\'s film', async ({ page }) => {
     // Found by this suite: DashboardController returns recent_transactions / recent_sales with
-    // user {id, name, email} for a scoped Producer. The panel shows them only on Billing (closed to a
+    // user {id, name, email} for a scoped Titular account. The panel shows them only on Billing (closed to a
     // titular), but the API hands them out. Remove test.fail() once the API strips the buyer.
     test.fail(true, 'Dashboard API leaks buyer name/email to a titular (follow-up)');
     await page.goto('/dashboard');

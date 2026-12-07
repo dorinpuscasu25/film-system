@@ -325,7 +325,7 @@ class AuthSecurityTest extends TestCase
         $editor = User::factory()->create(['email' => 'editor@example.com']);
         $editor->roles()->sync([$editorRole->id]);
         [, $token] = PersonalAccessToken::issue($editor, 'test');
-        $adminRole = Role::query()->where('name', 'Admin')->firstOrFail();
+        $adminRole = Role::query()->where('name', 'Administrator')->firstOrFail();
 
         $this->patchJson("/api/v1/admin/users/{$editor->id}", [
             'name' => $editor->name,
@@ -347,7 +347,7 @@ class AuthSecurityTest extends TestCase
             'role_ids' => [$adminRole->id],
         ], ['Authorization' => 'Bearer '.$token])->assertForbidden();
 
-        $this->assertFalse($editor->fresh()->roles->contains('name', 'Admin'));
+        $this->assertFalse($editor->fresh()->roles->contains('name', 'Administrator'));
         $this->assertSame('admin@filmoteca.md', $admin->fresh()->email);
     }
 

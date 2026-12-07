@@ -34,31 +34,10 @@ class RoleController extends ApiController
 
     public function store(Request $request): JsonResponse
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255', 'unique:roles,name'],
-            'description' => ['nullable', 'string', 'max:1000'],
-            'admin_panel_access' => ['sometimes', 'boolean'],
-            'permission_ids' => ['required', 'array'],
-            'permission_ids.*' => ['integer', Rule::exists('permissions', 'id')],
-        ]);
-
-        $role = DB::transaction(function () use ($validated): Role {
-            $role = Role::query()->create([
-                'name' => $validated['name'],
-                'description' => $validated['description'] ?? null,
-                'admin_panel_access' => $validated['admin_panel_access'] ?? false,
-                'is_system' => false,
-                'is_default' => false,
-            ]);
-
-            $role->permissions()->sync($validated['permission_ids']);
-
-            return $role;
-        });
-
+        // Only Administrator, Client and Titular exist (Role::NAMES); no new roles.
         return response()->json([
-            'role' => $this->roleData($role->fresh()),
-        ], Response::HTTP_CREATED);
+            'message' => 'Platforma are doar rolurile Administrator, Client și Titular; nu se pot crea alte roluri.',
+        ], Response::HTTP_UNPROCESSABLE_ENTITY);
     }
 
     public function update(Request $request, Role $role): JsonResponse

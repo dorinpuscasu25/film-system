@@ -128,7 +128,7 @@ class HolderReportDemoTest extends TestCase
 
         // What Studio Demo SRL sees when it logs in: only its films, its share, its settlement.
         $titular = User::factory()->create(['name' => 'Studio Demo SRL (cont titular)', 'email' => 'studio-demo@example.com', 'status' => 'active']);
-        $titular->syncRoleIds([\App\Models\Role::query()->where('name', 'Producer')->value('id')]);
+        $titular->syncRoleIds([\App\Models\Role::query()->where('name', 'Titular')->value('id')]);
         $studio->forceFill(['user_id' => $titular->id])->save();
         [, $holderToken] = PersonalAccessToken::issue($titular, 'demo-holder');
         $own = $this->getJson('/api/v1/admin/finance/report?from=2026-11-01&to=2026-11-30', ['Authorization' => 'Bearer '.$holderToken])->assertOk()

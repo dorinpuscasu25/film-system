@@ -120,7 +120,7 @@ class User extends Authenticatable
     {
         $this->loadMissing('roles');
 
-        if ($this->roles->contains('name', 'Admin')) {
+        if ($this->roles->contains('name', Role::ADMINISTRATOR)) {
             return false;
         }
 

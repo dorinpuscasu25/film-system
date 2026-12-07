@@ -983,7 +983,7 @@ export function Users() {
                   <span className="block truncate font-medium">{user.name}</span>
                   <span className="block truncate text-xs text-muted-foreground">{user.email}</span>
                 </span>
-                {user.roles.some((role) => role.name === "Admin") ? <Badge variant="archived">Admin</Badge> : null}
+                {user.roles.some((role) => role.name === "Administrator") ? <Badge variant="archived">Administrator</Badge> : null}
               </li>
             ))}
           </ul>
@@ -1292,7 +1292,7 @@ export function Users() {
               ) : null}
             </div>
             <p className="text-xs text-muted-foreground">
-              Pentru rolul Producer, utilizatorul va vedea numai filmele bifate.
+              Pentru rolul Titular, utilizatorul va vedea numai filmele bifate.
             </p>
           </div>
         </div>

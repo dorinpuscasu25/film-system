@@ -1033,15 +1033,6 @@ export const adminApi = {
     }>("PATCH", `/admin/users/${userId}/wallet`, { data: payload });
   },
 
-  createRole(payload: {
-    name: string;
-    description?: string;
-    admin_panel_access: boolean;
-    permission_ids: number[];
-  }) {
-    return request<{ role: AdminRole }>("POST", "/admin/roles", { data: payload });
-  },
-
   updateRole(
     roleId: number,
     payload: {

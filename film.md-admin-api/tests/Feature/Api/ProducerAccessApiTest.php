@@ -56,7 +56,7 @@ class ProducerAccessApiTest extends TestCase
         $contents = Content::query()->orderBy('id')->take(2)->get();
         $this->assignedContent = $contents->firstOrFail();
         $this->foreignContent = $contents->skip(1)->firstOrFail();
-        $producerRole = Role::query()->where('name', 'Producer')->firstOrFail();
+        $producerRole = Role::query()->where('name', 'Titular')->firstOrFail();
 
         $this->producer = User::factory()->create([
             'email' => 'producer@example.com',
@@ -143,7 +143,7 @@ class ProducerAccessApiTest extends TestCase
 
     public function test_scoped_commerce_permissions_cannot_bypass_offer_content_scope(): void
     {
-        $producerRole = Role::query()->where('name', 'Producer')->firstOrFail();
+        $producerRole = Role::query()->where('name', 'Titular')->firstOrFail();
         $producerRole->permissions()->syncWithoutDetaching(
             Permission::query()
                 ->whereIn('code', ['commerce.view', 'commerce.edit_offers'])
@@ -246,7 +246,7 @@ class ProducerAccessApiTest extends TestCase
     {
         Mail::fake();
         $admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();
-        $producerRole = Role::query()->where('name', 'Producer')->firstOrFail();
+        $producerRole = Role::query()->where('name', 'Titular')->firstOrFail();
         [, $adminToken] = PersonalAccessToken::issue($admin, 'invite-producer-test');
 
         $inviteResponse = $this->postJson('/api/v1/admin/users/invite', [

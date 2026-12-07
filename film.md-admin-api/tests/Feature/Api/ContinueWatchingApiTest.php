@@ -129,7 +129,7 @@ class ContinueWatchingApiTest extends TestCase
      */
     protected function createViewerAndToken(string $email = 'continue-watching@example.com'): array
     {
-        $viewerRole = Role::query()->where('name', 'Viewer')->firstOrFail();
+        $viewerRole = Role::query()->where('name', 'Client')->firstOrFail();
 
         $user = User::query()->create([
             'name' => 'Continue Watching User',

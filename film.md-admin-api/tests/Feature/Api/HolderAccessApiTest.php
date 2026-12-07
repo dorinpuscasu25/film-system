@@ -45,7 +45,7 @@ class HolderAccessApiTest extends TestCase
         $holder = ContentCreator::query()->findOrFail($response->json('creator.id'));
         $invitation = Invitation::query()->where('content_creator_id', $holder->id)->sole();
         $this->assertSame('pending', $invitation->status);
-        Mail::assertSent(UserInvitationMail::class, fn (UserInvitationMail $mail) => $mail->hasTo('ana@example.com') && $mail->roleNames === ['Producer']);
+        Mail::assertSent(UserInvitationMail::class, fn (UserInvitationMail $mail) => $mail->hasTo('ana@example.com') && $mail->roleNames === ['Titular']);
 
         // The titular's email changes meanwhile: the invitation still knows its titular.
         $holder->forceFill(['email' => 'contabilitate@example.com'])->save();
@@ -56,7 +56,7 @@ class HolderAccessApiTest extends TestCase
 
         $user = User::query()->where('email', 'ana@example.com')->firstOrFail();
         $this->assertSame($user->id, $holder->fresh()->user_id);
-        $this->assertTrue($user->roles()->where('name', 'Producer')->exists());
+        $this->assertTrue($user->roles()->where('name', 'Titular')->exists());
         // It sees the titular's films (they follow the titular, not a copied list).
         $this->assertContains($film->id, $user->fresh()->assignedContentIds());
 
@@ -70,7 +70,7 @@ class HolderAccessApiTest extends TestCase
     {
         $holder = ContentCreator::query()->create(['name' => 'Ion Regizorul', 'email' => 'ion@example.com', 'is_active' => true]);
         $user = User::factory()->create(['email' => 'ion@example.com', 'status' => 'active']);
-        $user->syncRoleIds([Role::query()->where('name', 'Viewer')->value('id')]);
+        $user->syncRoleIds([Role::query()->where('name', 'Client')->value('id')]);
 
         $this->postJson("/api/v1/admin/content-creators/{$holder->id}/access/invite", [], $this->auth())->assertOk()
             ->assertJsonPath('access_result.mode', 'linked')
@@ -78,7 +78,7 @@ class HolderAccessApiTest extends TestCase
 
         Mail::assertNothingSent();
         $this->assertSame($user->id, $holder->fresh()->user_id);
-        $this->assertEqualsCanonicalizing(['Viewer', 'Producer'], $user->fresh()->roles()->pluck('name')->all());
+        $this->assertEqualsCanonicalizing(['Client', 'Titular'], $user->fresh()->roles()->pluck('name')->all());
 
         // A titular that has an account cannot invite someone else before unlinking it.
         $this->postJson("/api/v1/admin/content-creators/{$holder->id}/access/invite", ['email' => 'altcineva@example.com'], $this->auth())
@@ -99,7 +99,7 @@ class HolderAccessApiTest extends TestCase
 
         // Linking an existing account cancels the pending invitation.
         $user = User::factory()->create(['email' => 'manager@example.com', 'status' => 'active']);
-        $user->syncRoleIds([Role::query()->where('name', 'Viewer')->value('id')]);
+        $user->syncRoleIds([Role::query()->where('name', 'Client')->value('id')]);
         $this->postJson("/api/v1/admin/content-creators/{$holder->id}/access/link", ['user_id' => $user->id], $this->auth())->assertOk()
             ->assertJsonPath('access.user.id', $user->id);
         $this->assertSame(0, Invitation::query()->where('content_creator_id', $holder->id)->where('status', 'pending')->count());
@@ -108,7 +108,7 @@ class HolderAccessApiTest extends TestCase
             ->assertJsonPath('access.user', null);
         $this->assertNull($holder->fresh()->user_id);
         // The account stays, without the Producer role it only had for this titular.
-        $this->assertSame(['Viewer'], $user->fresh()->roles()->pluck('name')->all());
+        $this->assertSame(['Client'], $user->fresh()->roles()->pluck('name')->all());
     }
 
     private function auth(): array

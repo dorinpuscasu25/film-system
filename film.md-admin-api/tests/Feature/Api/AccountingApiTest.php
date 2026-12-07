@@ -157,7 +157,7 @@ class AccountingApiTest extends TestCase
      */
     protected function createBuyerWithBillingAddress(string $email, string $countryCode, string $region): array
     {
-        $viewerRole = Role::query()->where('name', 'Viewer')->firstOrFail();
+        $viewerRole = Role::query()->where('name', 'Client')->firstOrFail();
         $buyer = User::factory()->create([
             'email' => $email,
             'status' => 'active',

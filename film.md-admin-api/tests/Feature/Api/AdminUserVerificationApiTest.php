@@ -54,7 +54,7 @@ class AdminUserVerificationApiTest extends TestCase
             ->assertJsonPath('already_verified', false)
             ->assertJsonPath('user.email', 'neconfirmat@example.com')
             ->assertJsonPath('user.status', 'active')
-            ->assertJsonPath('user.roles.0.name', 'Viewer')
+            ->assertJsonPath('user.roles.0.name', 'Client')
             ->assertJsonPath('user.wallet.balance_amount', 20)
             ->assertJsonCount(1, 'user.profiles');
 

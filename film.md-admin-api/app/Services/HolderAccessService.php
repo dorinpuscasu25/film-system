@@ -24,7 +24,8 @@ class HolderAccessService
 {
     public const INVITATION_HOURS = 72;
 
-    public const PRODUCER_ROLE = 'Producer';
+    /** The role of a titular's login (admin: own films only; storefront: like a client). */
+    public const PRODUCER_ROLE = Role::TITULAR;
 
     public function __construct(protected AuditLogService $auditLog) {}
 

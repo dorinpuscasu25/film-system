@@ -125,7 +125,7 @@ class DeviceAuthApiTest extends TestCase
      */
     protected function createViewerAndToken(string $email = 'tv@example.com'): array
     {
-        $viewerRole = Role::query()->where('name', 'Viewer')->firstOrFail();
+        $viewerRole = Role::query()->where('name', 'Client')->firstOrFail();
 
         $user = User::query()->create([
             'name' => 'TV User',

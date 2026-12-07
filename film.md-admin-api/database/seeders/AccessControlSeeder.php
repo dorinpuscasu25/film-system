@@ -6,8 +6,8 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class AccessControlSeeder extends Seeder
 {
@@ -80,10 +80,11 @@ class AccessControlSeeder extends Seeder
                 );
             }
 
+            // The only three roles (Role::NAMES): no others are created.
             $viewer = Role::query()->updateOrCreate(
-                ['name' => 'Viewer'],
+                ['name' => Role::CLIENT],
                 [
-                    'description' => 'Customer role for buying and watching titles.',
+                    'description' => 'Client: vede, cumpără și privește filme pe site.',
                     'is_system' => true,
                     'is_default' => true,
                     'admin_panel_access' => false,
@@ -91,9 +92,9 @@ class AccessControlSeeder extends Seeder
             );
 
             $admin = Role::query()->updateOrCreate(
-                ['name' => 'Admin'],
+                ['name' => Role::ADMINISTRATOR],
                 [
-                    'description' => 'Base admin role with access to the backoffice.',
+                    'description' => 'Administrator: acces complet la panoul de administrare.',
                     'is_system' => true,
                     'is_default' => false,
                     'admin_panel_access' => true,
@@ -101,9 +102,9 @@ class AccessControlSeeder extends Seeder
             );
 
             $producer = Role::query()->updateOrCreate(
-                ['name' => 'Producer'],
+                ['name' => Role::TITULAR],
                 [
-                    'description' => 'Scoped admin role that can view only assigned films and their stats.',
+                    'description' => 'Titular de drepturi: în admin vede doar filmele lui și cât aduc; pe site privește filme ca un client.',
                     'is_system' => true,
                     'is_default' => false,
                     'admin_panel_access' => true,
@@ -112,13 +113,7 @@ class AccessControlSeeder extends Seeder
 
             $viewer->permissions()->sync(
                 Permission::query()
-                    ->whereIn('code', [
-                        'storefront.access',
-                        'wallet.top_up',
-                        'content.purchase',
-                        'content.watch',
-                        'profile.manage',
-                    ])
+                    ->whereIn('code', Role::STOREFRONT_PERMISSIONS)
                     ->pluck('id')
                     ->all(),
             );
@@ -185,6 +180,7 @@ class AccessControlSeeder extends Seeder
                         'content.view_financials',
                         'playback.view_sessions',
                         'advertising.view',
+                        ...Role::STOREFRONT_PERMISSIONS,
                     ])
                     ->pluck('id')
                     ->all(),

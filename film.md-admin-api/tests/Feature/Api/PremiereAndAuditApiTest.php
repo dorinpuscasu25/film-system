@@ -162,7 +162,7 @@ class PremiereAndAuditApiTest extends TestCase
 
     protected function createActiveViewer(string $email): User
     {
-        $viewerRole = Role::query()->where('name', 'Viewer')->firstOrFail();
+        $viewerRole = Role::query()->where('name', 'Client')->firstOrFail();
 
         $user = User::query()->create([
             'name' => 'Premiere Viewer',

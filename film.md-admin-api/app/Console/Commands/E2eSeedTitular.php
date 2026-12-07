@@ -130,7 +130,7 @@ class E2eSeedTitular extends Command
         ];
 
         if (! $production) {
-            $buyer = $this->login("e2e-buyer@{$domain}", 'E2E Cumpărător Confidențial', $password, ['Viewer']);
+            $buyer = $this->login("e2e-buyer@{$domain}", 'E2E Cumpărător Confidențial', $password, [Role::CLIENT]);
             $this->purchases($buyer, $films, $monthStart, $purchases, $wallets);
             $manifest['buyer'] = ['email' => $buyer->email, 'name' => $buyer->name, 'id' => $buyer->id];
             $manifest['holders']['A']['statement'] = $this->statementTotals($holderA, $month);
@@ -179,7 +179,7 @@ class E2eSeedTitular extends Command
             return null;
         }
 
-        return $this->login("e2e-admin@{$domain}", 'E2E Admin', $password, ['Admin']);
+        return $this->login("e2e-admin@{$domain}", 'E2E Admin', $password, [Role::ADMINISTRATOR]);
     }
 
     /** @param  array<int, string>  $roleNames */

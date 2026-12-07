@@ -30,7 +30,7 @@ class AdminUserWalletApiTest extends TestCase
         $this->admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();
         [, $this->adminToken] = PersonalAccessToken::issue($this->admin, 'admin-wallet-test');
 
-        $viewerRole = Role::query()->where('name', 'Viewer')->firstOrFail();
+        $viewerRole = Role::query()->where('name', 'Client')->firstOrFail();
         $this->viewer = User::query()->create([
             'name' => 'Wallet Viewer',
             'email' => 'wallet-viewer@example.com',

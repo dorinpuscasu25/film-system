@@ -58,7 +58,7 @@ class PurchaseReturnTest extends TestCase
             });
         }
         $this->admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();
-        Role::query()->where('name', 'Admin')->firstOrFail()->permissions()->syncWithoutDetaching(
+        Role::query()->where('name', 'Administrator')->firstOrFail()->permissions()->syncWithoutDetaching(
             Permission::query()->where('code', 'commerce.process_refunds')->pluck('id')->all(),
         );
 
@@ -66,7 +66,7 @@ class PurchaseReturnTest extends TestCase
             'name' => 'Client', 'email' => 'client-return@example.com', 'password' => 'password',
             'preferred_locale' => 'ro', 'status' => 'active', 'email_verified_at' => now(),
         ]);
-        $this->customer->roles()->sync([Role::query()->where('name', 'Viewer')->firstOrFail()->id]);
+        $this->customer->roles()->sync([Role::query()->where('name', 'Client')->firstOrFail()->id]);
 
         $content = Content::query()->where('status', Content::STATUS_PUBLISHED)->firstOrFail();
         $this->offer = Offer::query()->where('content_id', $content->id)->where('price_amount', '>', 0)->firstOrFail();

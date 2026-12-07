@@ -54,7 +54,7 @@ class E2eSeedTitularCommandTest extends TestCase
         $this->assertSame($producer->id, (int) $a->user_id);
         $this->assertNull($b->user_id);
         $this->assertNull($c->user_id);
-        $this->assertTrue($producer->fresh('roles')->roles->pluck('name')->contains('Producer'));
+        $this->assertTrue($producer->fresh('roles')->roles->pluck('name')->contains('Titular'));
         $this->assertFalse((bool) $producer->must_change_password);
         $this->assertSame([$manifest['holders']['A']['film']['id']], $a->contents()->pluck('contents.id')->all());
         $this->assertSame(3, ReportingSale::query()->where('calculation_status', 'calculated')->count());
@@ -72,7 +72,7 @@ class E2eSeedTitularCommandTest extends TestCase
         $this->assertFalse(User::query()->where('email', 'like', 'e2e-%')->exists());
 
         $admin = User::factory()->create(['email' => 'real-admin@example.com', 'status' => 'active']);
-        $admin->roles()->sync([Role::query()->where('name', 'Admin')->value('id')]);
+        $admin->roles()->sync([Role::query()->where('name', 'Administrator')->value('id')]);
         $this->artisan('e2e:seed-titular', ['--force' => true, '--actor' => 'real-admin@example.com', '--password' => 'E2e-Test-Password-1!', '--producer-email' => 'ops+titular@example.com'])->assertSuccessful();
 
         // The test films stay off the live storefront until the checklist publishes film A for one purchase.

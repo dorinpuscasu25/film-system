@@ -35,14 +35,14 @@ class PaymentOperationsTest extends TestCase
         $this->seed([AccessControlSeeder::class]);
         $this->admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();
         // The seeded Admin role does not refund by default; production grants it per role.
-        Role::query()->where('name', 'Admin')->firstOrFail()->permissions()->syncWithoutDetaching(
+        Role::query()->where('name', 'Administrator')->firstOrFail()->permissions()->syncWithoutDetaching(
             Permission::query()->where('code', 'commerce.process_refunds')->pluck('id')->all(),
         );
         $this->customer = User::query()->create([
             'name' => 'Client', 'email' => 'client-ops@example.com', 'password' => 'password',
             'preferred_locale' => 'ro', 'status' => 'active', 'email_verified_at' => now(),
         ]);
-        $this->customer->roles()->sync([Role::query()->where('name', 'Viewer')->firstOrFail()->id]);
+        $this->customer->roles()->sync([Role::query()->where('name', 'Client')->firstOrFail()->id]);
     }
 
     public function test_a_legacy_top_up_can_only_be_refunded_by_recording_it_manually(): void

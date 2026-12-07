@@ -5,8 +5,8 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Http\Controllers\Api\ApiController;
 use App\Mail\UserInvitationMail;
 use App\Models\Content;
-use App\Models\EmailVerificationCode;
 use App\Models\ContentCreator;
+use App\Models\EmailVerificationCode;
 use App\Models\Invitation;
 use App\Models\Role;
 use App\Models\User;
@@ -18,6 +18,7 @@ use App\Services\WalletService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -30,7 +31,7 @@ class UserController extends ApiController
     /** Maximum number of accounts one bulk-delete request may target. */
     public const BULK_DELETE_LIMIT = 100;
 
-    private const ADMIN_ROLE = 'Admin';
+    private const ADMIN_ROLE = Role::ADMINISTRATOR;
 
     /** @var array<int, string>|null */
     private ?array $baselinePermissions = null;
@@ -670,9 +671,9 @@ class UserController extends ApiController
      * "users.edit" but not full admin rights must not be able to make anyone
      * (including themselves) an Admin.
      *
-     * @param  \Illuminate\Support\Collection<int, Role>  $roles
+     * @param  Collection<int, Role>  $roles
      */
-    private function assertCanGrantRoles(User $actor, \Illuminate\Support\Collection $roles): void
+    private function assertCanGrantRoles(User $actor, Collection $roles): void
     {
         // Role managers can rewrite any role anyway, so they may grant any role.
         if ($actor->hasPermission('settings.manage_roles')) {

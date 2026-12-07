@@ -34,7 +34,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [mobileNavOpen]);
-  const roleLabel = currentUser?.roles.map((role) => role.name).join(", ") || "Admin";
+  const roleLabel = currentUser?.roles.map((role) => role.name).join(", ") || "Administrator";
   const canClearCache =
     currentUser?.permission_codes.includes("settings.edit_home_curation") ?? false;
 

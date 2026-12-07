@@ -31,7 +31,7 @@ class TopUpAccessLocationTest extends TestCase
             'name' => 'Buyer', 'email' => 'buyer-location@example.com', 'password' => 'password',
             'preferred_locale' => 'ro', 'status' => 'active', 'email_verified_at' => now(),
         ]);
-        $this->user->roles()->sync([Role::query()->where('name', 'Viewer')->firstOrFail()->id]);
+        $this->user->roles()->sync([Role::query()->where('name', 'Client')->firstOrFail()->id]);
         app(WalletService::class)->ensureWallet($this->user);
         app(AccountProfileService::class)->ensureDefaultProfile($this->user);
     }

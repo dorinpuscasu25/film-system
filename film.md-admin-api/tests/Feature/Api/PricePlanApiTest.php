@@ -357,7 +357,7 @@ class PricePlanApiTest extends TestCase
     {
         $plan = $this->createPlan();
         $producer = User::factory()->create(['email' => 'producer-plans@example.com']);
-        $producer->roles()->sync([Role::query()->where('name', 'Producer')->firstOrFail()->id]);
+        $producer->roles()->sync([Role::query()->where('name', 'Titular')->firstOrFail()->id]);
         $producer->syncAssignedContentIds([Content::query()->where('slug', 'carbon')->value('id')]);
         [, $token] = PersonalAccessToken::issue($producer->fresh(), 'producer');
 

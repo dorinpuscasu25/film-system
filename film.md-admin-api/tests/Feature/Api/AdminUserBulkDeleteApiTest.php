@@ -139,7 +139,7 @@ class AdminUserBulkDeleteApiTest extends TestCase
     {
         $firstAdmin = $this->admin();
         $secondAdmin = User::factory()->create(['email' => 'second-admin@example.com']);
-        $secondAdmin->roles()->sync([Role::query()->where('name', 'Admin')->value('id')]);
+        $secondAdmin->roles()->sync([Role::query()->where('name', 'Administrator')->value('id')]);
         $manager = $this->staff('User manager', ['admin.access', 'users.view', 'users.edit', 'users.delete', 'settings.manage_roles']);
 
         $this->postJson('/api/v1/admin/users/bulk-delete', [

@@ -666,7 +666,7 @@ const fmtDate = (value: string | null | undefined) => (value ? accessDate.format
 function accessNotice(name: string, response: HolderAccessResult): string {
   const mode = response.access_result?.mode;
   if (mode === "invited") return `Titularul ${name} a fost creat. Invitația a plecat pe ${response.access.invitation?.email}; contul se creează și se leagă când o acceptă.`;
-  if (mode === "linked") return `Titularul ${name} a fost creat și legat de contul existent ${response.access.user?.email} (are acum rolul Producer).`;
+  if (mode === "linked") return `Titularul ${name} a fost creat și legat de contul existent ${response.access.user?.email} (are acum rolul Titular).`;
   return response.access.user ? `Titularul ${name} a fost creat și legat de ${response.access.user.email}.` : `Titularul ${name} a fost creat, fără cont de acces.`;
 }
 
@@ -703,7 +703,7 @@ function AccessSummary({ access }: { access?: HolderAccess }) {
 
 const ACCESS_OPTIONS: Array<{ value: AccessMode; title: string; description: string }> = [
   { value: "invite", title: "Creează cont și trimite invitație", description: "Titularul primește un email, își alege parola și vede doar filmele și rapoartele lui." },
-  { value: "user", title: "Leagă de un utilizator existent", description: "Contul primește rolul Producer și acces la datele acestui titular." },
+  { value: "user", title: "Leagă de un utilizator existent", description: "Contul primește rolul Titular și acces la datele acestui titular." },
   { value: "none", title: "Fără cont", description: "Doar evidență și rapoarte trimise de echipă; contul se poate crea oricând." },
 ];
 

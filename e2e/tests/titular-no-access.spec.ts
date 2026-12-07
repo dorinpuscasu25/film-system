@@ -15,7 +15,7 @@ test('the menu offers only the titular screens', async ({ page }) => {
   for (const label of ['Utilizatori', 'Titulari', 'Roluri', 'Setări', 'Costuri & venituri', 'Setări prețuri', 'Cupoane', 'Distribuție geografică', 'Taxonomii']) {
     await expect(nav.getByRole('button', { name: label, exact: true }), `menu shows "${label}"`).toHaveCount(0);
   }
-  await expect(page.getByText('Producer', { exact: true })).toBeVisible();
+  await expect(page.getByText('Titular', { exact: true })).toBeVisible();
 });
 
 for (const path of adminOnlyPages) {
@@ -53,5 +53,13 @@ test('the admin-only API refuses titular A', async ({ page }) => {
   for (const [route, method, data] of forbidden) {
     const response = await apiAs(page, method, route, data);
     expect(response.status(), `${method} ${route} answered ${response.status()}`).toBe(403);
+  }
+});
+
+test('as a Titular, A can also use the storefront like a client', async ({ page }) => {
+  await page.goto('/dashboard');
+  for (const route of ['/storefront/account', '/storefront/continue-watching']) {
+    const response = await apiAs(page, 'GET', route);
+    expect(response.status(), `GET ${route} answered ${response.status()}`).toBe(200);
   }
 });

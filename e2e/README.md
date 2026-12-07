@@ -1,7 +1,10 @@
 # E2E: the titular (rights-holder) portal
 
+The platform has three roles: **Administrator** (the whole admin panel), **Client** (the storefront only)
+and **Titular** (in the admin only its own films and what they earn; on the storefront, like a client).
+
 Browser end-to-end tests, in [Playwright](https://playwright.dev), for what a rights holder ("titular",
-role `Producer`) sees in the admin panel, and for the admin steps that feed it. They complement the API
+role `Titular`) sees in the admin panel, and for the admin steps that feed it. They complement the API
 feature tests in `film.md-admin-api/tests` (ProducerAccessApiTest, HolderAccessApiTest,
 HolderReportIntegrityTest, RightsReportingApiTest, ReportingSettlementTest).
 
@@ -13,13 +16,13 @@ The apps' own builds are not touched: this folder has its own `package.json`.
 |---|---|---|
 | `tests/auth.setup.ts` | titular A, admin | Real login screen: password, then the 6-digit code from the email. |
 | `tests/titular-scope.spec.ts` | titular A | Film list = film A only. Film B by URL → API 403 (not just hidden), its financials, subtitles and availability → 403. Dashboard, reporting overview, purchases and settlements show A's sales only (400,00 L gross, 166,67 L net), never titular B, B's film or amounts, the buyer's name or email, platform totals (490,00 / 204,17) or wallet totals. The reporting/analytics API responses behind those screens are scanned too. |
-| `tests/titular-no-access.spec.ts` | titular A | No menu entries for users, titulari, roles, settings, billing…; those URLs bounce to the dashboard; the admin-only API answers 403 (reads and writes: invite users, record payouts, close a month, onboard titulari, create content). |
-| `tests/invitation.spec.ts` | admin, then nobody | Admin invites titular C by email → link from the email → name + password → lands on the scoped dashboard as Producer, sees no films, A's film is refused, the link cannot be used twice, and C shows as linked in Titulari. |
+| `tests/titular-no-access.spec.ts` | titular A | No menu entries for users, titulari, roles, settings, billing…; those URLs bounce to the dashboard; the admin-only API answers 403 (reads and writes: invite users, record payouts, close a month, onboard titulari, create content). The same login can use the storefront API like a client. |
+| `tests/invitation.spec.ts` | admin, then nobody | Admin invites titular C by email → link from the email → name + password → lands on the scoped dashboard with role Titular, sees no films, A's film is refused, the link cannot be used twice, and C shows as linked in Titulari. |
 | `tests/admin-settlement.spec.ts` | admin, then titular A | Admin sees A and B in Decontări, records a 100 MDL payout to A, closes the month; titular A then sees its own statement, closed, with the payout, and still nothing of B. |
 | `tests/monthly-report.spec.ts` | (artisan) | `reporting:send-monthly-reports <month> --force`: A receives exactly one report with its own amount, B exactly one with its own; neither mentions the other or the buyer. A second run without `--force` sends nothing. |
 
 **Known gap, pinned as an expected failure** (`test.fail`, in `titular-scope.spec.ts`): `GET /api/v1/admin/dashboard`
-returns `recent_transactions` / `recent_sales` with the buyer's `{id, name, email}` to a scoped Producer.
+returns `recent_transactions` / `recent_sales` with the buyer's `{id, name, email}` to a scoped titular account.
 The panel only shows them on Billing (closed to titulari), but the API hands them out. When the API is
 fixed, that test "passes unexpectedly" and Playwright fails the run: remove the `test.fail(...)` line then.
 
@@ -31,7 +34,7 @@ In `film.md-admin-api`. Creates, through the same services as the admin screens 
 - titular **A** and titular **B** (`E2E Titular A SRL`, `E2E Titular B SRL`), each with one published film
   (`E2E Film Titular A` with offers of 150 and 250 MDL, `E2E Film Titular B` with 90 MDL), a 50 % contract
   and a fiscal profile (PJ, not a VAT payer, payout threshold 0) from the start of the test month;
-- a **Producer login linked to A** (`e2e-titular-a@<domain>`); B has no login, its report goes to its email;
+- a **login with role Titular linked to A** (`e2e-titular-a@<domain>`); B has no login, its report goes to its email;
 - titular **C** with no account and no film, for the invitation scenario (reset on every run);
 - a **buyer** (`e2e-buyer@<domain>`, `E2E Cumpărător Confidențial`) with wallet balance, who bought both
   of A's offers and B's offer on the 10th, 12th and 14th of the test month;
@@ -148,7 +151,7 @@ Do it with two people if possible: one as admin, one as the test titular. Note t
   php artisan e2e:seed-titular --force --actor=<your admin email> --producer-email=<your mailbox> --password=<a strong one-off password>
   ```
 
-  It creates titulari A and B, two **draft** films at 5 MDL, and the Producer login of A. No admin, buyer or sales.
+  It creates titulari A and B, two **draft** films at 5 MDL, and the login of titular A. No admin, buyer or sales.
 - [ ] Sign in to the admin as titular A (password + emailed code). Menu shows only Tablou de bord, Raportare, Filme (and Review-uri / Reclame / Watch Parties). Filme lists only `E2E Film Titular A`; Utilizatori, Titulari, Setări are absent and their URLs bounce to the dashboard.
 - [ ] Open `/movies/<id of E2E Film Titular B>`: "Nu ai acces la acest film." and nothing of B. In the browser dev tools the call to `/api/v1/admin/content/<id>` answered **403**.
 - [ ] Open one real film's URL (`/movies/<id>`): same refusal.

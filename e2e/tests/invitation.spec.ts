@@ -7,7 +7,7 @@ import { adminCredentials, seed } from '../support/seed';
 
 /**
  * Admin invites a new titular by email → the email's accept link → the titular sets a password →
- * lands in the scoped portal (Producer, no films, no admin screens).
+ * lands in the scoped portal (role Titular, no films, no admin screens).
  */
 const m = seed();
 const C = m.holders.C;
@@ -49,7 +49,7 @@ test('admin invites titular C, who accepts and lands in the scoped portal', asyn
   await titular.goto(new URL(link).pathname + new URL(link).search);
   await expect(titular.getByRole('heading', { name: 'Acceptă invitația' })).toBeVisible();
   await expect(titular.getByText(email)).toBeVisible();
-  await expect(titular.getByText('Producer')).toBeVisible();
+  await expect(titular.getByText('Titular')).toBeVisible();
   await titular.getByPlaceholder('Nume').fill('E2E Titular C (persoana)');
   await titular.getByPlaceholder('Parolă nouă').fill(password);
   await titular.getByPlaceholder('Confirmă parola').fill(password);
@@ -57,7 +57,7 @@ test('admin invites titular C, who accepts and lands in the scoped portal', asyn
 
   await expect(titular).toHaveURL(/\/dashboard$/);
   await expect(titular.getByText('Vezi exclusiv datele filmelor care ți-au fost atribuite.')).toBeVisible();
-  await expect(titular.getByText('Producer', { exact: true })).toBeVisible();
+  await expect(titular.getByText('Titular', { exact: true })).toBeVisible();
   const nav = titular.getByRole('navigation');
   for (const label of ['Utilizatori', 'Titulari', 'Costuri & venituri']) {
     await expect(nav.getByRole('button', { name: label, exact: true })).toHaveCount(0);

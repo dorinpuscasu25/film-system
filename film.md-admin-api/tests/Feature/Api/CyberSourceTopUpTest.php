@@ -100,7 +100,7 @@ class CyberSourceTopUpTest extends TestCase
             'name' => 'Ion Popescu', 'email' => 'buyer-card@example.com', 'password' => 'password',
             'preferred_locale' => 'ro', 'status' => 'active', 'email_verified_at' => now(),
         ]);
-        $this->user->roles()->sync([Role::query()->where('name', 'Viewer')->firstOrFail()->id]);
+        $this->user->roles()->sync([Role::query()->where('name', 'Client')->firstOrFail()->id]);
         app(WalletService::class)->ensureWallet($this->user);
         app(AccountProfileService::class)->ensureDefaultProfile($this->user);
         [, $this->token] = PersonalAccessToken::issue($this->user, 'client-test');

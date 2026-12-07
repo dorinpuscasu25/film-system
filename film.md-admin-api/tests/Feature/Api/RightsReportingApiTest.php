@@ -70,7 +70,7 @@ class RightsReportingApiTest extends TestCase
         $contract->forceFill(['share_percent' => 40])->save();
         $this->assertSame(60.0, $sale->fresh()->allocations()->firstOrFail()->base_share_amount);
 
-        $producerRole = Role::query()->where('name', 'Producer')->firstOrFail();
+        $producerRole = Role::query()->where('name', 'Titular')->firstOrFail();
         $producer = User::factory()->create(['email' => 'holder@example.com', 'status' => 'active']);
         $producer->roles()->sync([$producerRole->id]);
         $creator->forceFill(['user_id' => $producer->id])->save();

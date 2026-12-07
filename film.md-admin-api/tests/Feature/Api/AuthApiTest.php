@@ -80,7 +80,7 @@ class AuthApiTest extends TestCase
         $verifyResponse
             ->assertCreated()
             ->assertJsonPath('user.email', 'viewer@example.com')
-            ->assertJsonPath('user.roles.0.name', 'Viewer')
+            ->assertJsonPath('user.roles.0.name', 'Client')
             ->assertJsonPath('user.wallet.balance_amount', 20)
             ->assertJsonCount(1, 'user.profiles');
 
@@ -234,13 +234,13 @@ class AuthApiTest extends TestCase
             'Authorization' => 'Bearer '.$token,
         ])->assertOk()
             ->assertJsonPath('user.email', 'admin@filmoteca.md')
-            ->assertJsonPath('user.roles.0.name', 'Admin');
+            ->assertJsonPath('user.roles.0.name', 'Administrator');
     }
 
     public function test_admin_can_invite_a_user_with_roles(): void
     {
         $admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();
-        $viewerRole = Role::query()->where('name', 'Viewer')->firstOrFail();
+        $viewerRole = Role::query()->where('name', 'Client')->firstOrFail();
         [$tokenModel, $plainToken] = PersonalAccessToken::issue($admin, 'test-admin');
 
         $response = $this->postJson('/api/v1/admin/users/invite', [
@@ -255,7 +255,7 @@ class AuthApiTest extends TestCase
         $response
             ->assertCreated()
             ->assertJsonPath('invitation.email', 'invited@example.com')
-            ->assertJsonPath('invitation.role_names.0', 'Viewer');
+            ->assertJsonPath('invitation.role_names.0', 'Client');
 
         $this->assertDatabaseHas('invitations', [
             'email' => 'invited@example.com',
@@ -265,7 +265,7 @@ class AuthApiTest extends TestCase
     public function test_admin_can_cancel_a_pending_invitation_and_its_link_stops_working(): void
     {
         $admin = User::query()->where('email', 'admin@filmoteca.md')->firstOrFail();
-        $viewerRole = Role::query()->where('name', 'Viewer')->firstOrFail();
+        $viewerRole = Role::query()->where('name', 'Client')->firstOrFail();
         [, $plainToken] = PersonalAccessToken::issue($admin, 'test-admin');
         $headers = ['Authorization' => 'Bearer '.$plainToken];
 
