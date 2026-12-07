@@ -88,7 +88,7 @@ class PaymentReceiptService
 
         try {
             return Pdf::loadView('receipts.payment', ['r' => $this->receipt($topUp)])
-                ->setPaper('a5')
+                ->setPaper('a4')
                 ->setOption(['defaultFont' => 'DejaVu Sans', 'isRemoteEnabled' => false, 'isFontSubsettingEnabled' => true])
                 ->output();
         } finally {

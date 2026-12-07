@@ -4,16 +4,16 @@
     <meta charset="UTF-8">
     <title>{{ __('emails.payment_receipt.pdf_title') }} {{ $r['reference'] }}</title>
     <style>
-        @page { margin: 36px 42px; }
+        @page { margin: 40px 56px; }
         body { font-family: 'DejaVu Sans', sans-serif; font-size: 11px; color: #18181b; }
         .brand { font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: #71717a; margin: 0 0 6px; }
         h1 { font-size: 20px; margin: 0 0 4px; }
         .sub { color: #52525b; margin: 0 0 18px; }
-        .total { border: 1px solid #d4d4d8; border-radius: 8px; padding: 14px; text-align: center; margin: 0 0 18px; }
+        .total { border: 1px solid #d4d4d8; border-radius: 8px; padding: 12px; text-align: center; margin: 0 0 14px; }
         .total .amount { font-size: 22px; font-weight: bold; }
         .total .status { color: #15803d; margin-top: 4px; }
         table { width: 100%; border-collapse: collapse; }
-        td { padding: 7px 0; border-bottom: 1px solid #e4e4e7; vertical-align: top; }
+        td { padding: 6px 0; border-bottom: 1px solid #e4e4e7; vertical-align: top; }
         td.label { color: #71717a; width: 42%; padding-right: 10px; }
         td.value { text-align: right; word-wrap: break-word; }
         .foot { margin-top: 18px; color: #52525b; font-size: 10px; line-height: 1.5; }
