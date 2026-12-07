@@ -1,0 +1,17 @@
+{
+  "name": "filmoteca-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser end-to-end tests of the titular (Producer) portal; see README.md",
+  "scripts": {
+    "test": "playwright test",
+    "test:staging": "E2E_TARGET=staging playwright test",
+    "report": "playwright show-report",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^20.19.43",
+    "typescript": "^5.9.3"
+  }
+}

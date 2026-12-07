@@ -73,6 +73,13 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // MAIL_MAILER=log + MAIL_LOG_CHANNEL=mail: every email as raw MIME in its own file (the e2e suite reads it).
+        'mail' => [
+            'driver' => 'single',
+            'path' => env('MAIL_LOG_PATH', storage_path('logs/mail.log')),
+            'level' => 'debug',
+        ],
+
         'payments' => [
             'driver' => 'single',
             'path' => storage_path('logs/payments.log'),
