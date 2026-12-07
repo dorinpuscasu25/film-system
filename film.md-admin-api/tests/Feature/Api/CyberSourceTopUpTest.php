@@ -576,6 +576,19 @@ class CyberSourceTopUpTest extends TestCase
         $this->authorizeWithBrowser($topUp)->assertOk();
         $this->assertSame(1, count(array_filter($this->transport->requests, fn ($r) => $r[0] === 'POST' && $r[1] === '/pts/v2/payments')));
 
+        // While the cardholder answers the challenge, the page keeps polling: the bank only has a
+        // "pending authentication" (475) transaction then, which must not be read as a result.
+        $this->transport->transactions[self::PAYMENT_ID] = $this->transaction($topUp, '80.00', status: 'PENDING_AUTHENTICATION', eci: null, cavv: null, type: '002');
+        $topUp->forceFill(['provider_checkout_id' => self::PAYMENT_ID])->save();
+        $tssBefore = count(array_filter($this->transport->requests, fn ($r) => $r[0] === 'GET' && str_starts_with($r[1], '/tss/')));
+        foreach ([0, 10, 20] as $seconds) {
+            $this->travel($seconds)->seconds();
+            $this->getJson('/api/v1/storefront/wallet/top-ups/'.$topUp->uuid, $this->auth())
+                ->assertOk()->assertJsonPath('top_up.status', 'processing');
+        }
+        $this->assertSame($tssBefore, count(array_filter($this->transport->requests, fn ($r) => $r[0] === 'GET' && str_starts_with($r[1], '/tss/'))));
+        $this->assertSame('challenge_required', $topUp->fresh()->provider_status);
+
         $tx = $this->transaction($topUp, '80.00', eci: '02', type: '002', xid: null);
         $this->transport->transactions[self::PAYMENT_ID] = $tx;
 

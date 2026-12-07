@@ -45,6 +45,9 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
     /** Unified Checkout sessions live 15 minutes; after that an unpaid top-up is abandoned. */
     public const SESSION_TTL_MINUTES = 15;
 
+    /** How long a saved-card payment may wait for device data or the 3-D Secure challenge. */
+    public const TOKEN_3DS_TTL_MINUTES = 20;
+
     public const FLOW_DIRECT = 'direct';
 
     public const FLOW_ADD_CARD = 'add_card';
@@ -330,7 +333,8 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
             return $topUp;
         }
 
-        $claimed = PaymentTopUp::query()->whereKey($topUp->id)->where('provider_status', 'challenge_required')
+        // result_mismatch: what an earlier status check made of the pending authentication.
+        $claimed = PaymentTopUp::query()->whereKey($topUp->id)->whereIn('provider_status', ['challenge_required', 'result_mismatch'])
             ->update(['provider_status' => 'validating', 'updated_at' => now()]);
         if ($claimed !== 1) {
             return $topUp->fresh();
@@ -702,6 +706,23 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         // A saved-card authorization / validation is being sent right now: let it finish first.
         if (in_array($topUp->provider_status, ['authorizing', 'validating'], true) && $topUp->updated_at?->gt(now()->subMinutes(2))) {
             return $topUp;
+        }
+
+        // Saved card waiting for the browser (device data) or the cardholder (3-D Secure challenge):
+        // the transaction at the bank is only "pending authentication" (reason 475) and must not be
+        // read as a result; the bank's return (threeDsReturn) moves it on. Give it up after a while.
+        $raw = (array) $topUp->raw_response;
+        // An authorization that was being sent ('authorizing', 'validating') is not waiting: if it
+        // stalled, the bank is asked below like for any other payment.
+        if ($this->stage($topUp) === self::STAGE_TOKEN_3DS
+            && in_array($topUp->provider_status, ['device_data_collection', 'challenge_required', 'result_mismatch'], true)
+            && in_array($raw['token_step'] ?? null, ['device', 'challenge'], true)) {
+            $since = \Illuminate\Support\Carbon::parse($raw['challenge_at'] ?? $raw['session_created_at'] ?? $topUp->created_at);
+            if ($since->lt(now()->subMinutes(self::TOKEN_3DS_TTL_MINUTES))) {
+                $topUp->forceFill(['status' => PaymentTopUp::STATUS_CANCELED, 'provider_status' => $raw['token_step'] === 'challenge' ? 'challenge_expired' : 'device_expired'])->save();
+            }
+
+            return $topUp->fresh();
         }
 
         $topUp->forceFill(['last_checked_at' => now()])->save();
