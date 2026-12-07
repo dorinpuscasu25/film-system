@@ -21,10 +21,9 @@ The apps' own builds are not touched: this folder has its own `package.json`.
 | `tests/admin-settlement.spec.ts` | admin, then titular A | Admin sees A and B in Decontări, records a 100 MDL payout to A, closes the month; titular A then sees its own statement, closed, with the payout, and still nothing of B. |
 | `tests/monthly-report.spec.ts` | (artisan) | `reporting:send-monthly-reports <month> --force`: A receives exactly one report with its own amount, B exactly one with its own; neither mentions the other or the buyer. A second run without `--force` sends nothing. |
 
-**Known gap, pinned as an expected failure** (`test.fail`, in `titular-scope.spec.ts`): `GET /api/v1/admin/dashboard`
-returns `recent_transactions` / `recent_sales` with the buyer's `{id, name, email}` to a scoped titular account.
-The panel only shows them on Billing (closed to titulari), but the API hands them out. When the API is
-fixed, that test "passes unexpectedly" and Playwright fails the run: remove the `test.fail(...)` line then.
+`titular-scope.spec.ts` also checks that `GET /api/v1/admin/dashboard` gives a titular its films' sales
+without the buyer: `recent_transactions` / `recent_sales` carry `user: {id: null, name: null, email: null}`
+and no wallet balance (this suite found that leak; the API now blanks the buyer for scoped accounts).
 
 ## The seed: `php artisan e2e:seed-titular`
 

@@ -10,6 +10,8 @@ use App\Models\Permission;
 use App\Models\PersonalAccessToken;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\WalletTransaction;
+use App\Services\WalletService;
 use Database\Seeders\AccessControlSeeder;
 use Database\Seeders\ContentSeeder;
 use Database\Seeders\TaxonomySeeder;
@@ -139,6 +141,35 @@ class ProducerAccessApiTest extends TestCase
             ->assertJsonPath('stats.pending_invitations', 0)
             ->assertJsonPath('stats.wallet_balance_total', 0)
             ->assertJsonPath('summary.catalog_titles_total', 1);
+    }
+
+    public function test_scoped_dashboard_shows_sales_but_not_who_bought(): void
+    {
+        $buyer = User::factory()->create(['name' => 'Cumpărător Secret', 'email' => 'buyer-secret@example.com']);
+        $wallet = app(WalletService::class)->ensureWallet($buyer, false);
+        WalletTransaction::query()->create([
+            'wallet_id' => $wallet->id,
+            'user_id' => $buyer->id,
+            'type' => WalletTransaction::TYPE_PURCHASE,
+            'amount' => -150,
+            'balance_after' => 850,
+            'currency' => 'MDL',
+            'description' => 'Purchase',
+            'meta' => ['content_id' => $this->assignedContent->id, 'content_slug' => $this->assignedContent->slug],
+            'processed_at' => now(),
+        ]);
+
+        $response = $this->getJson('/api/v1/admin/dashboard', $this->authHeaders())
+            ->assertOk()
+            ->assertJsonCount(1, 'recent_sales')
+            ->assertJsonPath('recent_sales.0.amount_absolute', 150)
+            ->assertJsonPath('recent_sales.0.user', ['id' => null, 'name' => null, 'email' => null])
+            ->assertJsonPath('recent_sales.0.balance_after', null)
+            ->assertJsonPath('recent_transactions.0.user.email', null);
+
+        $raw = $response->getContent();
+        $this->assertStringNotContainsString('buyer-secret@example.com', $raw);
+        $this->assertStringNotContainsString('Secret', $raw);
     }
 
     public function test_scoped_commerce_permissions_cannot_bypass_offer_content_scope(): void

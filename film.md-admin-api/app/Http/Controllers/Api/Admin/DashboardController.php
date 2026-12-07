@@ -184,13 +184,13 @@ class DashboardController extends ApiController
             ],
             'sales_timeline' => $this->buildSalesTimeline($periodPurchaseTransactions, $range['days']),
             'recent_transactions' => $recentTransactions
-                ->map(fn (WalletTransaction $transaction): array => $this->transactionData($transaction, $contentsBySlug, $offersById))
+                ->map(fn (WalletTransaction $transaction): array => $this->transactionData($transaction, $contentsBySlug, $offersById, $isScoped))
                 ->values(),
             'top_titles' => $this->topTitlesData($periodEntitlements),
             'recent_sales' => $recentTransactions
                 ->filter(fn (WalletTransaction $transaction): bool => $transaction->type === WalletTransaction::TYPE_PURCHASE)
                 ->take(10)
-                ->map(fn (WalletTransaction $transaction): array => $this->transactionData($transaction, $contentsBySlug, $offersById))
+                ->map(fn (WalletTransaction $transaction): array => $this->transactionData($transaction, $contentsBySlug, $offersById, $isScoped))
                 ->values(),
             'summary' => [
                 'catalog_titles_total' => $this->contentScope->scopeContentQuery($user, Content::query())->count(),
@@ -351,7 +351,11 @@ class DashboardController extends ApiController
      * @param  Collection<int, Offer>  $offersById
      * @return array<string, mixed>
      */
-    protected function transactionData(WalletTransaction $transaction, Collection $contentsBySlug, Collection $offersById): array
+    /**
+     * A scoped account (a titular) sees its films' sales but never who bought them:
+     * the buyer's id, name, email and wallet balance are left out.
+     */
+    protected function transactionData(WalletTransaction $transaction, Collection $contentsBySlug, Collection $offersById, bool $hideBuyer = false): array
     {
         $contentSlug = data_get($transaction->meta ?? [], 'content_slug');
         $offerId = data_get($transaction->meta ?? [], 'offer_id');
@@ -375,7 +379,7 @@ class DashboardController extends ApiController
             },
             'amount' => round((float) $transaction->amount, 2),
             'amount_absolute' => round(abs((float) $transaction->amount), 2),
-            'balance_after' => round((float) $transaction->balance_after, 2),
+            'balance_after' => $hideBuyer ? null : round((float) $transaction->balance_after, 2),
             'currency' => $transaction->currency,
             'description' => $transaction->description,
             'platform_amount' => round((float) data_get($transaction->meta ?? [], 'platform_amount', 0), 2),
@@ -399,11 +403,13 @@ class DashboardController extends ApiController
                 default => 'Nedeclarat',
             },
             'processed_at' => $transaction->processed_at?->toIso8601String(),
-            'user' => [
-                'id' => $transaction->user?->id,
-                'name' => $transaction->user?->name,
-                'email' => $transaction->user?->email,
-            ],
+            'user' => $hideBuyer
+                ? ['id' => null, 'name' => null, 'email' => null]
+                : [
+                    'id' => $transaction->user?->id,
+                    'name' => $transaction->user?->name,
+                    'email' => $transaction->user?->email,
+                ],
             'content' => $content ? [
                 'id' => $content->id,
                 'slug' => $content->slug,

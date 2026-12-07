@@ -152,14 +152,12 @@ test.describe('titular A sees only its own sales', () => {
   });
 });
 
-test.describe('known gaps (fail until the API is fixed)', () => {
+test.describe('dashboard API', () => {
   test.skip(!hasSales, 'No seeded sales on this target');
 
   test('GET /admin/dashboard does not expose who bought A\'s film', async ({ page }) => {
-    // Found by this suite: DashboardController returns recent_transactions / recent_sales with
-    // user {id, name, email} for a scoped Titular account. The panel shows them only on Billing (closed to a
-    // titular), but the API hands them out. Remove test.fail() once the API strips the buyer.
-    test.fail(true, 'Dashboard API leaks buyer name/email to a titular (follow-up)');
+    // Was a leak found by this suite: recent_transactions / recent_sales carried the buyer's
+    // {id, name, email} for a Titular. The API now blanks the buyer for scoped accounts.
     await page.goto('/dashboard');
     const response = await apiAs(page, 'GET', '/admin/dashboard?range=3months');
     expect(response.status()).toBe(200);
