@@ -281,6 +281,8 @@
     "card_delete_confirm": "Ștergi {{card}}? Pentru plățile următoare va trebui să introduci din nou datele cardului.",
     "card_delete_failed": "Nu am putut șterge cardul. Încearcă din nou.",
     "card_session_missing": "Sesiunea de plată a expirat. Încearcă din nou.",
+    "card_preparing_3ds": "Pregătim confirmarea 3-D Secure...",
+    "card_3ds_challenge": "Confirmă plata în fereastra băncii tale.",
     "card_secure_notice": "Datele cardului sunt introduse în formularul securizat Victoriabank / CyberSource și nu ajung pe serverele Filmoteca.",
     "method": "Metoda de plată",
     "method_card": "Card bancar",

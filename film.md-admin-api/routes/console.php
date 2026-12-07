@@ -359,6 +359,60 @@ Artisan::command('payments:cybersource-check {--transport= : official or builtin
     return self::SUCCESS;
 })->purpose('Check the CyberSource credentials and transport with a read-only search');
 
+Artisan::command(
+    'payments:evidence {top-up : UUID, referință FLM…, ID CyberSource sau ID-ul plății} {--case= : Codul cazului din lista băncii, ex. T-UC-03} {--notes= : Note pentru bancă} {--number= : Numărul fișierului (scenario-NN)} {--out= : Dosarul de ieșire (implicit storage/app/bank-evidence)} {--refresh : Citește întâi starea capture-ului de la CyberSource}',
+    function (\App\Services\Payments\CyberSource\EvidenceExporter $exporter, \App\Services\Payments\CyberSource\CaptureTrackingService $captures) {
+        $topUp = $exporter->find((string) $this->argument('top-up'));
+        if ($topUp === null) {
+            $this->error('Nu am găsit plata cu cardul: '.$this->argument('top-up'));
+
+            return self::FAILURE;
+        }
+
+        if ($this->option('refresh') && $captures->captureId($topUp) !== null) {
+            $status = $captures->check($topUp);
+            $this->info('Starea capture-ului la CyberSource: '.($status ?? 'necunoscută'));
+            $topUp->refresh();
+        }
+
+        $number = $this->option('number') !== null ? (int) $this->option('number') : null;
+        $data = $exporter->export($topUp, $this->option('case') ?: null, $this->option('notes') ?: null, $number);
+
+        $dir = rtrim((string) ($this->option('out') ?: storage_path('app/bank-evidence')), '/');
+        if (! is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+        $name = $number !== null ? sprintf('scenario-%02d.json', $number) : 'scenario-'.preg_replace('/[^A-Za-z0-9_-]+/', '_', (string) ($data['case'] ?? $topUp->provider_reference)).'.json';
+        $path = $dir.'/'.$name;
+        file_put_contents($path, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n");
+
+        $this->table(['Câmp', 'Valoare'], [
+            ['Caz', $data['case'] ?? '—'],
+            ['Referință', $data['reference']],
+            ['Autorizare', $data['bankIDs']['auth_request_id'] ?? '—'],
+            ['Capture', $data['bankIDs']['capture_request_id'] ?? '—'],
+            ['Stare capture', $data['state']['capture_status'] ?? '—'],
+            ['Bonuri trimise', (string) $data['receipt_count']],
+            ['Stare caz', $data['case_status']],
+            ['Evenimente', (string) count($data['evidence_events'])],
+        ]);
+        $this->info('Scris: '.$path);
+
+        if ($data['case_status'] !== 'VERIFIED_TEST_PAYMENT') {
+            $this->warn('Cazul nu e încă complet ('.$data['case_status'].'). Capture-ul ajunge la TRANSMITTED după batch-ul zilnic: rulați din nou cu --refresh a doua zi.');
+        }
+
+        return self::SUCCESS;
+    },
+)->purpose('Export one card payment as a Victoriabank test-case evidence file (JSON)');
+
+Artisan::command('payments:track-captures {--limit=100}', function (\App\Services\Payments\CyberSource\CaptureTrackingService $captures) {
+    $stats = $captures->track((int) $this->option('limit'));
+    $this->info(sprintf('Capture-uri verificate: %d · transmise în clearing: %d · încă în așteptare: %d · fără răspuns: %d.', $stats['checked'], $stats['transmitted'], $stats['pending'], $stats['errors']));
+
+    return self::SUCCESS;
+})->purpose('Follow captured card payments until CyberSource transmits them to clearing (TRANSMITTED)');
+
 Artisan::command('payments:poll-topups {--limit=50}', function (TopUpPaymentGateway $payments) {
     foreach ($payments->pollPendingTopUps((int) $this->option('limit')) as $provider => $stats) {
         $this->info($provider.': '.collect($stats)->map(fn (int $count, string $key): string => "{$key} {$count}")->implode(', ').'.');
@@ -459,6 +513,7 @@ Schedule::command('analytics:flush-buffers')->everyTenMinutes();
 Schedule::command('analytics:flush-ad-aggregates')->everyTenMinutes();
 Schedule::command('ad-events:prune --days=7')->dailyAt('03:00');
 Schedule::command('payments:poll-topups --limit=50')->everyMinute()->withoutOverlapping();
+Schedule::command('payments:track-captures')->hourlyAt(17)->withoutOverlapping();
 Schedule::command('payments:health')->everyTenMinutes()->withoutOverlapping();
 Schedule::command('analytics:recalculate-costs')->hourly();
 Schedule::command('bunny:pull-stats')->dailyAt('01:30');

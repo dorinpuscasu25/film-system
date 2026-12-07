@@ -46,6 +46,7 @@ use App\Http\Controllers\Api\Auth\DeviceAuthController;
 use App\Http\Controllers\Api\Auth\InvitationController;
 use App\Http\Controllers\Api\BunnyWebhookController;
 use App\Http\Controllers\Api\ContentReviewController;
+use App\Http\Controllers\Api\CyberSourceThreeDsReturnController;
 use App\Http\Controllers\Api\CyberSourceWebhookController;
 use App\Http\Controllers\Api\MiaSignalController;
 use App\Http\Controllers\Api\OpenApiController;
@@ -135,6 +136,10 @@ Route::prefix('v1')->group(function (): void {
     Route::post('payments/mia/signals', MiaSignalController::class)->middleware('throttle:240,1');
     // CyberSource (Victoriabank cards) webhooks — v-c-signature checked in CyberSourcePaymentService.
     Route::post('webhooks/cybersource', CyberSourceWebhookController::class)->middleware('throttle:240,1');
+    // 3-D Secure challenge of a saved-card payment: the issuer's page posts back here inside our iframe.
+    Route::match(['get', 'post'], 'payments/cybersource/3ds-return/{topUp}', CyberSourceThreeDsReturnController::class)
+        ->middleware('throttle:60,1')
+        ->name('payments.cybersource.3ds_return');
     // App Store Server Notifications V2 — authenticity comes from Apple's JWS signature
     // (verified in AppleIapService), not a shared secret, so no extra auth middleware here.
     Route::prefix('webhooks/apple')->middleware('throttle:240,1')->group(function (): void {
@@ -187,6 +192,7 @@ Route::prefix('v1')->group(function (): void {
             Route::get('wallet/top-ups/{topUp}', [StorefrontWalletTopUpController::class, 'show'])->middleware('permission:wallet.top_up');
             Route::post('wallet/top-ups/{topUp}/cancel', [StorefrontWalletTopUpController::class, 'cancel'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);
             Route::post('wallet/top-ups/{topUp}/card-result', [StorefrontWalletTopUpController::class, 'cardResult'])->middleware(['permission:wallet.top_up', 'throttle:30,1']);
+            Route::post('wallet/top-ups/{topUp}/card-authorize', [StorefrontWalletTopUpController::class, 'cardAuthorize'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);
             // Cards kept as CyberSource TMS tokens: list (retrieve), make default (update), delete.
             Route::get('wallet/cards', [StorefrontSavedCardController::class, 'index'])->middleware('permission:wallet.top_up');
             Route::post('wallet/cards/{card}/default', [StorefrontSavedCardController::class, 'makeDefault'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);

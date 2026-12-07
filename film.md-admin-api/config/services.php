@@ -126,6 +126,18 @@ return [
         'card_provider' => env('PAYMENTS_CARD_PROVIDER', 'pay_filmoteca'),
         // Who gets payments:health alerts (stuck payments, unknown refunds, failed releases).
         'alert_emails' => array_values(array_filter(array_map('trim', explode(',', (string) env('PAYMENTS_ALERT_EMAILS', ''))))),
+        // The merchant printed on the payment receipt emailed after every card payment.
+        'merchant' => [
+            'name' => env('PAYMENTS_MERCHANT_NAME', 'Filmoteca.md'),
+            'legal_name' => env('PAYMENTS_MERCHANT_LEGAL_NAME'),
+            'idno' => env('PAYMENTS_MERCHANT_IDNO'),
+            'address' => env('PAYMENTS_MERCHANT_ADDRESS'),
+            'website' => env('PAYMENTS_MERCHANT_WEBSITE', 'https://filmoteca.md'),
+            // Shown on the receipt only when set (never the no-reply sender).
+            'support_email' => env('PAYMENTS_SUPPORT_EMAIL'),
+        ],
+        // Email the payment receipt after every card payment (Victoriabank checks it on each test case).
+        'send_receipts' => (bool) env('PAYMENTS_SEND_RECEIPTS', true),
     ],
 
     // Holder reports (cap. 6): who gets the "payouts due by the 20th" alert; falls back to PAYMENTS_ALERT_EMAILS.
@@ -168,6 +180,8 @@ return [
         // Saved cards (bank scenario B, customer-initiated only): 0.00 verification + token, then
         // later top-ups with the token and 3-D Secure. Needs Token Management enabled on the MID.
         'saved_cards' => (bool) env('CYBERSOURCE_SAVED_CARDS', true),
+        // Keep every CyberSource call (redacted) as evidence for the bank's test cases: payments:evidence.
+        'record_evidence' => (bool) env('CYBERSOURCE_RECORD_EVIDENCE', true),
         // Webhook subscription digital-signature key (v-c-signature).
         'webhook_key_id' => env('CYBERSOURCE_WEBHOOK_KEY_ID'),
         'webhook_key' => env('CYBERSOURCE_WEBHOOK_KEY'),

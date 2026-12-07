@@ -72,6 +72,33 @@ class StorefrontWalletTopUpController extends ApiController
         ]);
     }
 
+    /**
+     * Saved card: device data collection finished in the browser; authorize with the token and
+     * 3-D Secure from the server (no card form, no CVV).
+     */
+    public function cardAuthorize(Request $request, PaymentTopUp $topUp): JsonResponse
+    {
+        if ((int) $topUp->user_id !== (int) $request->user()->id) {
+            return response()->json(['message' => 'Forbidden'], Response::HTTP_FORBIDDEN);
+        }
+
+        $data = $request->validate([
+            'browser' => ['required', 'array'],
+            'browser.language' => ['nullable', 'string', 'max:16'],
+            'browser.color_depth' => ['nullable', 'integer', 'between:1,64'],
+            'browser.screen_height' => ['nullable', 'integer', 'between:1,20000'],
+            'browser.screen_width' => ['nullable', 'integer', 'between:1,20000'],
+            'browser.time_difference' => ['nullable', 'integer', 'between:-900,900'],
+            'browser.java_enabled' => ['nullable', 'boolean'],
+        ]);
+
+        $topUp = $this->cyberSource->authorizeWithToken($topUp, (array) $data['browser'], $request);
+
+        return response()->json([
+            'top_up' => $this->gateway->topUpData($topUp),
+        ]);
+    }
+
     /** The customer closed the MIA QR without paying: cancel it at the bank. */
     public function cancel(Request $request, PaymentTopUp $topUp): JsonResponse
     {

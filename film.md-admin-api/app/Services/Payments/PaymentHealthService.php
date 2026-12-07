@@ -5,6 +5,7 @@ namespace App\Services\Payments;
 use App\Mail\PaymentsAlertMail;
 use App\Models\PaymentRefund;
 use App\Models\PaymentTopUp;
+use App\Services\Payments\CyberSource\CaptureTrackingService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -55,6 +56,32 @@ class PaymentHealthService
                     'title' => 'Plată de anulat manual (void / reversal eșuat)',
                     'detail' => sprintf('%s, tranzacție CyberSource %s — anulați din Business Center.', $topUp->provider_reference,
                         ((array) $topUp->raw_callback)['release_failed']['payment_id'] ?? '—'),
+                ]);
+            });
+
+        // Captured card payments that never reached clearing (payments:track-captures reads them hourly).
+        app(CaptureTrackingService::class)->candidates()
+            ->filter(fn (PaymentTopUp $topUp): bool => $topUp->credited_at !== null && $topUp->credited_at->lte(now()->subHours(CaptureTrackingService::ALERT_AFTER_HOURS)))
+            ->each(function (PaymentTopUp $topUp) use ($issues): void {
+                $issues->push([
+                    'key' => 'capture-'.$topUp->uuid,
+                    'title' => 'Capture netransmis în clearing > '.CaptureTrackingService::ALERT_AFTER_HOURS.' h',
+                    'detail' => sprintf('%s %.2f %s, capture %s, stare: %s', $topUp->provider_reference, $topUp->amount, $topUp->currency,
+                        app(CaptureTrackingService::class)->captureId($topUp) ?? '—', ((array) $topUp->raw_details)['capture_status'] ?? 'necitită'),
+                ]);
+            });
+
+        PaymentTopUp::query()
+            ->where('provider', PaymentTopUp::PROVIDER_CYBERSOURCE)
+            ->where('updated_at', '>=', now()->subDays(10))
+            ->get()
+            ->filter(fn (PaymentTopUp $topUp): bool => (((array) $topUp->raw_details)['capture_status'] ?? null) === 'BATCH_ERROR')
+            ->each(function (PaymentTopUp $topUp) use ($issues): void {
+                $issues->push([
+                    'key' => 'batch-error-'.$topUp->uuid,
+                    'title' => 'Capture respins la transmiterea în clearing (BATCH_ERROR)',
+                    'detail' => sprintf('%s %.2f %s, capture %s — verificați în Business Center.', $topUp->provider_reference, $topUp->amount, $topUp->currency,
+                        app(CaptureTrackingService::class)->captureId($topUp) ?? '—'),
                 ]);
             });
 

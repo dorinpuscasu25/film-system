@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL ?? "https://filmmd-api.veezify.com/api/v1";
+export const API_URL = import.meta.env.VITE_API_URL ?? "https://filmmd-api.veezify.com/api/v1";
 const AUTH_TOKEN_STORAGE_KEY = "film_auth_token";
 
 export interface SessionProfilePayload {
@@ -135,11 +135,20 @@ export interface StorefrontTopUpPayload {
   provider_reference?: string | null;
   /** Victoriabank card (CyberSource Unified Checkout), while the session can still be used. */
   card_session?: {
-    session_jwt: string;
+    /** Unified Checkout session (add_card / pay stages); null for token_3ds. */
+    session_jwt: string | null;
     client_library: string | null;
     client_library_integrity: string | null;
-    /** add_card: the form saves the card (0.00, nothing charged); pay: the payment itself. */
-    stage?: "add_card" | "pay";
+    /**
+     * add_card: the form saves the card (0.00, nothing charged); pay: the payment itself;
+     * token_3ds: a saved card paid from the server with 3-D Secure (no form, no CVV).
+     */
+    stage?: "add_card" | "pay" | "token_3ds";
+    /** token_3ds only: hidden device data collection, then the issuer's challenge if it asks for one. */
+    token?:
+      | { step: "device"; ddc_url: string | null; access_token: string | null }
+      | { step: "challenge"; step_up_url: string | null; access_token: string | null }
+      | null;
     flow?: "direct" | "add_card" | "saved_card";
     /** The saved card this payment uses (pay stage of add_card / saved_card). */
     saved_card?: StorefrontSavedCard | null;
@@ -664,6 +673,23 @@ export async function submitStorefrontCardResult(topUpId: string, resultJwt: str
   return requestJson<StorefrontTopUpResponsePayload>(`/storefront/wallet/top-ups/${topUpId}/card-result`, {
     method: "POST",
     body: JSON.stringify({ result_jwt: resultJwt }),
+  }, undefined, true);
+}
+
+/** What only the browser knows, for 3-D Secure of a saved-card payment. */
+export interface CardBrowserInfo {
+  language: string;
+  color_depth: number;
+  screen_height: number;
+  screen_width: number;
+  time_difference: number;
+  java_enabled: boolean;
+}
+
+export async function authorizeStorefrontSavedCard(topUpId: string, browser: CardBrowserInfo) {
+  return requestJson<StorefrontTopUpResponsePayload>(`/storefront/wallet/top-ups/${topUpId}/card-authorize`, {
+    method: "POST",
+    body: JSON.stringify({ browser }),
   }, undefined, true);
 }
 

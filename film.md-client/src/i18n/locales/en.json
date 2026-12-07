@@ -279,6 +279,8 @@
     "card_delete_confirm": "Delete {{card}}? You will need to enter the card details again for future payments.",
     "card_delete_failed": "We could not delete the card. Please try again.",
     "card_session_missing": "The payment session expired. Please try again.",
+    "card_preparing_3ds": "Preparing 3-D Secure...",
+    "card_3ds_challenge": "Confirm the payment in your bank's window.",
     "card_secure_notice": "Card details go into the secure Victoriabank / CyberSource form and never reach Filmoteca servers.",
     "method": "Payment method",
     "method_card": "Bank card",

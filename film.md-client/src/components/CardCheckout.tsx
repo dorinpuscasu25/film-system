@@ -2,8 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { CheckCircle2Icon, CreditCardIcon, Loader2Icon, RefreshCwIcon } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
+  API_URL,
+  authorizeStorefrontSavedCard,
   fetchStorefrontWalletTopUp,
   submitStorefrontCardResult,
+  type CardBrowserInfo,
   type StorefrontTopUpPayload,
 } from '../lib/session';
 import { savedCardLabel } from '../lib/savedCards';
@@ -27,6 +30,62 @@ declare global {
 }
 
 const POLL_INTERVAL_MS = 3000;
+/** Cardinal's device data collection usually answers in 1–3 s; the payment goes on without it after this. */
+const DEVICE_COLLECTION_TIMEOUT_MS = 10000;
+
+type CardSession = NonNullable<StorefrontTopUpPayload['card_session']>;
+
+/** Identifies one form / step, so a new one from the server replaces the one on screen. */
+function sessionKey(session: CardSession | null | undefined): string {
+  if (!session) {
+    return '';
+  }
+  return `${session.stage ?? 'pay'}:${session.session_jwt ?? ''}:${session.token?.step ?? ''}:${session.token?.access_token ?? ''}`;
+}
+
+function browserInfo(): CardBrowserInfo {
+  return {
+    language: navigator.language || 'ro-RO',
+    color_depth: window.screen.colorDepth || 24,
+    screen_height: window.screen.height || 800,
+    screen_width: window.screen.width || 1280,
+    time_difference: new Date().getTimezoneOffset(),
+    java_enabled: false,
+  };
+}
+
+function isCardinalOrigin(origin: string): boolean {
+  try {
+    return new URL(origin).hostname.endsWith('.cardinalcommerce.com');
+  } catch {
+    return false;
+  }
+}
+
+const apiOrigin = (() => {
+  try {
+    return new URL(API_URL).origin;
+  } catch {
+    return window.location.origin;
+  }
+})();
+
+/** Posts the JWT to a Cardinal page loaded in the named iframe (device collection or the challenge). */
+function postToFrame(url: string, accessToken: string, target: string) {
+  const form = document.createElement('form');
+  form.method = 'POST';
+  form.action = url;
+  form.target = target;
+  form.style.display = 'none';
+  const input = document.createElement('input');
+  input.type = 'hidden';
+  input.name = 'JWT';
+  input.value = accessToken;
+  form.appendChild(input);
+  document.body.appendChild(form);
+  form.submit();
+  form.remove();
+}
 const scriptLoads = new Map<string, Promise<void>>();
 
 /** Loads the library from the URL and SRI hash the server read from the session (never hard-coded). */
@@ -64,7 +123,7 @@ interface CardCheckoutProps {
   onRetry: () => void;
 }
 
-type Phase = 'loading' | 'form' | 'confirming' | 'paid' | 'failed';
+type Phase = 'loading' | 'form' | 'challenge' | 'confirming' | 'paid' | 'failed';
 
 /**
  * Victoriabank card form (CyberSource Unified Checkout) embedded in our page — no redirect,
@@ -76,6 +135,8 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const selectionId = `uc-buttons-${baseId}`;
   const screenId = `uc-screen-${baseId}`;
+  const ddcFrame = `cardinal-ddc-${baseId}`;
+  const challengeFrame = `cardinal-challenge-${baseId}`;
   const [phase, setPhase] = useState<Phase>('loading');
   const [topUp, setTopUp] = useState(initialTopUp);
   // Saving a card takes two forms in a row: 0.00 verification, then the payment with the new token.
@@ -91,11 +152,18 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
     let client: UnifiedCheckoutClient | null = null;
     let checkout: UnifiedCheckoutCheckout | null = null;
 
+    if (session?.stage === 'token_3ds') {
+      // A saved card is paid from the server: no Unified Checkout form (and no CVV).
+      return undefined;
+    }
+
     if (!session?.session_jwt || !session.client_library) {
       setPhase('failed');
       setMessage(t('wallet.card_session_missing'));
       return undefined;
     }
+
+    const sessionJwt = session.session_jwt;
 
     (async () => {
       try {
@@ -104,7 +172,7 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
           return;
         }
 
-        client = await window.VAS.UnifiedCheckout(session.session_jwt);
+        client = await window.VAS.UnifiedCheckout(sessionJwt);
         client.on('error', (error) => console.warn('Unified Checkout', error.source, error.code));
         checkout = await client.createCheckout({ autoProcessing: true });
         if (cancelled) {
@@ -124,8 +192,8 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
         }
         setTopUp(response.top_up);
         const next = response.top_up.card_session;
-        if (next?.session_jwt && next.session_jwt !== session.session_jwt && response.top_up.status === 'processing') {
-          // The card is saved: mount the payment form for its token.
+        if (next && sessionKey(next) !== sessionKey(session) && response.top_up.status === 'processing') {
+          // The card is saved: go on with the payment with its token.
           setPhase('loading');
           setSession(next);
         }
@@ -147,6 +215,97 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
     };
   }, [initialTopUp.id, session, screenId, selectionId]);
 
+  // Saved card, step 1: Cardinal device data collection in a hidden iframe, then the server authorizes.
+  useEffect(() => {
+    const t = tRef.current;
+    if (session?.stage !== 'token_3ds' || session.token?.step !== 'device') {
+      return undefined;
+    }
+
+    const token = session.token;
+    let finished = false;
+    let cancelled = false;
+
+    const authorize = () => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      window.removeEventListener('message', onMessage);
+      window.clearTimeout(timer);
+      setPhase('confirming');
+      authorizeStorefrontSavedCard(initialTopUp.id, browserInfo())
+        .then((response) => {
+          if (cancelled) {
+            return;
+          }
+          setTopUp(response.top_up);
+          const next = response.top_up.card_session;
+          if (next?.stage === 'token_3ds' && next.token?.step === 'challenge') {
+            setSession(next);
+            setPhase('challenge');
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setPhase('failed');
+            setMessage(t('wallet.card_failed'));
+          }
+        });
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (!isCardinalOrigin(event.origin)) {
+        return;
+      }
+      authorize();
+    };
+
+    window.addEventListener('message', onMessage);
+    const timer = window.setTimeout(authorize, DEVICE_COLLECTION_TIMEOUT_MS);
+
+    if (token.ddc_url && token.access_token) {
+      setPhase('loading');
+      postToFrame(token.ddc_url, token.access_token, ddcFrame);
+    } else {
+      authorize();
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('message', onMessage);
+      window.clearTimeout(timer);
+    };
+  }, [ddcFrame, initialTopUp.id, session]);
+
+  // Saved card, step 2 (only when the issuer asks): the 3-D Secure challenge in our iframe.
+  useEffect(() => {
+    if (session?.stage !== 'token_3ds' || session.token?.step !== 'challenge' || phase !== 'challenge') {
+      return undefined;
+    }
+
+    const token = session.token;
+    if (token.step_up_url && token.access_token) {
+      postToFrame(token.step_up_url, token.access_token, challengeFrame);
+    }
+
+    // The return page (our API) says the issuer is done; the server already validated the payment.
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== apiOrigin || (event.data as { source?: string })?.source !== 'filmoteca-3ds') {
+        return;
+      }
+      setPhase('confirming');
+      fetchStorefrontWalletTopUp(initialTopUp.id)
+        .then((response) => setTopUp(response.top_up))
+        .catch(() => undefined);
+    };
+
+    window.addEventListener('message', onMessage);
+
+    return () => window.removeEventListener('message', onMessage);
+    // Depends on "in the challenge or not" (not on every phase): the form is posted once, on entering it.
+  }, [challengeFrame, initialTopUp.id, session, phase === 'challenge']);
+
   // The server may still be confirming (gateway not searchable yet): poll until it decides.
   useEffect(() => {
     if (topUp.status === 'paid') {
@@ -164,7 +323,8 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
       return undefined;
     }
 
-    if (phase !== 'confirming') {
+    // During a challenge too: the result is known even if the return page could not message us.
+    if (phase !== 'confirming' && phase !== 'challenge') {
       return undefined;
     }
 
@@ -173,8 +333,8 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
         .then((response) => {
           setTopUp(response.top_up);
           const next = response.top_up.card_session;
-          if (next?.session_jwt && next.session_jwt !== session?.session_jwt && response.top_up.status === 'processing') {
-            setPhase('loading');
+          if (next && sessionKey(next) !== sessionKey(session) && response.top_up.status === 'processing') {
+            setPhase(next.stage === 'token_3ds' && next.token?.step === 'challenge' ? 'challenge' : 'loading');
             setSession(next);
           }
         })
@@ -235,11 +395,35 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
         </p>
       ) : null}
 
-      {phase !== 'form' ? (
+      {phase !== 'form' && phase !== 'challenge' ? (
         <div className="flex items-center justify-center gap-2 py-6 text-sm text-gray-300">
           <Loader2Icon className="h-4 w-4 animate-spin" />
-          <span>{phase === 'confirming' ? t('wallet.card_confirming') : t('wallet.card_loading')}</span>
+          <span>
+            {phase === 'confirming'
+              ? t('wallet.card_confirming')
+              : stage === 'token_3ds'
+                ? t('wallet.card_preparing_3ds')
+                : t('wallet.card_loading')}
+          </span>
         </div>
+      ) : null}
+
+      {stage === 'token_3ds' ? (
+        <>
+          {/* Cardinal device data collection: invisible, needed by the issuer for 3-D Secure. */}
+          <iframe name={ddcFrame} title="3-D Secure" className="hidden" width="1" height="1" />
+          {phase === 'challenge' ? (
+            <>
+              <p className="mb-3 text-center text-sm text-gray-300">{t('wallet.card_3ds_challenge')}</p>
+              <iframe
+                name={challengeFrame}
+                title="3-D Secure"
+                className="mx-auto block w-full max-w-[400px] rounded-xl bg-white"
+                style={{ height: 420 }}
+              />
+            </>
+          ) : null}
+        </>
       ) : null}
 
       {/* Unified Checkout renders its iframes here (embedded mode, no redirect). */}

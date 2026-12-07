@@ -17,7 +17,10 @@ class SecurityHeaders
 
         $headers = $response->headers;
         $headers->set('X-Content-Type-Options', 'nosniff');
-        $headers->set('X-Frame-Options', 'DENY');
+        // The 3-D Secure return page is shown inside the storefront's iframe; it sets its own frame-ancestors.
+        if (! $request->routeIs('payments.cybersource.3ds_return')) {
+            $headers->set('X-Frame-Options', 'DENY');
+        }
         $headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         $headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
         $headers->remove('X-Powered-By');

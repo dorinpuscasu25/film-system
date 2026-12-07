@@ -46,7 +46,10 @@ class CyberSourceSdkFactory
         $config = $this->config();
         $acceptAttempted = $config['accept_attempted_3ds'] ?? null;
 
-        return new VbCyberSource($this->transport(), strtoupper($currency), true, $acceptAttempted === null ? null : (bool) $acceptAttempted);
+        // Every call is also kept, redacted, as test evidence for the bank (EvidenceRecorder).
+        $transport = new RecordingCyberSourceTransport($this->transport(), app(EvidenceRecorder::class));
+
+        return new VbCyberSource($transport, strtoupper($currency), true, $acceptAttempted === null ? null : (bool) $acceptAttempted);
     }
 
     public function transport(): Transport
