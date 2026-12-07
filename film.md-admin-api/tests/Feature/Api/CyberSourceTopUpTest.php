@@ -599,6 +599,39 @@ class CyberSourceTopUpTest extends TestCase
         $this->assertSame(2, count(array_filter($this->transport->requests, fn ($r) => $r[0] === 'POST' && $r[1] === '/pts/v2/payments')));
     }
 
+    public function test_a_frictionless_visa_saved_card_payment_counts_the_xid_of_the_authorization(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        $card = $this->activeCard(self::INSTRUMENT_ID, '2701', default: true);
+        $topUp = PaymentTopUp::query()->where('uuid', $this->createTopUp(20, [], ['saved_card_id' => $card->uuid])->assertCreated()->json('top_up.id'))->sole();
+        // Real sandbox 2026-12-07 (card …2701): the authorization answer carries the XID...
+        $this->transport->tokenPaymentAnswer = ['id' => self::PAYMENT_ID, 'status' => 'AUTHORIZED', 'consumerAuthenticationInformation' => [
+            'eciRaw' => '05', 'eci' => '05', 'cavv' => 'AAABBEg0VhI0VniQEjRWAAAAAAA=', 'xid' => 'MDAwMDAwMDAwMDAwMDAwMDAwMDA=', 'paresStatus' => 'Y', 'ecommerceIndicator' => 'vbv',
+        ]];
+        // ...but GET /tss/v2/transactions of a frictionless (ics_pa_enroll) payment leaves it out.
+        $this->transport->transactions[self::PAYMENT_ID] = $this->transaction($topUp, '20.00', eci: '5', xid: null);
+
+        $this->authorizeWithBrowser($topUp)->assertOk()->assertJsonPath('top_up.status', 'paid');
+
+        $this->assertNull($this->transport->lastRequest('POST', '/pts/v2/payments/'.self::PAYMENT_ID.'/reversals'));
+        $this->assertNotNull($this->transport->lastRequest('POST', '/pts/v2/payments/'.self::PAYMENT_ID.'/captures'));
+        $this->assertTrue($topUp->fresh()->raw_details['full_3ds']);
+    }
+
+    public function test_a_visa_saved_card_payment_without_any_xid_is_still_reversed(): void
+    {
+        $card = $this->activeCard(self::INSTRUMENT_ID, '2701', default: true);
+        $topUp = PaymentTopUp::query()->where('uuid', $this->createTopUp(20, [], ['saved_card_id' => $card->uuid])->assertCreated()->json('top_up.id'))->sole();
+        $this->transport->tokenPaymentAnswer = ['id' => self::PAYMENT_ID, 'status' => 'AUTHORIZED', 'consumerAuthenticationInformation' => [
+            'eciRaw' => '05', 'cavv' => 'AAABBEg0VhI0VniQEjRWAAAAAAA=',
+        ]];
+        $this->transport->transactions[self::PAYMENT_ID] = $this->transaction($topUp, '20.00', eci: '5', xid: null);
+
+        $this->authorizeWithBrowser($topUp)->assertOk()->assertJsonPath('top_up.status', 'failed');
+
+        $this->assertNotNull($this->transport->lastRequest('POST', '/pts/v2/payments/'.self::PAYMENT_ID.'/reversals'));
+    }
+
     public function test_a_declined_saved_card_payment_fails_without_capture(): void
     {
         $card = $this->activeCard(self::INSTRUMENT_ID, '2503', default: true);

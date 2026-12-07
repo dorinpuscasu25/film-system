@@ -415,6 +415,8 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         $topUp->forceFill(['raw_response' => [...((array) $topUp->raw_response), 'token_step' => 'done']])->save();
 
         if ($paymentId !== '' && in_array($next, ['APPROVED', 'REVIEW', 'PARTIAL'], true)) {
+            $this->rememberAuthorization3ds($topUp, $paymentId, (array) ($data['consumerAuthenticationInformation'] ?? []), 'pts_'.$step);
+
             // An authorization exists: decide from GET /tss/v2/transactions like every payment (R9:
             // 3-D Secure evidence incl. the Visa XID, amount, reference), then capture and credit.
             $this->markConfirming($topUp, 'authorized', $paymentId);
@@ -663,6 +665,14 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
 
         // Evidence: the signed result as Unified Checkout returned it (signature verified above).
         $this->evidence->recordStep($topUp, 'verified-uc-result', '/uc/browser-result', (string) ($confirmation['id'] ?? ''), is_array($confirmation['result'] ?? null) ? $confirmation['result'] : null);
+
+        // The signed result may carry the authentication data the transaction details leave out (XID).
+        $result = is_array($confirmation['result'] ?? null) ? $confirmation['result'] : [];
+        $resultCai = (array) ($result['details']['consumerAuthenticationInformation'] ?? $result['consumerAuthenticationInformation'] ?? []);
+        if (filled($resultCai['xid'] ?? null)) {
+            $this->rememberAuthorization3ds($topUp, (string) ($confirmation['id'] ?? ''), $resultCai, 'uc_result');
+            $topUp = $topUp->fresh();
+        }
 
         // The SDK verified the signature and fetched the transaction. The decision itself is taken
         // from the transaction (the source of truth, R9) with our normalisation: real result JWTs
@@ -1347,7 +1357,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         }
 
         $outcome = Requests::interpretPayment(201, ['status' => $status, 'errorInformation' => $tx['errorInformation'] ?? null]);
-        $evidence = $this->walletAware($this->bankEvidence($vb->evidence($this->withPaddedEci($tx))), $tx);
+        $evidence = $this->walletAware($this->bankEvidence($this->withAuthorizationXid($vb->evidence($this->withPaddedEci($tx)), $topUp, $paymentId)), $tx);
         $mustReverse = in_array($outcome['next'], ['APPROVED', 'REVIEW'], true) && ! $evidence['full3ds'];
 
         return [
@@ -1402,6 +1412,45 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         }
 
         return null;
+    }
+
+    /**
+     * GET /tss/v2/transactions shows the XID only after a challenge (ics_pa_validate); after a frictionless
+     * authentication (ics_pa_enroll) it leaves it out although the authorization carried it. The XID is
+     * then taken from the authorization answer we kept for this very payment (auth_3ds, never the browser's word
+     * alone: the saved-card authorization answer from CyberSource, or the signed Unified Checkout result).
+     */
+    protected function withAuthorizationXid(array $evidence, PaymentTopUp $topUp, string $paymentId): array
+    {
+        if (filled($evidence['xid'] ?? null)) {
+            return $evidence;
+        }
+
+        $auth = (array) (((array) $topUp->raw_response)['auth_3ds'] ?? []);
+        if (($auth['payment_id'] ?? null) === $paymentId && ($auth['xid'] ?? false) === true && ($auth['cavv'] ?? false) === true) {
+            $evidence['xid'] = '[present in the authorization]';
+            $evidence['xid_source'] = (string) ($auth['source'] ?? 'authorization');
+        }
+
+        return $evidence;
+    }
+
+    /** What the authorization answer says about 3-D Secure, kept for withAuthorizationXid(). */
+    protected function rememberAuthorization3ds(PaymentTopUp $topUp, string $paymentId, array $cai, string $source): void
+    {
+        if ($paymentId === '' || $cai === []) {
+            return;
+        }
+
+        $topUp->forceFill(['raw_response' => [...((array) $topUp->raw_response), 'auth_3ds' => [
+            'payment_id' => $paymentId,
+            'source' => $source,
+            'xid' => filled($cai['xid'] ?? null),
+            'cavv' => filled($cai['cavv'] ?? null) || filled($cai['ucafAuthenticationData'] ?? null),
+            'eci' => $cai['eciRaw'] ?? $cai['eci'] ?? null,
+            'pares_status' => $cai['paresStatus'] ?? null,
+            'commerce_indicator' => $cai['ecommerceIndicator'] ?? null,
+        ]]])->save();
     }
 
     /**
