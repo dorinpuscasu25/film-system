@@ -54,6 +54,7 @@ function mapTransaction(transaction: Awaited<ReturnType<typeof fetchStorefrontAc
     cardBrand: typeof transaction.meta?.card_brand === "string" ? transaction.meta.card_brand : undefined,
     cardLast4: typeof transaction.meta?.card_last4 === "string" ? transaction.meta.card_last4 : undefined,
     fundingSource: typeof transaction.meta?.funding_source === "string" ? transaction.meta.funding_source : undefined,
+    paymentTopUpId: typeof transaction.meta?.payment_top_up_id === "string" ? transaction.meta.payment_top_up_id : undefined,
   };
 }
 

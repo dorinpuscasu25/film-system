@@ -46,6 +46,7 @@
             @endforeach
         </table>
 
+        <p style="margin:0 0 8px;font-size:14px;line-height:1.6;color:#d4d4d8;">{{ __('emails.payment_receipt.attached') }}</p>
         <p style="margin:0 0 8px;font-size:14px;line-height:1.6;color:#a1a1aa;">{{ __('emails.payment_receipt.refund_policy') }}</p>
         @if (filled($r['support_email']))
             <p style="margin:0;font-size:14px;line-height:1.6;color:#a1a1aa;">{{ __('emails.payment_receipt.support', ['email' => $r['support_email']]) }}</p>

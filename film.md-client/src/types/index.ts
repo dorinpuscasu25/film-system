@@ -164,6 +164,8 @@ export interface WalletTransaction {
   cardBrand?: string;
   cardLast4?: string;
   fundingSource?: string;
+  /** The card or MIA top-up behind this line: its receipt can be downloaded once paid. */
+  paymentTopUpId?: string;
 }
 
 export interface Review {

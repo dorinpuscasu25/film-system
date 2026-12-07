@@ -5,6 +5,8 @@ namespace App\Services\Payments;
 use App\Mail\PaymentReceiptMail;
 use App\Models\PaymentTopUp;
 use App\Services\Payments\CyberSource\EvidenceRecorder;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
@@ -46,7 +48,7 @@ class PaymentReceiptService
         $locale = in_array($user->preferred_locale, ['ro', 'ru', 'en'], true) ? $user->preferred_locale : 'ro';
 
         try {
-            Mail::to($email)->locale($locale)->send(new PaymentReceiptMail($receipt));
+            Mail::to($email)->locale($locale)->send(new PaymentReceiptMail($receipt, $this->pdf($topUp, $locale), $this->fileName($topUp)));
         } catch (\Throwable $exception) {
             Log::channel('payments')->error('Payment receipt email failed', ['top_up_uuid' => $topUp->uuid, 'message' => $exception->getMessage()]);
             $topUp->forceFill(['raw_details' => [...$details, 'receipt_error' => $exception->getMessage(), 'receipt_failed_at' => now()->toIso8601String()]])->save();
@@ -69,6 +71,34 @@ class PaymentReceiptService
         Log::channel('payments')->info('Payment receipt emailed', ['top_up_uuid' => $topUp->uuid]);
 
         return true;
+    }
+
+    /** A receipt exists only for money that actually came in. */
+    public function available(PaymentTopUp $topUp): bool
+    {
+        return $topUp->credited_at !== null;
+    }
+
+    /** The receipt as a PDF (same data as the email), in the customer's language. */
+    public function pdf(PaymentTopUp $topUp, ?string $locale = null): string
+    {
+        $locale ??= in_array($topUp->user?->preferred_locale, ['ro', 'ru', 'en'], true) ? $topUp->user->preferred_locale : 'ro';
+        $previous = App::getLocale();
+        App::setLocale($locale);
+
+        try {
+            return Pdf::loadView('receipts.payment', ['r' => $this->receipt($topUp)])
+                ->setPaper('a5')
+                ->setOption(['defaultFont' => 'DejaVu Sans', 'isRemoteEnabled' => false, 'isFontSubsettingEnabled' => true])
+                ->output();
+        } finally {
+            App::setLocale($previous);
+        }
+    }
+
+    public function fileName(PaymentTopUp $topUp): string
+    {
+        return 'bon-plata-'.preg_replace('/[^A-Za-z0-9-]/', '', (string) ($topUp->provider_reference ?: $topUp->uuid)).'.pdf';
     }
 
     /** @return array<string, string|null> */

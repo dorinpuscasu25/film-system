@@ -190,6 +190,7 @@ Route::prefix('v1')->group(function (): void {
             Route::get('wallet/top-ups/latest', [StorefrontWalletTopUpController::class, 'latest'])->middleware('permission:wallet.top_up');
             Route::post('wallet/top-ups', [StorefrontWalletTopUpController::class, 'store'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);
             Route::get('wallet/top-ups/{topUp}', [StorefrontWalletTopUpController::class, 'show'])->middleware('permission:wallet.top_up');
+            Route::get('wallet/top-ups/{topUp}/receipt', [StorefrontWalletTopUpController::class, 'receipt'])->middleware(['permission:wallet.top_up', 'throttle:30,1']);
             Route::post('wallet/top-ups/{topUp}/cancel', [StorefrontWalletTopUpController::class, 'cancel'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);
             Route::post('wallet/top-ups/{topUp}/card-result', [StorefrontWalletTopUpController::class, 'cardResult'])->middleware(['permission:wallet.top_up', 'throttle:30,1']);
             Route::post('wallet/top-ups/{topUp}/card-authorize', [StorefrontWalletTopUpController::class, 'cardAuthorize'])->middleware(['permission:wallet.top_up', 'throttle:20,1']);

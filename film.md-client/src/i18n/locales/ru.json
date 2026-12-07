@@ -443,7 +443,9 @@
     "delete_account_reason": "Причина (необязательно)",
     "delete_account_confirm": "Удалить навсегда",
     "delete_account_pending": "Удаление…",
-    "delete_account_failed": "Не удалось удалить аккаунт."
+    "delete_account_failed": "Не удалось удалить аккаунт.",
+    "download_receipt": "Скачать чек",
+    "download_receipt_failed": "Не удалось скачать чек. Попробуйте ещё раз."
   },
   "profiles": {
     "manage": "Управлять профилями",

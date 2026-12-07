@@ -439,7 +439,9 @@
     "delete_account_reason": "Reason (optional)",
     "delete_account_confirm": "Delete permanently",
     "delete_account_pending": "Deleting…",
-    "delete_account_failed": "The account could not be deleted."
+    "delete_account_failed": "The account could not be deleted.",
+    "download_receipt": "Download receipt",
+    "download_receipt_failed": "The receipt could not be downloaded. Please try again."
   },
   "profiles": {
     "manage": "Manage profiles",

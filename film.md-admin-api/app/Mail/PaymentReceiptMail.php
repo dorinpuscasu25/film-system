@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
@@ -16,7 +17,7 @@ class PaymentReceiptMail extends Mailable
     /**
      * @param  array<string, string|null>  $receipt  PaymentReceiptService::receipt()
      */
-    public function __construct(public array $receipt) {}
+    public function __construct(public array $receipt, public ?string $pdf = null, public string $pdfName = 'bon-plata.pdf') {}
 
     public function envelope(): Envelope
     {
@@ -31,5 +32,15 @@ class PaymentReceiptMail extends Mailable
             view: 'emails.payments.receipt',
             with: ['r' => $this->receipt],
         );
+    }
+
+    /** @return array<int, Attachment> */
+    public function attachments(): array
+    {
+        if ($this->pdf === null) {
+            return [];
+        }
+
+        return [Attachment::fromData(fn (): string => $this->pdf, $this->pdfName)->withMime('application/pdf')];
     }
 }

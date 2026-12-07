@@ -722,6 +722,30 @@ class CyberSourceTopUpTest extends TestCase
         $html = (new \App\Mail\PaymentReceiptMail(app(\App\Services\Payments\PaymentReceiptService::class)->receipt($topUp->fresh())))->render();
         $this->assertStringContainsString('150.00 MDL', $html);
         $this->assertStringContainsString($topUp->provider_reference, $html);
+        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\PaymentReceiptMail::class, function (\App\Mail\PaymentReceiptMail $mail): bool {
+            $attachments = $mail->attachments();
+
+            return count($attachments) === 1 && str_starts_with((string) $mail->pdf, '%PDF') && str_ends_with($mail->pdfName, '.pdf');
+        });
+    }
+
+    public function test_the_customer_downloads_the_receipt_pdf_only_for_their_own_paid_top_up(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        config(['services.cybersource.capture' => false]);
+        $topUp = $this->paidTopUp(150);
+
+        $response = $this->get('/api/v1/storefront/wallet/top-ups/'.$topUp->uuid.'/receipt', $this->auth());
+        $response->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF', $response->getContent());
+        $this->assertStringContainsString('bon-plata-'.$topUp->provider_reference.'.pdf', (string) $response->headers->get('Content-Disposition'));
+
+        $pending = $this->createdTopUp(40);
+        $this->getJson('/api/v1/storefront/wallet/top-ups/'.$pending->uuid.'/receipt', $this->auth())->assertNotFound();
+
+        $other = \App\Models\User::factory()->create();
+        $topUp->forceFill(['user_id' => $other->id])->save();
+        $this->getJson('/api/v1/storefront/wallet/top-ups/'.$topUp->uuid.'/receipt', $this->auth())->assertForbidden();
     }
 
     public function test_every_call_is_kept_redacted_and_exported_as_a_bank_test_case(): void

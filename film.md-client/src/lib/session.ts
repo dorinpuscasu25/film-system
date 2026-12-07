@@ -686,6 +686,32 @@ export interface CardBrowserInfo {
   java_enabled: boolean;
 }
 
+/** Downloads the payment receipt PDF of a paid top-up (it needs the login token, so not a plain link). */
+export async function downloadStorefrontTopUpReceipt(topUpId: string) {
+  const token = readAuthToken();
+  if (!token) {
+    throw new Error("Please log in to continue.");
+  }
+
+  const response = await fetch(buildUrl(`/storefront/wallet/top-ups/${topUpId}/receipt`), {
+    headers: { Accept: "application/pdf", Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
+
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const fileName = /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? "bon-plata.pdf";
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
 export async function authorizeStorefrontSavedCard(topUpId: string, browser: CardBrowserInfo) {
   return requestJson<StorefrontTopUpResponsePayload>(`/storefront/wallet/top-ups/${topUpId}/card-authorize`, {
     method: "POST",

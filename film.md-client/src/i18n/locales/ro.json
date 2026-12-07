@@ -441,7 +441,9 @@
     "delete_account_reason": "Motiv (opțional)",
     "delete_account_confirm": "Șterge definitiv",
     "delete_account_pending": "Se șterge…",
-    "delete_account_failed": "Contul nu a putut fi șters."
+    "delete_account_failed": "Contul nu a putut fi șters.",
+    "download_receipt": "Descarcă bonul",
+    "download_receipt_failed": "Nu am putut descărca bonul. Încearcă din nou."
   },
   "profiles": {
     "manage": "Gestionează profile",

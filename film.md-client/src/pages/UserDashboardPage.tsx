@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { walletTransactionTitle } from '../lib/paymentChannel';
 import { motion } from "framer-motion";
-import { FilmIcon, HeartIcon, HistoryIcon, PlayIcon, WalletIcon } from "lucide-react";
+import { DownloadIcon, FilmIcon, HeartIcon, HistoryIcon, Loader2Icon, PlayIcon, WalletIcon } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { useWallet } from "../contexts/WalletContext";
@@ -10,7 +10,7 @@ import { Tabs } from "../components/Tabs";
 import { WalletModal } from "../components/WalletModal";
 import { BillingAddressCard } from "../components/BillingAddressForm";
 import { getFullCatalog } from "../lib/storefront";
-import { deleteCurrentAccount, fetchContinueWatching } from "../lib/session";
+import { deleteCurrentAccount, downloadStorefrontTopUpReceipt, fetchContinueWatching } from "../lib/session";
 import { resizedImageUrl } from "../lib/images";
 import { Movie } from "../types";
 import { PasswordInput } from "../components/PasswordInput";
@@ -32,6 +32,20 @@ export function UserDashboardPage() {
   const { currentLanguage, setLanguage, t } = useLanguage();
   const [activeTab, setActiveTab] = useState("myfilms");
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [downloadingReceipt, setDownloadingReceipt] = useState<string | null>(null);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+
+  const downloadReceipt = async (topUpId: string) => {
+    setDownloadingReceipt(topUpId);
+    setReceiptError(null);
+    try {
+      await downloadStorefrontTopUpReceipt(topUpId);
+    } catch {
+      setReceiptError(t("dashboard.download_receipt_failed"));
+    } finally {
+      setDownloadingReceipt(null);
+    }
+  };
   const [catalog, setCatalog] = useState<Movie[]>([]);
   const [continueWatching, setContinueWatching] = useState<Array<{
     contentSlug: string;
@@ -485,6 +499,9 @@ export function UserDashboardPage() {
                   <HistoryIcon className="h-5 w-5" />
                   {t("dashboard.transaction_history")}
                 </h3>
+                {receiptError ? (
+                  <p className="mb-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-200">{receiptError}</p>
+                ) : null}
                 <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/5">
                   {transactions.length > 0 ? (
                     <div className="divide-y divide-white/10">
@@ -503,6 +520,21 @@ export function UserDashboardPage() {
                             </div>
                             <p className="text-sm text-gray-400">{new Date(transaction.date).toLocaleString()}</p>
                           </div>
+                          <div className="flex items-center gap-3">
+                          {transaction.paymentTopUpId && ["top_up", "topup"].includes(transaction.type) && (!transaction.status || ["paid", "refunded"].includes(transaction.status)) ? (
+                            <button
+                              type="button"
+                              onClick={() => void downloadReceipt(transaction.paymentTopUpId as string)}
+                              disabled={downloadingReceipt === transaction.paymentTopUpId}
+                              title={t("dashboard.download_receipt")}
+                              aria-label={t("dashboard.download_receipt")}
+                              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-gray-300 transition hover:bg-white/10 hover:text-white disabled:opacity-60"
+                            >
+                              {downloadingReceipt === transaction.paymentTopUpId
+                                ? <Loader2Icon className="h-4 w-4 animate-spin" />
+                                : <DownloadIcon className="h-4 w-4" />}
+                            </button>
+                          ) : null}
                           <span className={`font-bold ${
                             ["pending", "redirect_created", "processing"].includes(transaction.status ?? "")
                               ? "text-amber-200"
@@ -515,6 +547,7 @@ export function UserDashboardPage() {
                             {transaction.amount > 0 && !transaction.status ? "+" : ""}
                             {currency} {transaction.amount.toFixed(2)}
                           </span>
+                          </div>
                         </div>
                       ))}
                     </div>

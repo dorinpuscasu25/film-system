@@ -9,6 +9,7 @@ use App\Services\BillingAddressService;
 use App\Services\PayFilmotecaPaymentService;
 use App\Services\Payments\CyberSource\CyberSourcePaymentService;
 use App\Services\Payments\Mia\MiaPaymentService;
+use App\Services\Payments\PaymentReceiptService;
 use App\Services\Payments\TopUpPaymentGateway;
 use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
@@ -328,6 +329,26 @@ class StorefrontWalletTopUpController extends ApiController
 
         return response()->json([
             'top_up' => $this->gateway->topUpData($topUp),
+        ]);
+    }
+
+    /** The payment receipt as a PDF, for the customer's own paid top-ups. */
+    public function receipt(Request $request, PaymentTopUp $topUp, PaymentReceiptService $receipts): Response|JsonResponse
+    {
+        if ((int) $topUp->user_id !== (int) $request->user()->id) {
+            return response()->json(['message' => 'Forbidden'], Response::HTTP_FORBIDDEN);
+        }
+
+        if (! $receipts->available($topUp)) {
+            return response()->json(['message' => 'Bonul de plată apare după ce plata este acceptată.'], Response::HTTP_NOT_FOUND);
+        }
+
+        $name = $receipts->fileName($topUp);
+
+        return response($receipts->pdf($topUp), Response::HTTP_OK, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.$name.'"',
+            'Cache-Control' => 'private, no-store',
         ]);
     }
 
