@@ -14,12 +14,22 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class AppleIapTransaction extends Model
 {
     public const STATUS_PENDING = 'pending';
+
     public const STATUS_CREDITED = 'credited';
+
     public const STATUS_REFUNDED = 'refunded';
+
     public const STATUS_REJECTED = 'rejected';
 
-    public function user(): BelongsTo { return $this->belongsTo(User::class); }
-    public function wallet(): BelongsTo { return $this->belongsTo(Wallet::class); }
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function wallet(): BelongsTo
+    {
+        return $this->belongsTo(Wallet::class);
+    }
 
     protected function casts(): array
     {

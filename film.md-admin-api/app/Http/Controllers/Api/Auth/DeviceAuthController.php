@@ -31,8 +31,7 @@ class DeviceAuthController extends ApiController
     public function __construct(
         protected AccountProfileService $profiles,
         protected WalletService $wallets,
-    ) {
-    }
+    ) {}
 
     /**
      * Step 1 — the TV asks for a fresh pairing code.

@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class ContentFormat extends Model
 {
     public const TYPE_MAIN = 'main';
+
     public const TYPE_TRAILER = 'trailer';
 
     public function content(): BelongsTo

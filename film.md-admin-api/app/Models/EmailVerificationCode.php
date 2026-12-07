@@ -11,7 +11,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class EmailVerificationCode extends Model
 {
     public const PURPOSE_REGISTRATION = 'registration';
+
     public const PURPOSE_PASSWORD_RESET = 'password_reset';
+
     public const PURPOSE_LOGIN = 'login';
 
     /** Wrong guesses allowed before a code is burned and a new one is needed. */

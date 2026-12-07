@@ -2,9 +2,9 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasExtraLocales;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
-use App\Models\Concerns\HasExtraLocales;
 use Spatie\Translatable\HasTranslations;
 
 #[Fillable([
@@ -28,24 +28,35 @@ class HomePageSection extends Model
     use HasTranslations;
 
     public const TYPE_HERO_SLIDER = 'hero_slider';
+
     public const TYPE_CONTENT_CAROUSEL = 'content_carousel';
 
     public const SOURCE_MANUAL = 'manual';
+
     public const SOURCE_DYNAMIC = 'dynamic';
 
     public const MATCH_ANY = 'any';
+
     public const MATCH_ALL = 'all';
 
     public const ACCESS_ALL = 'all';
+
     public const ACCESS_FREE = 'free';
+
     public const ACCESS_PAID = 'paid';
 
     public const SORT_MANUAL = 'manual';
+
     public const SORT_RELEASE_YEAR_DESC = 'release_year_desc';
+
     public const SORT_RELEASE_YEAR_ASC = 'release_year_asc';
+
     public const SORT_PUBLISHED_DESC = 'published_desc';
+
     public const SORT_IMDB_DESC = 'imdb_desc';
+
     public const SORT_PLATFORM_DESC = 'platform_desc';
+
     public const SORT_TITLE_ASC = 'title_asc';
 
     public array $translatable = [

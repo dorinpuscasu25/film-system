@@ -2,11 +2,11 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasExtraLocales;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
-use App\Models\Concerns\HasExtraLocales;
 use Spatie\Translatable\HasTranslations;
 
 #[Fillable([
@@ -23,6 +23,7 @@ class Menu extends Model
     use HasTranslations;
 
     public const LOCATION_HEADER = 'header';
+
     public const LOCATION_FOOTER = 'footer';
 
     public array $translatable = ['name', 'description'];

@@ -42,8 +42,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class AdCampaign extends Model
 {
     public const STATUS_DRAFT = 'draft';
+
     public const STATUS_ACTIVE = 'active';
+
     public const STATUS_PAUSED = 'paused';
+
     public const STATUS_COMPLETED = 'completed';
 
     /**
@@ -62,7 +65,9 @@ class AdCampaign extends Model
     }
 
     public const PLACEMENT_PRE_ROLL = 'pre-roll';
+
     public const PLACEMENT_MID_ROLL = 'mid-roll';
+
     public const PLACEMENT_POST_ROLL = 'post-roll';
 
     public function creatives(): HasMany

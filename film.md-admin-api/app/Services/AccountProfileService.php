@@ -5,12 +5,12 @@ namespace App\Services;
 use App\Models\AccountProfile;
 use App\Models\Content;
 use App\Models\User;
-use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
 
 class AccountProfileService
 {
     public const MAX_PROFILES_PER_ACCOUNT = 3;
+
     public const KIDS_MAX_AGE_RATING = 'A.P.-12';
 
     protected array $defaultColors = [
@@ -106,6 +106,7 @@ class AccountProfileService
     {
         if ($favorite) {
             $profile->favorites()->syncWithoutDetaching([$content->id]);
+
             return;
         }
 

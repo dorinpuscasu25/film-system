@@ -41,9 +41,9 @@ class VastService
     }
 
     /**
-     * @param array<string, scalar|null> $extraTrackingParams
-     *        Merged into every tracking URL (content id, placement, platform),
-     *        so the partner report can break results down by each axis.
+     * @param  array<string, scalar|null>  $extraTrackingParams
+     *                                                           Merged into every tracking URL (content id, placement, platform),
+     *                                                           so the partner report can break results down by each axis.
      */
     public function buildVastXml(
         AdCampaign $campaign,

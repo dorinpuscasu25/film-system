@@ -6,6 +6,7 @@ use App\Concerns\PasswordValidationRules;
 use App\Concerns\ProfileValidationRules;
 use App\Services\AccountDeletionService;
 use App\Services\AccountProfileService;
+use App\Services\AuditLogService;
 use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,8 +21,7 @@ class SettingsController extends ApiController
     public function __construct(
         protected WalletService $wallets,
         protected AccountProfileService $profiles,
-    ) {
-    }
+    ) {}
 
     public function updateProfile(Request $request): JsonResponse
     {
@@ -61,7 +61,7 @@ class SettingsController extends ApiController
             ->when($currentToken !== null, fn ($query) => $query->whereKeyNot($currentToken->getKey()))
             ->delete();
 
-        app(\App\Services\AuditLogService::class)->record('auth.password_changed', 'user', $user->id, [
+        app(AuditLogService::class)->record('auth.password_changed', 'user', $user->id, [
             'reason' => 'settings',
         ], $user, $request);
 

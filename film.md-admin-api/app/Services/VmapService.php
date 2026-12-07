@@ -20,7 +20,6 @@ class VmapService
     /** Upper bound on materialised repeating mid-rolls for one playback. */
     private const MAX_MID_ROLL_REPEATS = 8;
 
-
     public function __construct(
         protected AdTargetingService $targeting,
         protected VastService $vast,
@@ -99,7 +98,7 @@ class VmapService
      * offsets. Capped so a long film cannot produce an unreasonable number of
      * interruptions.
      *
-     * @param array<int, array<string, mixed>> $breaks
+     * @param  array<int, array<string, mixed>>  $breaks
      * @return array<int, array<string, mixed>>
      */
     private function expandRepeats(array $breaks): array
@@ -134,7 +133,7 @@ class VmapService
     }
 
     /**
-     * @param array<int, array{placement: string, campaign_id: int, time_offset: string, vast: string}> $breaks
+     * @param  array<int, array{placement: string, campaign_id: int, time_offset: string, vast: string}>  $breaks
      */
     private function renderVmap(array $breaks): string
     {

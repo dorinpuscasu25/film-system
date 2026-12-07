@@ -20,7 +20,6 @@ use App\Models\User;
 use App\Models\WalletFundingAllocation;
 use App\Models\WalletFundingLot;
 use App\Models\WalletTransaction;
-use App\Services\HolderAccessService;
 use App\Services\Reporting\HolderRemunerationCalculator;
 use App\Services\Reporting\HolderSettlementService;
 use App\Services\Reporting\ViewerPseudonymService;
@@ -737,7 +736,9 @@ class RightsReportingService
             'timeline' => $this->dimension($sales, fn (ReportingSale $s) => $s->purchased_at?->format('Y-m-d') ?? 'N/A'),
             'countries' => $this->dimension($sales, fn (ReportingSale $s) => $s->country_code ?: 'N/A'),
             'qualities' => $this->dimension($sales, fn (ReportingSale $s) => $s->quality ?: 'N/A'),
-            'durations' => $this->dimension($sales, fn (ReportingSale $s) => match ($key = $this->durationOf($s)) { 'permanent' => 'Permanent', 'rental' => 'Închiriere', default => str_ends_with($key, 'h') ? ((int) $key).' ore' : $key.' zile' }),
+            'durations' => $this->dimension($sales, fn (ReportingSale $s) => match ($key = $this->durationOf($s)) {
+                'permanent' => 'Permanent', 'rental' => 'Închiriere', default => str_ends_with($key, 'h') ? ((int) $key).' ore' : $key.' zile'
+            }),
             'channels' => $this->dimension($sales, fn (ReportingSale $s) => $s->sales_channel ?: 'N/A'),
             'payment_methods' => $this->dimension($sales, fn (ReportingSale $s) => $s->payment_method ?: 'N/A'),
             'transactions' => $sales->sortByDesc('purchased_at')->take(100)->map(fn (ReportingSale $sale) => $this->saleData($sale))->values(),

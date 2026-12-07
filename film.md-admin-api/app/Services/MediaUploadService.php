@@ -154,7 +154,7 @@ final class MediaUploadService
     }
 
     /**
-     * @param array<int, string> $allowedMimes
+     * @param  array<int, string>  $allowedMimes
      */
     private function validateFile(UploadedFile $file, array $allowedMimes): void
     {

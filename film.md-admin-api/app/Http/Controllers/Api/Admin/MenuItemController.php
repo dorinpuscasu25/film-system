@@ -73,7 +73,7 @@ class MenuItemController extends ApiController
             'items.*.id' => ['required', 'integer', 'exists:menu_items,id'],
             'items.*.parent_id' => ['nullable', 'integer', 'exists:menu_items,id'],
             'items.*.sort_order' => ['required', 'integer', 'min:0'],
-            'items.*.depth' => ['required', 'integer', 'min:0', 'max:' . MenuItem::MAX_DEPTH],
+            'items.*.depth' => ['required', 'integer', 'min:0', 'max:'.MenuItem::MAX_DEPTH],
         ]);
 
         $ids = collect($validated['items'])->pluck('id')->all();
@@ -153,20 +153,20 @@ class MenuItemController extends ApiController
             $slug = $item->page->getTranslation('slug', $locale, false)
                 ?: $item->page->getTranslation('slug', Taxonomy::LOCALE_RO, false);
 
-            return '/page/' . ltrim((string) $slug, '/');
+            return '/page/'.ltrim((string) $slug, '/');
         }
 
         if ($item->type === MenuItem::TYPE_CONTENT && $item->content) {
-            return '/movie/' . $item->content->slug;
+            return '/movie/'.$item->content->slug;
         }
 
         if ($item->type === MenuItem::TYPE_TAXONOMY && $item->taxonomy) {
             // The storefront catalog filters by ?genre=, ?collection=, ?tag= or ?badge=.
-            return '/search?' . http_build_query([$item->taxonomy->type => $item->taxonomy->slug]);
+            return '/search?'.http_build_query([$item->taxonomy->type => $item->taxonomy->slug]);
         }
 
         if ($item->type === MenuItem::TYPE_CONTENT_TYPE && $item->content_type) {
-            return '/search?' . http_build_query(['type' => $item->content_type]);
+            return '/search?'.http_build_query(['type' => $item->content_type]);
         }
 
         return $item->url ?: '#';
@@ -202,13 +202,13 @@ class MenuItemController extends ApiController
     {
         $request->validate([
             'type' => ['required', Rule::in(array_keys(MenuItem::types()))],
-            'cms_page_id' => ['nullable', 'integer', Rule::exists('cms_pages', 'id'), 'required_if:type,' . MenuItem::TYPE_PAGE],
-            'content_id' => ['nullable', 'integer', Rule::exists('contents', 'id'), 'required_if:type,' . MenuItem::TYPE_CONTENT],
+            'cms_page_id' => ['nullable', 'integer', Rule::exists('cms_pages', 'id'), 'required_if:type,'.MenuItem::TYPE_PAGE],
+            'content_id' => ['nullable', 'integer', Rule::exists('contents', 'id'), 'required_if:type,'.MenuItem::TYPE_CONTENT],
             'taxonomy_id' => [
-                'nullable', 'integer', 'required_if:type,' . MenuItem::TYPE_TAXONOMY,
+                'nullable', 'integer', 'required_if:type,'.MenuItem::TYPE_TAXONOMY,
                 Rule::exists('taxonomies', 'id')->whereIn('type', MenuItem::linkableTaxonomyTypes()),
             ],
-            'content_type' => ['nullable', 'required_if:type,' . MenuItem::TYPE_CONTENT_TYPE, Rule::in(Content::availableTypes())],
+            'content_type' => ['nullable', 'required_if:type,'.MenuItem::TYPE_CONTENT_TYPE, Rule::in(Content::availableTypes())],
             'target' => ['required', Rule::in(['_self', '_blank'])],
             'active' => ['boolean'],
             'nestable' => ['boolean'],

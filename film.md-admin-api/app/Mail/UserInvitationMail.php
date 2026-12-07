@@ -21,8 +21,7 @@ class UserInvitationMail extends Mailable
         public string $acceptUrl,
         public ?CarbonInterface $expiresAt,
         public array $roleNames = [],
-    ) {
-    }
+    ) {}
 
     public function envelope(): Envelope
     {

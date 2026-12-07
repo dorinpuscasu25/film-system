@@ -4,6 +4,7 @@ namespace App\Services\Payments\CyberSource;
 
 use App\Models\CyberSourceApiEvent;
 use App\Models\PaymentTopUp;
+use Illuminate\Support\Collection;
 
 /**
  * One bank test case as a JSON file, in the shape Victoriabank showed as an example: the case,
@@ -104,8 +105,8 @@ class EvidenceExporter
         ];
     }
 
-    /** @return \Illuminate\Support\Collection<int, CyberSourceApiEvent> */
-    public function events(PaymentTopUp $topUp): \Illuminate\Support\Collection
+    /** @return Collection<int, CyberSourceApiEvent> */
+    public function events(PaymentTopUp $topUp): Collection
     {
         $ids = array_values(array_filter([
             $topUp->provider_checkout_id,
@@ -133,7 +134,7 @@ class EvidenceExporter
     }
 
     /** Ids of voids, reversals and refunds, read from their 201 answers. */
-    protected function followOnIds(\Illuminate\Support\Collection $events): array
+    protected function followOnIds(Collection $events): array
     {
         $ids = [];
         foreach ($events as $event) {
@@ -154,7 +155,7 @@ class EvidenceExporter
         return $ids;
     }
 
-    protected function lastCaptureStatus(\Illuminate\Support\Collection $events, ?string $captureId): ?string
+    protected function lastCaptureStatus(Collection $events, ?string $captureId): ?string
     {
         if ($captureId === null) {
             return null;

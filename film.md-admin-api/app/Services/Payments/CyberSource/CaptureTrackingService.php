@@ -4,6 +4,7 @@ namespace App\Services\Payments\CyberSource;
 
 use App\Models\PaymentTopUp;
 use App\Models\Wallet;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -44,7 +45,7 @@ class CaptureTrackingService
     }
 
     /** Paid card top-ups of the last 10 days whose capture has not reached clearing yet. */
-    public function candidates(): \Illuminate\Support\Collection
+    public function candidates(): Collection
     {
         return PaymentTopUp::query()
             ->where('provider', PaymentTopUp::PROVIDER_CYBERSOURCE)

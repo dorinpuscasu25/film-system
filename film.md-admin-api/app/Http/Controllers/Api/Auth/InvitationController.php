@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Auth;
 
+use App\Concerns\PasswordValidationRules;
 use App\Http\Controllers\Api\ApiController;
 use App\Models\Invitation;
 use App\Models\PersonalAccessToken;
@@ -18,7 +19,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class InvitationController extends ApiController
 {
-    use \App\Concerns\PasswordValidationRules;
+    use PasswordValidationRules;
 
     public function __construct(
         protected AccountProfileService $profiles,

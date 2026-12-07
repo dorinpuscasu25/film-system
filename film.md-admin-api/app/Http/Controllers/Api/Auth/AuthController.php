@@ -8,7 +8,6 @@ use App\Http\Controllers\Api\ApiController;
 use App\Models\PersonalAccessToken;
 use App\Models\Role;
 use App\Models\User;
-use App\Services\AccountDeletionService;
 use App\Services\AccountProfileService;
 use App\Services\AuditLogService;
 use App\Services\EmailAddressNormalizer;

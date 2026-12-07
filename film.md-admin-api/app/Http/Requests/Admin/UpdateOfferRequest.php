@@ -2,6 +2,4 @@
 
 namespace App\Http\Requests\Admin;
 
-class UpdateOfferRequest extends StoreOfferRequest
-{
-}
+class UpdateOfferRequest extends StoreOfferRequest {}

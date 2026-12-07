@@ -7,15 +7,13 @@ use App\Models\Content;
 use App\Services\AccountProfileService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 
 class StorefrontProfileController extends ApiController
 {
     public function __construct(
         protected AccountProfileService $profiles,
-    ) {
-    }
+    ) {}
 
     public function store(Request $request): JsonResponse
     {

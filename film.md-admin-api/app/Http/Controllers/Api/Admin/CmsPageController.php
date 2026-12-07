@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Api\ApiController;
 use App\Models\CmsPage;
+use App\Models\PlatformSetting;
 use App\Models\Taxonomy;
+use App\Services\AuditLogService;
+use App\Services\RichTextSanitizer;
 use App\Services\StorefrontCacheService;
 use App\Support\ExtraLocales;
 use Illuminate\Http\JsonResponse;
@@ -70,13 +73,13 @@ class CmsPageController extends ApiController
 
     public function destroy(Request $request, CmsPage $cmsPage): JsonResponse
     {
-        if ((string) \App\Models\PlatformSetting::getValue('terms_page_id') === (string) $cmsPage->getKey()) {
+        if ((string) PlatformSetting::getValue('terms_page_id') === (string) $cmsPage->getKey()) {
             return response()->json([
                 'message' => 'Pagina este setată ca „Termeni și condiții”. Alege altă pagină în Setări înainte de a o șterge.',
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        app(\App\Services\AuditLogService::class)->record('cms_page.deleted', 'cms_page', $cmsPage->getKey(), [
+        app(AuditLogService::class)->record('cms_page.deleted', 'cms_page', $cmsPage->getKey(), [
             'slug' => $cmsPage->getTranslations('slug'),
             'title' => $cmsPage->getTranslations('title'),
         ], $request->user(), $request);
@@ -135,7 +138,7 @@ class CmsPageController extends ApiController
             'slug' => $this->localized($request->input('slug', [])),
             'status' => $request->input('status', CmsPage::STATUS_UNPUBLISHED),
             'excerpt' => $localized('excerpt'),
-            'content' => app(\App\Services\RichTextSanitizer::class)->sanitizeTranslations($localized('content')),
+            'content' => app(RichTextSanitizer::class)->sanitizeTranslations($localized('content')),
             'meta_title' => $localized('meta_title'),
             'meta_description' => $localized('meta_description'),
             'meta_keywords' => $localized('meta_keywords'),

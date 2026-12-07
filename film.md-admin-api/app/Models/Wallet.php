@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Wallet extends Model
 {
     public const DEFAULT_CURRENCY = 'MDL';
+
     public const DEFAULT_WELCOME_CREDIT = 100;
 
     public function user(): BelongsTo

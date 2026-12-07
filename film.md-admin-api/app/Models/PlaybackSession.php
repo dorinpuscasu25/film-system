@@ -27,8 +27,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class PlaybackSession extends Model
 {
     public const STATUS_STARTED = 'started';
+
     public const STATUS_PAUSED = 'paused';
+
     public const STATUS_STOPPED = 'stopped';
+
     public const STATUS_COMPLETED = 'completed';
 
     public function user(): BelongsTo

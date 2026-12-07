@@ -11,7 +11,9 @@ use App\Services\Payments\PaymentReceiptService;
 use App\Services\Payments\TopUpPaymentProvider;
 use App\Services\Payments\TopUpSettlementService;
 use App\Support\PaymentChannel;
+use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -717,7 +719,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         if ($this->stage($topUp) === self::STAGE_TOKEN_3DS
             && in_array($topUp->provider_status, ['device_data_collection', 'challenge_required', 'result_mismatch'], true)
             && in_array($raw['token_step'] ?? null, ['device', 'challenge'], true)) {
-            $since = \Illuminate\Support\Carbon::parse($raw['challenge_at'] ?? $raw['session_created_at'] ?? $topUp->created_at);
+            $since = Carbon::parse($raw['challenge_at'] ?? $raw['session_created_at'] ?? $topUp->created_at);
             if ($since->lt(now()->subMinutes(self::TOKEN_3DS_TTL_MINUTES))) {
                 $topUp->forceFill(['status' => PaymentTopUp::STATUS_CANCELED, 'provider_status' => $raw['token_step'] === 'challenge' ? 'challenge_expired' : 'device_expired'])->save();
             }
@@ -783,7 +785,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
     }
 
     /** Start of the session on screen: in the add_card flow the payment session opens after the card was saved. */
-    protected function sessionStartedAt(PaymentTopUp $topUp): \Carbon\CarbonInterface
+    protected function sessionStartedAt(PaymentTopUp $topUp): CarbonInterface
     {
         if (($topUp->raw_request['flow'] ?? self::FLOW_DIRECT) !== self::FLOW_ADD_CARD) {
             return $topUp->created_at;
@@ -792,7 +794,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         $at = ($topUp->raw_response ?? [])['session_created_at'] ?? null;
 
         try {
-            return is_string($at) && $at !== '' ? \Illuminate\Support\Carbon::parse($at) : $topUp->created_at;
+            return is_string($at) && $at !== '' ? Carbon::parse($at) : $topUp->created_at;
         } catch (\Throwable) {
             return $topUp->created_at;
         }

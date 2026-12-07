@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Jobs\ProcessAdAnalyticsEvent;
 use App\Jobs\ProcessVideoAnalyticsEvent;
-use App\Models\Content;
 use App\Services\AnalyticsBufferService;
 use App\Services\IpGeoLocationService;
 use Illuminate\Http\JsonResponse;

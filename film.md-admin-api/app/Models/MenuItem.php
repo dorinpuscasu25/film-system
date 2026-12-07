@@ -31,9 +31,13 @@ class MenuItem extends Model
     public const MAX_DEPTH = 3;
 
     public const TYPE_PAGE = 'page';
+
     public const TYPE_CONTENT = 'content';
+
     public const TYPE_CONTENT_TYPE = 'content_type';
+
     public const TYPE_TAXONOMY = 'taxonomy';
+
     /** Legacy: older rows only. The admin can no longer create or save custom-URL items. */
     public const TYPE_CUSTOM = 'custom';
 

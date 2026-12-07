@@ -26,6 +26,7 @@ use App\Models\ContentFormat;
 class BunnyLibraryResolver
 {
     public const LIBRARY_MOVIES = 'movies';
+
     public const LIBRARY_TRAILERS = 'trailers';
 
     /**

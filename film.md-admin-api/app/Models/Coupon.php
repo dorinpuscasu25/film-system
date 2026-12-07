@@ -28,7 +28,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Coupon extends Model
 {
     public const TYPE_PERCENT = 'percent';
+
     public const TYPE_FIXED = 'fixed';
+
     public const TYPE_FREE_ACCESS = 'free_access';
 
     public function redemptions(): HasMany

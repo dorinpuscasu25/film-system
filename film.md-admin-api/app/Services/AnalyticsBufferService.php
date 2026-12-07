@@ -15,11 +15,17 @@ use Illuminate\Support\Facades\Redis;
 class AnalyticsBufferService
 {
     protected const VIDEO_RAW_LIST = 'analytics:raw:video';
+
     protected const AD_RAW_LIST = 'analytics:raw:ads';
+
     protected const VIDEO_DIRTY_SET = 'analytics:aggregate:video:dirty';
+
     protected const AD_DIRTY_SET = 'analytics:aggregate:ad:dirty';
+
     protected const WEBHOOK_PREFIX = 'analytics:webhook:';
+
     protected const WEBHOOK_REPLAY_PREFIX = 'analytics:webhook:replay:';
+
     protected const MAX_RAW_ITEMS = 10000;
 
     public function appendVideoEvent(array $payload): void
@@ -90,6 +96,7 @@ class AnalyticsBufferService
 
             if ($hash === [] || data_get($hash, 'content_id') === null) {
                 Redis::srem(self::VIDEO_DIRTY_SET, $key);
+
                 return;
             }
 
@@ -135,6 +142,7 @@ class AnalyticsBufferService
 
             if ($hash === [] || data_get($hash, 'ad_campaign_id') === null) {
                 Redis::srem(self::AD_DIRTY_SET, $key);
+
                 return;
             }
 

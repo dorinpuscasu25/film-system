@@ -2,10 +2,10 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasExtraLocales;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
-use App\Models\Concerns\HasExtraLocales;
 use Spatie\Translatable\HasTranslations;
 
 #[Fillable([
@@ -27,6 +27,7 @@ class CmsPage extends Model
     use HasTranslations;
 
     public const STATUS_PUBLISHED = 'published';
+
     public const STATUS_UNPUBLISHED = 'unpublished';
 
     public array $translatable = [

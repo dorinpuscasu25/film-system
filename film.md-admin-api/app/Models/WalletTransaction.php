@@ -24,9 +24,13 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 class WalletTransaction extends Model
 {
     public const TYPE_WELCOME_BONUS = 'welcome_bonus';
+
     public const TYPE_PURCHASE = 'purchase';
+
     public const TYPE_REFUND = 'refund';
+
     public const TYPE_ADJUSTMENT = 'adjustment';
+
     public const TYPE_TOP_UP = 'top_up';
 
     public function wallet(): BelongsTo

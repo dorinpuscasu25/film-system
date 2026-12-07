@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Http\Controllers\Api\ApiController;
 use App\Models\ContentCreator;
 use App\Models\CostSettingsVersion;
+use App\Models\CreatorMonthlyStatement;
 use App\Models\VideoMonthlyCost;
 use App\Services\AuditLogService;
 use App\Services\ContentScopeService;
@@ -49,7 +50,7 @@ class CostSettingsController extends ApiController
                 ->values()
                 ->all());
 
-        $creatorStatements = \App\Models\CreatorMonthlyStatement::query()
+        $creatorStatements = CreatorMonthlyStatement::query()
             ->with('creator')
             ->where('month', $currentMonth)
             ->when($isScoped, fn ($query) => $query->whereIn('content_creator_id', $creatorIds))

@@ -21,9 +21,13 @@ use Illuminate\Support\Str;
 class DeviceAuthCode extends Model
 {
     public const STATUS_PENDING = 'pending';
+
     public const STATUS_APPROVED = 'approved';
+
     public const STATUS_CLAIMED = 'claimed';
+
     public const STATUS_DENIED = 'denied';
+
     public const STATUS_EXPIRED = 'expired';
 
     /**

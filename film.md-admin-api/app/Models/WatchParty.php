@@ -26,8 +26,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class WatchParty extends Model
 {
     public const STATUS_SCHEDULED = 'scheduled';
+
     public const STATUS_LIVE = 'live';
+
     public const STATUS_ENDED = 'ended';
+
     public const STATUS_CANCELLED = 'cancelled';
 
     public function content(): BelongsTo

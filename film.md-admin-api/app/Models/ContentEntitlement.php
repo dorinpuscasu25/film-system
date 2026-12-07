@@ -27,7 +27,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class ContentEntitlement extends Model
 {
     public const STATUS_ACTIVE = 'active';
+
     public const STATUS_EXPIRED = 'expired';
+
     public const STATUS_REVOKED = 'revoked';
 
     /**
@@ -35,6 +37,7 @@ class ContentEntitlement extends Model
      * Relevant for VAT: the place of supply of the service.
      */
     public const ACCESS_LOCATION_MOLDOVA = 'moldova';
+
     public const ACCESS_LOCATION_OUTSIDE_MOLDOVA = 'outside_moldova';
 
     public const ACCESS_LOCATIONS = [

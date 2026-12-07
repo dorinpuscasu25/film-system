@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Jobs\ProcessAdAnalyticsEvent;
 use App\Models\AccountProfile;
+use App\Models\AdCampaign;
 use App\Models\Content;
 use App\Services\AdRequestContext;
 use App\Services\AdTargetingService;
@@ -11,7 +12,6 @@ use App\Services\IpGeoLocationService;
 use App\Services\VastService;
 use App\Services\VmapService;
 use Illuminate\Http\Request;
-use Illuminate\Http\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 
 class AdsController extends ApiController
@@ -112,7 +112,7 @@ class AdsController extends ApiController
         // applied there.
         $explicitCampaignId = $request->integer('campaign') ?: null;
         if ($explicitCampaignId !== null) {
-            $campaign = \App\Models\AdCampaign::query()->with('creatives')->find($explicitCampaignId);
+            $campaign = AdCampaign::query()->with('creatives')->find($explicitCampaignId);
         } else {
             $campaign = $this->vast->resolveCampaign(
                 $content,

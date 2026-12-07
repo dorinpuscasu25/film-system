@@ -21,17 +21,29 @@ use Illuminate\Support\Facades\Redis; // phpcs:ignore -- used for hot-path count
 class AdEventTrackingService
 {
     public const EVENT_IMPRESSION = 'impression';
+
     public const EVENT_START = 'start';
+
     public const EVENT_FIRST_QUARTILE = 'firstQuartile';
+
     public const EVENT_MIDPOINT = 'midpoint';
+
     public const EVENT_THIRD_QUARTILE = 'thirdQuartile';
+
     public const EVENT_COMPLETE = 'complete';
+
     public const EVENT_PAUSE = 'pause';
+
     public const EVENT_RESUME = 'resume';
+
     public const EVENT_MUTE = 'mute';
+
     public const EVENT_UNMUTE = 'unmute';
+
     public const EVENT_SKIP = 'skip';
+
     public const EVENT_CLOSE = 'close';
+
     public const EVENT_CLICK = 'click';
 
     public const ALL_EVENTS = [

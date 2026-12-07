@@ -28,6 +28,7 @@ class BunnyStatsService
         $apiKey = config('services.bunny.stream_api_key');
         if (empty($apiKey)) {
             Log::warning('BunnyStatsService: BUNNY_STREAM_API_KEY not set, skipping stream stats pull.');
+
             return 0;
         }
 
@@ -55,6 +56,7 @@ class BunnyStatsService
                         'video' => $format->bunny_video_id,
                         'status' => $response->status(),
                     ]);
+
                     continue;
                 }
 
@@ -98,6 +100,7 @@ class BunnyStatsService
 
         if (empty($apiKey) || empty($pullZoneId)) {
             Log::warning('BunnyStatsService: CDN api key or pull zone id not set, skipping CDN stats pull.');
+
             return false;
         }
 
@@ -118,6 +121,7 @@ class BunnyStatsService
 
             if (! $response->successful()) {
                 Log::warning('BunnyStatsService: CDN stats request failed', ['status' => $response->status()]);
+
                 return false;
             }
 
@@ -142,6 +146,7 @@ class BunnyStatsService
             return true;
         } catch (\Throwable $e) {
             Log::error('BunnyStatsService: CDN stats exception', ['error' => $e->getMessage()]);
+
             return false;
         }
     }
@@ -153,6 +158,7 @@ class BunnyStatsService
 
         if (empty($apiKey) || empty($zone)) {
             Log::warning('BunnyStatsService: storage api key or zone not set, skipping storage snapshot.');
+
             return false;
         }
 
@@ -166,12 +172,14 @@ class BunnyStatsService
 
             if (! $response->successful()) {
                 Log::warning('BunnyStatsService: storage zone request failed', ['status' => $response->status()]);
+
                 return false;
             }
 
             $zones = collect($response->json())->firstWhere('Name', $zone);
             if ($zones === null) {
                 Log::warning('BunnyStatsService: storage zone not found', ['zone' => $zone]);
+
                 return false;
             }
 
@@ -190,6 +198,7 @@ class BunnyStatsService
             return true;
         } catch (\Throwable $e) {
             Log::error('BunnyStatsService: storage snapshot exception', ['error' => $e->getMessage()]);
+
             return false;
         }
     }

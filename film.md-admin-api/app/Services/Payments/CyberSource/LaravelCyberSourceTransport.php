@@ -5,6 +5,7 @@ namespace App\Services\Payments\CyberSource;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Victoriabank\CyberSource\Client;
 use Victoriabank\CyberSource\Exception\UnknownStatusException;
 use Victoriabank\CyberSource\Transport;
@@ -88,6 +89,6 @@ class LaravelCyberSourceTransport implements Transport
     {
         $path = (string) strtok($path, '?');
 
-        return in_array($path, self::JSON_ONLY_PATHS, true) || \Illuminate\Support\Str::startsWith($path, self::JSON_ONLY_PREFIXES);
+        return in_array($path, self::JSON_ONLY_PATHS, true) || Str::startsWith($path, self::JSON_ONLY_PREFIXES);
     }
 }

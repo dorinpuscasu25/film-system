@@ -8,11 +8,13 @@ use App\Http\Controllers\Api\ApiController;
 use App\Models\AdCampaign;
 use App\Models\AdEvent;
 use App\Models\AdEventAggregate;
+use App\Models\Content;
 use App\Services\AdEventTrackingService;
 use App\Services\ContentScopeService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 /**
  * Advertiser-facing performance report for one campaign.
@@ -148,10 +150,10 @@ class AdCampaignReportController extends ApiController
     }
 
     /**
-     * @param \Illuminate\Support\Collection<int, AdEventAggregate> $aggregates
+     * @param  Collection<int, AdEventAggregate>  $aggregates
      * @return array<int, array<string, mixed>>
      */
-    private function breakdown(\Illuminate\Support\Collection $aggregates, string $column, string $fallback): array
+    private function breakdown(Collection $aggregates, string $column, string $fallback): array
     {
         $grouped = $aggregates->groupBy(fn (AdEventAggregate $row) => $row->{$column} ?? $fallback);
         $totalImpressions = max(1, (int) $aggregates->where('event_type', AdEventTrackingService::EVENT_IMPRESSION)->sum('count'));
@@ -177,17 +179,17 @@ class AdCampaignReportController extends ApiController
     }
 
     /**
-     * @param \Illuminate\Support\Collection<int, AdEventAggregate> $aggregates
+     * @param  Collection<int, AdEventAggregate>  $aggregates
      * @return array<int, array<string, mixed>>
      */
-    private function titleBreakdown(\Illuminate\Support\Collection $aggregates): array
+    private function titleBreakdown(Collection $aggregates): array
     {
         $contentIds = $aggregates->pluck('content_id')->filter()->unique()->values();
         if ($contentIds->isEmpty()) {
             return [];
         }
 
-        $titles = \App\Models\Content::query()
+        $titles = Content::query()
             ->whereIn('id', $contentIds)
             ->pluck('original_title', 'id');
 
@@ -212,10 +214,10 @@ class AdCampaignReportController extends ApiController
     }
 
     /**
-     * @param \Illuminate\Support\Collection<int, AdEventAggregate> $aggregates
+     * @param  Collection<int, AdEventAggregate>  $aggregates
      * @return array<int, array<string, mixed>>
      */
-    private function daily(\Illuminate\Support\Collection $aggregates): array
+    private function daily(Collection $aggregates): array
     {
         return $aggregates
             ->groupBy(fn (AdEventAggregate $row) => $row->date instanceof Carbon
