@@ -482,10 +482,22 @@ private struct PurchaseSheet: View {
 
     private func offerButton(_ offer: Offer, tint: Color) -> some View {
         let isSelected = selected?.id == offer.id
+        // A plan's colour wins over the group tint, so the same plan looks the same on every film (as on the website).
+        let planColor = offer.plan?.color.flatMap(Color.init(hex:))
+        let tint = planColor ?? tint
         return Button { selected = offer } label: {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(offer.qualityLabel).font(.title3.bold())
+                    if let plan = offer.plan, !plan.name.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Text(plan.name).font(.title2.weight(.black)).foregroundStyle(Self.planTextColor(plan.color))
+                        Text(offer.qualityLabel)
+                            .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 9).padding(.vertical, 3)
+                            .background(.white.opacity(0.1), in: Capsule())
+                            .overlay(Capsule().stroke(.white.opacity(0.25)))
+                    } else {
+                        Text(offer.qualityLabel).font(.title3.bold())
+                    }
                     Text(price(offer)).font(.headline).foregroundStyle(.white.opacity(0.85))
                 }
                 Spacer()
@@ -501,6 +513,13 @@ private struct PurchaseSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 15).stroke(isSelected ? tint : FilmotecaTheme.hairline, lineWidth: isSelected ? 2 : 1))
         }
         .buttonStyle(.plain)
+    }
+
+    /// The plan's colour for its name, or white when the colour is too dark to read on the sheet (the website's rule).
+    private static func planTextColor(_ hex: String?) -> Color {
+        guard let hex, hex.count == 7, hex.hasPrefix("#"), let value = Int(hex.dropFirst(), radix: 16) else { return .white }
+        let r = Double((value >> 16) & 0xFF), g = Double((value >> 8) & 0xFF), b = Double(value & 0xFF)
+        return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.35 ? .white : (Color(hex: hex) ?? .white)
     }
 
     private func price(_ offer: Offer, amount: Double? = nil) -> String {

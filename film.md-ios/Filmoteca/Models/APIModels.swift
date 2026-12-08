@@ -87,6 +87,8 @@ struct Offer: Codable, Identifiable, Hashable {
     let rentalDays: Int?
     /// Set instead of rentalDays for a rental sold by the hour.
     var rentalHours: Int? = nil
+    /// Set when the price comes from a price plan: its public name and colour, shown as on the website.
+    var plan: OfferPlan? = nil
     var id: String { idValue.stringValue }
     /// How long the access lasts, in hours (0 when unknown).
     var accessHours: Int { rentalHours ?? (rentalDays ?? 0) * 24 }
@@ -110,7 +112,12 @@ struct Offer: Codable, Identifiable, Hashable {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmedName.isEmpty ? "Acces" : trimmedName
     }
-    enum CodingKeys: String, CodingKey { case idValue = "id", name, quality, currency; case offerType = "offer_type"; case priceAmount = "price_amount"; case rentalDays = "rental_days"; case rentalHours = "rental_hours" }
+    enum CodingKeys: String, CodingKey { case idValue = "id", name, quality, currency; case offerType = "offer_type"; case priceAmount = "price_amount"; case rentalDays = "rental_days"; case rentalHours = "rental_hours"; case plan }
+}
+
+struct OfferPlan: Codable, Hashable {
+    let name: String
+    let color: String?
 }
 
 struct Person: Codable, Identifiable, Hashable {
@@ -230,6 +237,7 @@ struct Content: Codable, Identifiable, Hashable {
                 offer.currency.uppercased(),
                 offer.rentalDays.map(String.init) ?? "",
                 offer.rentalHours.map { "\($0)h" } ?? "",
+                offer.plan?.name ?? "",
             ].joined(separator: "|")
             return seen.insert(key).inserted
         }
