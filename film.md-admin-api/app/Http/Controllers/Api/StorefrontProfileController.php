@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Models\AccountProfile;
 use App\Models\Content;
 use App\Services\AccountProfileService;
+use App\Services\ParentalControlService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -13,6 +14,7 @@ class StorefrontProfileController extends ApiController
 {
     public function __construct(
         protected AccountProfileService $profiles,
+        protected ParentalControlService $parental,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -22,7 +24,13 @@ class StorefrontProfileController extends ApiController
             'avatar_color' => ['nullable', 'string', 'max:120'],
             'avatar_label' => ['nullable', 'string', 'max:16'],
             'is_kids' => ['nullable', 'boolean'],
+            'pin' => ['nullable', 'string', 'regex:/^\d{4,6}$/'],
         ]);
+
+        // A child on a kids profile must not get around the PIN by adding an adult profile.
+        if (! ($validated['is_kids'] ?? false) && ! $this->parental->accountPinMatches($request->user(), $validated['pin'] ?? null)) {
+            return $this->pinRequired();
+        }
 
         $profile = $this->profiles->create($request->user(), $validated);
         $profile->loadMissing('favorites');
@@ -42,7 +50,17 @@ class StorefrontProfileController extends ApiController
             'avatar_color' => ['nullable', 'string', 'max:120'],
             'avatar_label' => ['nullable', 'string', 'max:16'],
             'is_kids' => ['nullable', 'boolean'],
+            'pin' => ['nullable', 'string', 'regex:/^\d{4,6}$/'],
         ]);
+
+        $pin = $validated['pin'] ?? null;
+        if ($profile->hasPin() && ! $profile->checkPin((string) $pin)) {
+            return $this->pinRequired();
+        }
+        // Turning a kids profile into an adult one takes the parental PIN of the account.
+        if ($profile->is_kids && ! ($validated['is_kids'] ?? false) && ! $this->parental->accountPinMatches($request->user(), $pin)) {
+            return $this->pinRequired();
+        }
 
         $profile = $this->profiles->update($profile, $validated);
         $profile->loadMissing('favorites');
@@ -56,6 +74,9 @@ class StorefrontProfileController extends ApiController
     public function destroy(Request $request, AccountProfile $profile): JsonResponse
     {
         $this->abortIfProfileDoesNotBelongToUser($request, $profile);
+        if ($profile->hasPin() && ! $profile->checkPin((string) $request->input('pin'))) {
+            return $this->pinRequired();
+        }
         $this->profiles->delete($profile);
 
         return response()->json([
@@ -118,5 +139,14 @@ class StorefrontProfileController extends ApiController
                 }
             })
             ->first();
+    }
+
+    /** 403 the clients answer by asking for the PIN and sending it back as `pin`. */
+    protected function pinRequired(): JsonResponse
+    {
+        return response()->json([
+            'message' => 'Este necesar PIN-ul parental.',
+            'requires_pin' => true,
+        ], Response::HTTP_FORBIDDEN);
     }
 }

@@ -179,8 +179,8 @@ Route::prefix('v1')->group(function (): void {
             Route::delete('profiles/{profile}/favorites/{identifier}', [StorefrontProfileController::class, 'unfavorite'])->middleware('permission:profile.manage');
 
             // Parental control
-            Route::post('profiles/{profile}/parental/pin', [StorefrontParentalController::class, 'setPin'])->middleware('permission:profile.manage');
-            Route::delete('profiles/{profile}/parental/pin', [StorefrontParentalController::class, 'clearPin'])->middleware('permission:profile.manage');
+            Route::post('profiles/{profile}/parental/pin', [StorefrontParentalController::class, 'setPin'])->middleware(['permission:profile.manage', 'throttle:10,1']);
+            Route::delete('profiles/{profile}/parental/pin', [StorefrontParentalController::class, 'clearPin'])->middleware(['permission:profile.manage', 'throttle:10,1']);
             Route::post('profiles/{profile}/parental/unlock', [StorefrontParentalController::class, 'unlock'])->middleware(['permission:profile.manage', 'throttle:10,1']);
 
             // Coupons
@@ -213,6 +213,7 @@ Route::prefix('v1')->group(function (): void {
             Route::delete('content/{identifier}/reviews/{review}', [ContentReviewController::class, 'destroy'])->middleware(['permission:storefront.access', 'throttle:20,1']);
             Route::post('content/{identifier}/reviews/{review}/report', [ContentReviewController::class, 'report'])->middleware(['permission:storefront.access', 'throttle:20,1']);
             Route::post('users/{user}/block', [ContentReviewController::class, 'blockUser'])->middleware(['permission:storefront.access', 'throttle:20,1']);
+            Route::get('users/blocked', [ContentReviewController::class, 'blockedUsers'])->middleware('permission:storefront.access');
             Route::delete('users/{user}/block', [ContentReviewController::class, 'unblockUser'])->middleware(['permission:storefront.access', 'throttle:20,1']);
 
             // Watch party participation

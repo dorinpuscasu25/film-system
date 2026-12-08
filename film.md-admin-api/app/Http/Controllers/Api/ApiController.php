@@ -17,6 +17,8 @@ use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
 use App\Services\AccountProfileService;
+use App\Services\ParentalControlService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Collection;
 
 class ApiController extends Controller
@@ -148,6 +150,23 @@ class ApiController extends Controller
             'created_at' => $entitlement->created_at?->toIso8601String(),
             'updated_at' => $entitlement->updated_at?->toIso8601String(),
         ];
+    }
+
+    /**
+     * 403 for a title above the profile's age limit. `requires_pin` tells the client the
+     * profile's PIN unlocks it (POST profiles/{profile}/parental/unlock, then retry).
+     */
+    protected function parentalRefusal(AccountProfile $profile, Content $content): JsonResponse
+    {
+        $requiresPin = app(ParentalControlService::class)->requiresUnlock($profile, $content);
+
+        return response()->json([
+            'message' => $requiresPin
+                ? 'Acest titlu depășește limita de vârstă a profilului. Introdu PIN-ul pentru a continua.'
+                : 'Acest conținut depășește limita de vârstă permisă pentru profilul copil.',
+            'requires_pin' => $requiresPin,
+            'profile_id' => (string) $profile->id,
+        ], 403);
     }
 
     protected function accountProfileData(AccountProfile $profile): array

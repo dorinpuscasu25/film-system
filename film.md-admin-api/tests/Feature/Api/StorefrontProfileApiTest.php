@@ -2,7 +2,6 @@
 
 namespace Tests\Feature\Api;
 
-use App\Models\AccountProfile;
 use App\Models\Content;
 use App\Models\PersonalAccessToken;
 use App\Models\Role;
@@ -160,6 +159,86 @@ class StorefrontProfileApiTest extends TestCase
     /**
      * @return array{0: User, 1: string}
      */
+    public function test_a_pin_protected_profile_needs_its_pin_to_change_or_delete(): void
+    {
+        [$user, $token] = $this->createViewerAndToken();
+        $headers = ['Authorization' => 'Bearer '.$token];
+        $adult = $user->profiles()->firstOrFail();
+
+        $this->postJson("/api/v1/storefront/profiles/{$adult->id}/parental/pin", ['pin' => '1234', 'max_age_rating' => 'N-15'], $headers)
+            ->assertOk()
+            ->assertJsonPath('has_pin', true);
+
+        $this->patchJson("/api/v1/storefront/profiles/{$adult->id}", ['name' => 'Renamed'], $headers)
+            ->assertForbidden()
+            ->assertJsonPath('requires_pin', true);
+
+        $this->patchJson("/api/v1/storefront/profiles/{$adult->id}", ['name' => 'Renamed', 'pin' => '1234'], $headers)
+            ->assertOk()
+            ->assertJsonPath('profile.name', 'Renamed')
+            ->assertJsonPath('profile.max_age_rating', 'N-15');
+
+        // Changing the PIN takes the old one, or the account password.
+        $this->postJson("/api/v1/storefront/profiles/{$adult->id}/parental/pin", ['pin' => '5678'], $headers)
+            ->assertForbidden();
+        $this->postJson("/api/v1/storefront/profiles/{$adult->id}/parental/pin", ['pin' => '5678', 'current_password' => 'password'], $headers)
+            ->assertOk();
+
+        $second = $this->postJson('/api/v1/storefront/profiles', ['name' => 'Second', 'pin' => '5678'], $headers)
+            ->assertCreated()
+            ->json('profile.id');
+        $this->postJson("/api/v1/storefront/profiles/{$second}/parental/pin", ['pin' => '4321'], $headers)->assertOk();
+
+        $this->deleteJson("/api/v1/storefront/profiles/{$second}", [], $headers)
+            ->assertForbidden()
+            ->assertJsonPath('requires_pin', true);
+        $this->deleteJson("/api/v1/storefront/profiles/{$second}", ['pin' => '4321'], $headers)
+            ->assertOk();
+    }
+
+    public function test_the_parental_pin_guards_leaving_a_kids_profile(): void
+    {
+        [$user, $token] = $this->createViewerAndToken();
+        $headers = ['Authorization' => 'Bearer '.$token];
+        $adult = $user->profiles()->firstOrFail();
+
+        $kidsId = $this->postJson('/api/v1/storefront/profiles', ['name' => 'Kids', 'is_kids' => true], $headers)
+            ->assertCreated()
+            ->json('profile.id');
+
+        $this->postJson("/api/v1/storefront/profiles/{$adult->id}/parental/pin", ['pin' => '2468'], $headers)->assertOk();
+
+        $this->patchJson("/api/v1/storefront/profiles/{$kidsId}", ['name' => 'Kids', 'is_kids' => false], $headers)
+            ->assertForbidden()
+            ->assertJsonPath('requires_pin', true);
+        $this->postJson('/api/v1/storefront/profiles', ['name' => 'Sneaky'], $headers)
+            ->assertForbidden()
+            ->assertJsonPath('requires_pin', true);
+        $this->postJson('/api/v1/storefront/profiles', ['name' => 'More kids', 'is_kids' => true], $headers)
+            ->assertCreated();
+
+        $this->patchJson("/api/v1/storefront/profiles/{$kidsId}", ['name' => 'Kids', 'is_kids' => false, 'pin' => '2468'], $headers)
+            ->assertOk()
+            ->assertJsonPath('profile.is_kids', false);
+    }
+
+    public function test_a_forgotten_pin_is_cleared_with_the_account_password(): void
+    {
+        [$user, $token] = $this->createViewerAndToken();
+        $headers = ['Authorization' => 'Bearer '.$token];
+        $adult = $user->profiles()->firstOrFail();
+
+        $this->postJson("/api/v1/storefront/profiles/{$adult->id}/parental/pin", ['pin' => '1357', 'max_age_rating' => 'AG'], $headers)->assertOk();
+
+        $this->deleteJson("/api/v1/storefront/profiles/{$adult->id}/parental/pin", ['current_password' => 'wrong'], $headers)
+            ->assertForbidden();
+        $this->deleteJson("/api/v1/storefront/profiles/{$adult->id}/parental/pin", ['current_password' => 'password'], $headers)
+            ->assertOk()
+            ->assertJsonPath('has_pin', false);
+
+        $this->assertNull($adult->fresh()->max_age_rating);
+    }
+
     protected function createViewerAndToken(string $email = 'profiles@example.com'): array
     {
         $viewerRole = Role::query()->where('name', 'Client')->firstOrFail();

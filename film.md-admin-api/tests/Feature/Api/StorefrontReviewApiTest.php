@@ -203,7 +203,16 @@ class StorefrontReviewApiTest extends TestCase
         // Everyone else still sees it.
         $this->getJson('/api/v1/public/content/carbon/reviews')->assertOk()->assertJsonCount(1, 'items');
 
+        $this->getJson('/api/v1/storefront/users/blocked', ['Authorization' => 'Bearer '.$viewerToken])
+            ->assertOk()
+            ->assertJsonCount(1, 'items')
+            ->assertJsonPath('items.0.id', (string) $author->id);
+
         $this->deleteJson("/api/v1/storefront/users/{$author->id}/block", [], ['Authorization' => 'Bearer '.$viewerToken])->assertOk();
+
+        $this->getJson('/api/v1/storefront/users/blocked', ['Authorization' => 'Bearer '.$viewerToken])
+            ->assertOk()
+            ->assertJsonCount(0, 'items');
         $this->getJson('/api/v1/public/content/carbon/reviews', ['Authorization' => 'Bearer '.$viewerToken])
             ->assertOk()->assertJsonCount(1, 'items');
     }

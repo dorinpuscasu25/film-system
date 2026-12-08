@@ -68,12 +68,20 @@ class AccountProfileService
     {
         $isKids = (bool) ($payload['is_kids'] ?? false);
 
+        // An adult profile keeps the age limit its parental PIN guards; a profile that stops
+        // being a kids profile drops the kids limit.
+        $maxAgeRating = match (true) {
+            $isKids => self::KIDS_MAX_AGE_RATING,
+            (bool) $profile->is_kids => null,
+            default => $profile->max_age_rating,
+        };
+
         $profile->fill([
             'name' => trim((string) $payload['name']),
             'avatar_label' => $payload['avatar_label'] ?? mb_strtoupper(mb_substr(trim((string) $payload['name']), 0, 1)),
             'avatar_color' => $payload['avatar_color'] ?? $profile->avatar_color,
             'is_kids' => $isKids,
-            'max_age_rating' => $isKids ? self::KIDS_MAX_AGE_RATING : null,
+            'max_age_rating' => $maxAgeRating,
         ]);
         $profile->save();
 

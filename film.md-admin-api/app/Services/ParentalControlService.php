@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Models\AccountProfile;
 use App\Models\Content;
+use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -81,6 +82,44 @@ class ParentalControlService
         }
 
         return true;
+    }
+
+    /**
+     * True when the title is held back only by the profile's own age limit, so the PIN of
+     * that profile unlocks it (unlike a kids profile, which can never watch above its limit).
+     */
+    public function requiresUnlock(AccountProfile $profile, Content $content): bool
+    {
+        if ($profile->is_kids || ! $profile->hasPin() || $profile->max_age_rating === null) {
+            return false;
+        }
+
+        return $this->ratingExceeds((string) ($content->age_rating ?? 'AG'), $profile->max_age_rating)
+            && ! $this->isUnlocked($profile);
+    }
+
+    /** True when at least one profile of the account is protected by a PIN. */
+    public function accountHasPin(User $user): bool
+    {
+        return $user->profiles()->whereNotNull('pin_hash')->exists();
+    }
+
+    /**
+     * The parental PIN of the account: any PIN of one of its profiles. Guards what a child
+     * on a kids profile must not do alone (turn a kids profile into an adult one, add an
+     * adult profile). Accounts without a PIN pass.
+     */
+    public function accountPinMatches(User $user, ?string $pin): bool
+    {
+        $protected = $user->profiles()->whereNotNull('pin_hash')->get();
+        if ($protected->isEmpty()) {
+            return true;
+        }
+        if ($pin === null || $pin === '') {
+            return false;
+        }
+
+        return $protected->contains(fn (AccountProfile $profile): bool => $profile->checkPin($pin));
     }
 
     private function ratingExceeds(string $contentRating, string $profileMax): bool

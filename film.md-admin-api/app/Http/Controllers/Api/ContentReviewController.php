@@ -168,6 +168,24 @@ class ContentReviewController extends ApiController
         return response()->json(['message' => 'User blocked.', 'blocked_user_id' => $user->id]);
     }
 
+    /** The people the viewer blocked, so they can be unblocked from the account settings. */
+    public function blockedUsers(Request $request): JsonResponse
+    {
+        $items = UserBlock::query()
+            ->where('user_blocks.user_id', $request->user()->id)
+            ->join('users', 'users.id', '=', 'user_blocks.blocked_user_id')
+            ->orderByDesc('user_blocks.created_at')
+            ->get(['users.id', 'users.name', 'user_blocks.created_at'])
+            ->map(fn ($row): array => [
+                'id' => (string) $row->id,
+                'name' => (string) $row->name,
+                'blocked_at' => $row->created_at?->toIso8601String(),
+            ])
+            ->values();
+
+        return response()->json(['items' => $items]);
+    }
+
     public function unblockUser(Request $request, User $user): JsonResponse
     {
         UserBlock::query()->where('user_id', $request->user()->id)->where('blocked_user_id', $user->id)->delete();

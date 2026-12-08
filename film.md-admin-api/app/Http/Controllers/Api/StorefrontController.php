@@ -119,9 +119,7 @@ class StorefrontController extends ApiController
             }
 
             if ($offer->content !== null && ! $this->parentalControls->canAccessContent($profile, $offer->content)) {
-                return response()->json([
-                    'message' => 'Acest conținut depășește limita de vârstă permisă pentru profilul copil.',
-                ], Response::HTTP_FORBIDDEN);
+                return $this->parentalRefusal($profile, $offer->content);
             }
         }
 
@@ -200,9 +198,7 @@ class StorefrontController extends ApiController
             }
 
             if (! $this->parentalControls->canAccessContent($profile, $content)) {
-                return response()->json([
-                    'message' => 'Acest conținut depășește limita de vârstă permisă pentru profilul copil.',
-                ], Response::HTTP_FORBIDDEN);
+                return $this->parentalRefusal($profile, $content);
             }
         }
 

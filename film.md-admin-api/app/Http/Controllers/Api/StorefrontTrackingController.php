@@ -44,9 +44,7 @@ class StorefrontTrackingController extends ApiController
             }
 
             if (! $this->parentalControls->canAccessContent($profile, $content)) {
-                return response()->json([
-                    'message' => 'Acest conținut depășește limita de vârstă permisă pentru profilul copil.',
-                ], Response::HTTP_FORBIDDEN);
+                return $this->parentalRefusal($profile, $content);
             }
         }
 
@@ -84,7 +82,9 @@ class StorefrontTrackingController extends ApiController
                 'offer_id' => $request->integer('offer_id') ?: null,
                 'account_profile_id' => $profileId,
                 'session_token' => Str::random(40),
-                'country_code' => $request->string('country_code')->toString() ?: null,
+                // The client may not know its country (the iOS app never sends one): keep the
+                // country resolved above for geo-restriction, so every session is reportable.
+                'country_code' => $request->string('country_code')->toString() ?: $countryCode,
                 'device_type' => $request->string('device_type')->toString() ?: null,
                 'status' => PlaybackSession::STATUS_STARTED,
                 'started_at' => now(),
