@@ -9,6 +9,7 @@ import { useLanguage } from "../contexts/LanguageContext";
 import { Tabs } from "../components/Tabs";
 import { WalletModal } from "../components/WalletModal";
 import { BillingAddressCard } from "../components/BillingAddressForm";
+import { BlockedUsersCard } from "../components/BlockedUsersCard";
 import { getFullCatalog } from "../lib/storefront";
 import { deleteCurrentAccount, downloadStorefrontTopUpReceipt, fetchContinueWatching } from "../lib/session";
 import { resizedImageUrl } from "../lib/images";
@@ -720,6 +721,8 @@ export function UserDashboardPage() {
                     <p className="mt-1 text-2xl font-bold text-white">{favorites.length}</p>
                   </div>
                 </div>
+
+                <BlockedUsersCard />
 
                 <div className="space-y-4 rounded-2xl border border-red-500/30 bg-red-500/5 p-8 lg:col-span-2">
                   <h3 className="border-b border-red-500/20 pb-4 text-xl font-bold text-red-200">

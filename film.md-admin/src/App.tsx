@@ -28,7 +28,6 @@ import { Moderation } from './pages/Moderation';
 import { RolesPermissions } from './pages/RolesPermissions';
 import { Coupons } from './pages/Coupons';
 import { ContentCreators } from './pages/ContentCreators';
-import { WatchParties } from './pages/WatchParties';
 import { GeoStats } from './pages/GeoStats';
 import { PriceSettings } from './pages/PriceSettings';
 import { PricePlans } from './pages/PricePlans';
@@ -159,7 +158,6 @@ function AdminRouter() {
       <Route path="/coupons" element={<RoutePage page="coupons" breadcrumbs={['Cupoane']}><Coupons /></RoutePage>} />
       <Route path="/geo-stats" element={<RoutePage page="geo-stats" breadcrumbs={['Distribuție geografică']}><GeoStats /></RoutePage>} />
       <Route path="/ads" element={<RoutePage page="ads" breadcrumbs={['Reclame']}><AdsManager /></RoutePage>} />
-      <Route path="/watch-parties" element={<RoutePage page="watch-parties" breadcrumbs={['Watch Parties']}><WatchParties /></RoutePage>} />
       <Route path="/users" element={<RoutePage page="users" breadcrumbs={['Utilizatori']}><Users /></RoutePage>} />
       <Route path="/creators" element={<RoutePage page="content-creators" breadcrumbs={['Titulari']}><ContentCreators /></RoutePage>} />
       <Route path="/roles" element={<RoutePage page="roles" breadcrumbs={['Roluri']}><RolesPermissions /></RoutePage>} />

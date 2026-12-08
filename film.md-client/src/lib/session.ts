@@ -9,6 +9,7 @@ export interface SessionProfilePayload {
   is_kids?: boolean;
   is_default?: boolean;
   max_age_rating?: string | null;
+  has_pin?: boolean;
   sort_order?: number;
   favorite_slugs?: string[];
 }
@@ -903,6 +904,8 @@ export async function createStorefrontProfile(payload: {
   avatarColor?: string;
   avatarLabel?: string;
   isKids?: boolean;
+  /** The parental PIN, when the account has one and the new profile is not a kids one. */
+  pin?: string;
 }) {
   return requestJson<ProfileMutationPayload>("/storefront/profiles", {
     method: "POST",
@@ -911,6 +914,7 @@ export async function createStorefrontProfile(payload: {
       avatar_color: payload.avatarColor,
       avatar_label: payload.avatarLabel,
       is_kids: payload.isKids,
+      pin: payload.pin,
     }),
   }, undefined, true);
 }
@@ -922,6 +926,7 @@ export async function updateStorefrontProfile(
     avatarColor?: string;
     avatarLabel?: string;
     isKids?: boolean;
+    pin?: string;
   },
 ) {
   return requestJson<ProfileMutationPayload>(`/storefront/profiles/${profileId}`, {
@@ -931,14 +936,89 @@ export async function updateStorefrontProfile(
       avatar_color: payload.avatarColor,
       avatar_label: payload.avatarLabel,
       is_kids: payload.isKids,
+      pin: payload.pin,
     }),
   }, undefined, true);
 }
 
-export async function deleteStorefrontProfile(profileId: string) {
+export async function deleteStorefrontProfile(profileId: string, pin?: string) {
   return requestJson<ProfileMutationPayload>(`/storefront/profiles/${profileId}`, {
     method: "DELETE",
+    body: pin ? JSON.stringify({ pin }) : undefined,
   }, undefined, true);
+}
+
+/** True when the API refused because the parental PIN is needed (403 with `requires_pin`). */
+export function isPinRequiredError(error: unknown): boolean {
+  const requestError = error as RequestErrorWithPayload | null;
+  return Boolean(requestError && requestError.status === 403 && requestError.payload?.requires_pin === true);
+}
+
+/** The profile whose PIN the API asked for, from a `requires_pin` refusal. */
+export function pinRequiredProfileId(error: unknown): string | null {
+  const profileId = (error as RequestErrorWithPayload | null)?.payload?.profile_id;
+  return profileId === undefined || profileId === null ? null : String(profileId);
+}
+
+/** Sets or changes a profile's PIN. Changing an existing one takes the old PIN or the account password. */
+export async function setStorefrontProfilePin(
+  profileId: string,
+  payload: { pin: string; maxAgeRating?: string | null; currentPin?: string; currentPassword?: string },
+) {
+  return requestJson<{ has_pin: boolean; max_age_rating: string | null }>(`/storefront/profiles/${profileId}/parental/pin`, {
+    method: "POST",
+    body: JSON.stringify({
+      pin: payload.pin,
+      max_age_rating: payload.maxAgeRating ?? null,
+      current_pin: payload.currentPin || undefined,
+      current_password: payload.currentPassword || undefined,
+    }),
+  }, undefined, true);
+}
+
+/** Removes a profile's PIN, with that PIN or, when it was forgotten, the account password. */
+export async function clearStorefrontProfilePin(profileId: string, proof: { pin?: string; currentPassword?: string }) {
+  return requestJson<{ has_pin: boolean }>(`/storefront/profiles/${profileId}/parental/pin`, {
+    method: "DELETE",
+    body: JSON.stringify({ pin: proof.pin || undefined, current_password: proof.currentPassword || undefined }),
+  }, undefined, true);
+}
+
+/** Checks the PIN; the server then lets this profile past its age limit for 30 minutes. */
+export async function unlockStorefrontProfile(profileId: string, pin: string) {
+  return requestJson<{ unlocked: boolean; unlocked_for_seconds: number }>(`/storefront/profiles/${profileId}/parental/unlock`, {
+    method: "POST",
+    body: JSON.stringify({ pin }),
+  }, undefined, true);
+}
+
+export type ReviewReportReason = "offensive" | "spam" | "spoiler" | "other";
+
+/** Sends a review to moderation; it is hidden for the reporter right away. */
+export async function reportStorefrontReview(identifier: string, reviewId: string, reason: ReviewReportReason) {
+  return requestJson<{ message?: string; hidden?: boolean }>(`/storefront/content/${identifier}/reviews/${reviewId}/report`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  }, undefined, true);
+}
+
+/** Hides every review of that person for the viewer, on the web and in the app. */
+export async function blockStorefrontUser(userId: string) {
+  return requestJson<{ message: string }>(`/storefront/users/${userId}/block`, { method: "POST" }, undefined, true);
+}
+
+export async function unblockStorefrontUser(userId: string) {
+  return requestJson<{ message: string }>(`/storefront/users/${userId}/block`, { method: "DELETE" }, undefined, true);
+}
+
+export interface BlockedUserPayload {
+  id: string;
+  name: string;
+  blocked_at?: string | null;
+}
+
+export async function fetchBlockedUsers() {
+  return requestJson<{ items: BlockedUserPayload[] }>("/storefront/users/blocked", {}, undefined, true);
 }
 
 export async function favoriteStorefrontContent(profileId: string, identifier: string) {

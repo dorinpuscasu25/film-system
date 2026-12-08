@@ -27,7 +27,14 @@ import {
   StorefrontRequestError,
   type StorefrontErrorCode,
 } from "../lib/storefront";
-import { deleteStorefrontReview, fetchStorefrontRecommendations, submitStorefrontReview } from "../lib/session";
+import {
+  blockStorefrontUser,
+  deleteStorefrontReview,
+  fetchStorefrontRecommendations,
+  reportStorefrontReview,
+  ReviewReportReason,
+  submitStorefrontReview,
+} from "../lib/session";
 import { applyMovieSeo, movieShareDescription, movieSharePreviewUrl } from "../lib/seo";
 import { imageSrcSet, resizedImageUrl } from "../lib/images";
 import { Movie, Review } from "../types";
@@ -257,6 +264,7 @@ export function MovieDetailPage() {
   const [isReviewSubmitting, setIsReviewSubmitting] = useState(false);
   const [deletingReviewId, setDeletingReviewId] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [moderationNotice, setModerationNotice] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<StorefrontErrorCode | null>(null);
@@ -718,6 +726,43 @@ export function MovieDetailPage() {
     }
   };
 
+  /** Moderation: the report hides the review for the reporter at once; the team checks it. */
+  const handleReportReview = async (review: Review, reason: ReviewReportReason) => {
+    if (!isAuthenticated) {
+      openAuthModal();
+      return;
+    }
+    if (!id) {
+      return;
+    }
+    setReviewError(null);
+    try {
+      await reportStorefrontReview(id, review.id, reason);
+      setReviews((current) => current.filter((item) => item.id !== review.id));
+      setModerationNotice(t("movie.review_reported"));
+    } catch (reportError) {
+      setReviewError(reportError instanceof Error ? reportError.message : t("movie.review_report_failed"));
+    }
+  };
+
+  const handleBlockAuthor = async (review: Review) => {
+    if (!isAuthenticated) {
+      openAuthModal();
+      return;
+    }
+    if (!window.confirm(t("movie.review_block_confirm", { name: review.userName }))) {
+      return;
+    }
+    setReviewError(null);
+    try {
+      await blockStorefrontUser(review.userId);
+      setReviews((current) => current.filter((item) => item.userId !== review.userId));
+      setModerationNotice(t("movie.review_blocked", { name: review.userName }));
+    } catch (blockError) {
+      setReviewError(blockError instanceof Error ? blockError.message : t("movie.review_report_failed"));
+    }
+  };
+
   const handleEditReview = (review: Review) => {
     setReviewRating(review.rating);
     setReviewComment(review.comment);
@@ -1169,6 +1214,7 @@ export function MovieDetailPage() {
                           className="min-h-28 w-full rounded-lg border border-white/10 bg-surface px-4 py-3 text-sm text-white outline-none transition focus:border-accent disabled:cursor-not-allowed disabled:opacity-60"
                         />
                         {reviewError ? <p className="text-sm text-red-400">{reviewError}</p> : null}
+                        {moderationNotice ? <p className="text-sm text-emerald-300">{moderationNotice}</p> : null}
                         <div className="flex justify-end">
                           <button
                             onClick={() => void handleSubmitReview()}
@@ -1201,6 +1247,19 @@ export function MovieDetailPage() {
                           isDeleting={deletingReviewId === review.id}
                           editLabel={t("movie.review_edit")}
                           deleteLabel={t("movie.review_delete")}
+                          onReport={String(review.userId) !== String(userId) ? (reason) => void handleReportReview(review, reason) : undefined}
+                          onBlock={String(review.userId) !== String(userId) ? () => void handleBlockAuthor(review) : undefined}
+                          moderationLabels={{
+                            menu: t("movie.review_options"),
+                            report: t("movie.review_report"),
+                            block: t("movie.review_block"),
+                            reasons: {
+                              offensive: t("movie.review_reason_offensive"),
+                              spam: t("movie.review_reason_spam"),
+                              spoiler: t("movie.review_reason_spoiler"),
+                              other: t("movie.review_reason_other"),
+                            },
+                          }}
                         />
                       ))
                     )}

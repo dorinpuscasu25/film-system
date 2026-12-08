@@ -1,6 +1,8 @@
 import React, { ReactNode, createContext, useContext, useEffect, useState } from "react";
 import { User, UserProfile } from "../types";
 import {
+  clearStorefrontProfilePin,
+  setStorefrontProfilePin,
   SessionProfilePayload,
   SessionUserPayload,
   clearAuthToken,
@@ -46,6 +48,8 @@ interface ProfileMutationInput {
   avatarColor?: string;
   avatarLabel?: string;
   isKids?: boolean;
+  /** Parental PIN, sent when the API asked for it (403 `requires_pin`). */
+  pin?: string;
 }
 
 interface AuthContextType {
@@ -69,7 +73,12 @@ interface AuthContextType {
   selectProfile: (profileId: string) => void;
   createProfile: (payload: ProfileMutationInput) => Promise<UserProfile | null>;
   updateProfile: (profileId: string, payload: ProfileMutationInput) => Promise<UserProfile | null>;
-  deleteProfile: (profileId: string) => Promise<void>;
+  deleteProfile: (profileId: string, pin?: string) => Promise<void>;
+  setProfilePin: (
+    profileId: string,
+    payload: { pin: string; maxAgeRating?: string | null; currentPin?: string; currentPassword?: string },
+  ) => Promise<void>;
+  clearProfilePin: (profileId: string, proof: { pin?: string; currentPassword?: string }) => Promise<void>;
   updateAccount: (payload: { name: string; email: string; preferredLocale?: "en" | "ro" | "ru" }) => Promise<void>;
   changePassword: (currentPassword: string, password: string) => Promise<void>;
   openAuthModal: () => void;
@@ -121,6 +130,7 @@ function mapProfile(sessionUser: SessionUserPayload, profile: SessionProfilePayl
       : colorForUser(String(sessionUser.id)),
     isDefault: Boolean(profile.is_default),
     maxAgeRating: typeof profile.max_age_rating === "string" ? profile.max_age_rating : null,
+    hasPin: Boolean(profile.has_pin),
     favoriteSlugs: Array.isArray(profile.favorite_slugs)
       ? profile.favorite_slugs.filter((value): value is string => typeof value === "string")
       : [],
@@ -354,9 +364,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return applyProfiles(response.profiles, response.profile?.id ? String(response.profile.id) : activeProfile?.id ?? null);
   };
 
-  const deleteProfile = async (profileId: string) => {
-    const response = await deleteStorefrontProfile(profileId);
+  const deleteProfile = async (profileId: string, pin?: string) => {
+    const response = await deleteStorefrontProfile(profileId, pin);
     applyProfiles(response.profiles, activeProfile?.id === profileId ? null : activeProfile?.id ?? null);
+  };
+
+  /** The PIN endpoints answer only the new state; reload the profiles from the account. */
+  const reloadProfiles = async () => {
+    const response = await fetchCurrentUser();
+    applySessionUser(response.user, activeProfile?.id ?? null);
+  };
+
+  const setProfilePin: AuthContextType["setProfilePin"] = async (profileId, payload) => {
+    await setStorefrontProfilePin(profileId, payload);
+    await reloadProfiles();
+  };
+
+  const clearProfilePin: AuthContextType["clearProfilePin"] = async (profileId, proof) => {
+    await clearStorefrontProfilePin(profileId, proof);
+    await reloadProfiles();
   };
 
   const updateAccount = async (payload: { name: string; email: string; preferredLocale?: "en" | "ro" | "ru" }) => {
@@ -397,6 +423,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         createProfile,
         updateProfile,
         deleteProfile,
+        setProfilePin,
+        clearProfilePin,
         updateAccount,
         changePassword,
         openAuthModal,

@@ -3,10 +3,14 @@ import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
 import { VideoPlayer } from "../components/VideoPlayer";
+import { ParentalPinModal } from "../components/ParentalPinModal";
 import { getContentDetail } from "../lib/storefront";
 import {
   fetchStorefrontPlayback,
+  isPinRequiredError,
+  pinRequiredProfileId,
   RequestErrorWithPayload,
+  unlockStorefrontProfile,
   startStorefrontPlaybackSession,
   updateStorefrontWatchProgress,
 } from "../lib/session";
@@ -50,6 +54,9 @@ export function PlayerPage() {
     is_default: boolean;
   }>>([]);
   const [isLoading, setIsLoading] = useState(true);
+  /** Profile whose PIN unlocks this title (above its age limit); set while the prompt is open. */
+  const [pinProfileId, setPinProfileId] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const episodeId = searchParams.get("episode") ?? undefined;
 
   useEffect(() => {
@@ -103,7 +110,7 @@ export function PlayerPage() {
           const session = await startStorefrontPlaybackSession(id, {
             content_format_id: playback.playback.content_format_id ?? null,
             account_profile_id: activeProfile?.id ?? null,
-            device_type: window.innerWidth > window.innerHeight ? "landscape" : "portrait",
+            device_type: "web",
             country_code: playback.playback.country_code ?? null,
           });
 
@@ -117,6 +124,10 @@ export function PlayerPage() {
         }
 
         const requestError = error as RequestErrorWithPayload;
+        if (isPinRequiredError(requestError)) {
+          setPinProfileId(pinRequiredProfileId(requestError) ?? activeProfile?.id ?? "");
+          return;
+        }
         const premiereEvent = requestError.payload?.premiere_event as
           | { title?: string; starts_at?: string; ends_at?: string | null }
           | undefined;
@@ -149,7 +160,32 @@ export function PlayerPage() {
     return () => {
       active = false;
     };
-  }, [activeProfile?.id, currentLanguage.code, episodeId, id, isAuthenticated, isAuthLoading, navigate, openAuthModal, t]);
+  }, [activeProfile?.id, currentLanguage.code, episodeId, id, isAuthenticated, isAuthLoading, navigate, openAuthModal, t, reloadKey]);
+
+  if (pinProfileId) {
+    return (
+      <div className="fixed inset-0 z-50 bg-black">
+        <ParentalPinModal
+          isOpen
+          title={t("parental.unlock_title")}
+          description={t("parental.unlock_description")}
+          submitLabel={t("parental.unlock")}
+          onSubmit={async (proof) => {
+            await unlockStorefrontProfile(pinProfileId, proof.pin ?? "").catch(() => {
+              throw new Error(t("parental.pin_incorrect"));
+            });
+            setPinProfileId(null);
+            setIsLoading(true);
+            setReloadKey((value) => value + 1);
+          }}
+          onCancel={() => {
+            setPinProfileId(null);
+            navigate(id ? `/movie/${id}` : "/");
+          }}
+        />
+      </div>
+    );
+  }
 
   if (isLoading || isAuthLoading) {
     return <div className="min-h-screen bg-black" />;

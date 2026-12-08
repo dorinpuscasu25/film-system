@@ -135,6 +135,8 @@ export interface UserProfile {
   color: string;
   isDefault?: boolean;
   maxAgeRating?: string | null;
+  /** Protected by a parental PIN: entering, changing or deleting it asks for the PIN. */
+  hasPin?: boolean;
   favoriteSlugs?: string[];
 }
 

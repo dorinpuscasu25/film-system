@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeftIcon, Edit2Icon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, Edit2Icon, LockIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
 import { ProfileAvatar } from "../components/ProfileAvatar";
 import { UserProfile } from "../types";
 import { BrandLogo } from '../components/BrandMark';
+import { ParentalPinModal, PinProof } from "../components/ParentalPinModal";
+import { isPinRequiredError, unlockStorefrontProfile } from "../lib/session";
 
 const PROFILE_COLORS = [
   "from-blue-500 to-purple-600",
@@ -17,8 +19,24 @@ const PROFILE_COLORS = [
   "from-violet-500 to-purple-600",
 ];
 
+/** Age limits a parent can put on an adult profile; titles above it ask for the PIN. */
+const AGE_LIMITS = [
+  { value: "AG", labelKey: "parental.rating_ag" },
+  { value: "A.P.-12", labelKey: "parental.rating_ap12" },
+  { value: "N-15", labelKey: "parental.rating_n15" },
+  { value: "I.M.-18", labelKey: "parental.rating_im18" },
+] as const;
+
+interface PinPromptState {
+  title?: string;
+  description?: string;
+  submitLabel?: string;
+  allowPasswordFallback?: boolean;
+  onSubmit: (proof: PinProof) => Promise<void>;
+}
+
 export function ProfileSelectPage() {
-  const { user, selectProfile, createProfile, updateProfile, deleteProfile } = useAuth();
+  const { user, activeProfile, selectProfile, createProfile, updateProfile, deleteProfile, setProfilePin, clearProfilePin } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
   const [isManaging, setIsManaging] = useState(false);
@@ -29,6 +47,11 @@ export function ProfileSelectPage() {
   const [isKids, setIsKids] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [pinPrompt, setPinPrompt] = useState<PinPromptState | null>(null);
+  const [newPin, setNewPin] = useState("");
+  const [newPinConfirm, setNewPinConfirm] = useState("");
+  const [ageLimit, setAgeLimit] = useState<string>("");
+  const [pinMessage, setPinMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -50,6 +73,35 @@ export function ProfileSelectPage() {
     setAvatarColor(PROFILE_COLORS[0]);
     setIsKids(false);
     setErrorMessage(null);
+    setNewPin("");
+    setNewPinConfirm("");
+    setAgeLimit("");
+    setPinMessage(null);
+  };
+
+  /**
+   * Runs a profile change; when the API answers that the parental PIN is needed, asks for it
+   * and runs the change again with it.
+   */
+  const withPinRetry = async (action: (pin?: string) => Promise<void>) => {
+    try {
+      await action();
+    } catch (error) {
+      if (!isPinRequiredError(error)) {
+        throw error;
+      }
+      setPinPrompt({
+        description: t("parental.required_description"),
+        onSubmit: async (proof) => {
+          try {
+            await action(proof.pin);
+          } catch (retryError) {
+            throw isPinRequiredError(retryError) ? new Error(t("parental.pin_incorrect")) : retryError;
+          }
+          setPinPrompt(null);
+        },
+      });
+    }
   };
 
   const openCreateModal = () => {
@@ -63,6 +115,10 @@ export function ProfileSelectPage() {
     setAvatarColor(profile.color || PROFILE_COLORS[0]);
     setIsKids(profile.isKids);
     setErrorMessage(null);
+    setNewPin("");
+    setNewPinConfirm("");
+    setAgeLimit(profile.maxAgeRating ?? "");
+    setPinMessage(null);
     setIsEditorOpen(true);
   };
 
@@ -75,8 +131,103 @@ export function ProfileSelectPage() {
       return;
     }
 
+    const profile = sortedProfiles.find((item) => item.id === profileId);
+    // A PIN-protected profile opens only with its PIN (the way a child stays on the kids profile).
+    if (profile?.hasPin && profile.id !== activeProfile?.id) {
+      setPinPrompt({
+        title: t("parental.profile_locked_title", { name: profile.name }),
+        description: t("parental.profile_locked_description"),
+        submitLabel: t("parental.open_profile"),
+        onSubmit: async (proof) => {
+          await unlockStorefrontProfile(profile.id, proof.pin ?? "").catch(() => {
+            throw new Error(t("parental.pin_incorrect"));
+          });
+          setPinPrompt(null);
+          selectProfile(profileId);
+          navigate("/");
+        },
+      });
+      return;
+    }
+
     selectProfile(profileId);
     navigate("/");
+  };
+
+  const handleSavePin = async () => {
+    if (!editingProfile) {
+      return;
+    }
+    setPinMessage(null);
+    setErrorMessage(null);
+    if (newPin !== "" && !/^\d{4,6}$/.test(newPin)) {
+      setErrorMessage(t("parental.pin_digits"));
+      return;
+    }
+    if (newPin !== newPinConfirm) {
+      setErrorMessage(t("parental.pin_mismatch"));
+      return;
+    }
+    const maxAgeRating = ageLimit === "" ? null : ageLimit;
+
+    if (!editingProfile.hasPin) {
+      if (newPin === "") {
+        setErrorMessage(t("parental.pin_digits"));
+        return;
+      }
+      setIsSaving(true);
+      try {
+        await setProfilePin(editingProfile.id, { pin: newPin, maxAgeRating });
+        setEditingProfile({ ...editingProfile, hasPin: true, maxAgeRating });
+        setNewPin("");
+        setNewPinConfirm("");
+        setPinMessage(t("parental.pin_saved"));
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : t("profiles.save_failed"));
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
+    // Changing an existing PIN (or only the age limit) takes the current PIN first.
+    const profile = editingProfile;
+    setPinPrompt({
+      description: t("parental.current_pin_description"),
+      allowPasswordFallback: true,
+      onSubmit: async (proof) => {
+        const pin = newPin !== "" ? newPin : proof.pin;
+        if (!pin) {
+          throw new Error(t("parental.new_pin_needed"));
+        }
+        await setProfilePin(profile.id, { pin, maxAgeRating, currentPin: proof.pin, currentPassword: proof.password });
+        setPinPrompt(null);
+        setEditingProfile({ ...profile, hasPin: true, maxAgeRating });
+        setNewPin("");
+        setNewPinConfirm("");
+        setPinMessage(t("parental.pin_saved"));
+      },
+    });
+  };
+
+  const handleRemovePin = () => {
+    if (!editingProfile) {
+      return;
+    }
+    const profile = editingProfile;
+    setPinMessage(null);
+    setPinPrompt({
+      description: t("parental.remove_pin_description"),
+      submitLabel: t("parental.remove_pin"),
+      allowPasswordFallback: true,
+      onSubmit: async (proof) => {
+        await clearProfilePin(profile.id, { pin: proof.pin, currentPassword: proof.password });
+        setPinPrompt(null);
+        setEditingProfile({ ...profile, hasPin: false, maxAgeRating: null });
+        setAgeLimit("");
+        setPinMessage(t("parental.pin_removed"));
+      },
+    });
   };
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -92,14 +243,15 @@ export function ProfileSelectPage() {
         isKids,
       };
 
-      if (editingProfile) {
-        await updateProfile(editingProfile.id, payload);
-      } else {
-        await createProfile(payload);
-      }
-
-      setIsEditorOpen(false);
-      resetEditor();
+      await withPinRetry(async (pin) => {
+        if (editingProfile) {
+          await updateProfile(editingProfile.id, { ...payload, pin });
+        } else {
+          await createProfile({ ...payload, pin });
+        }
+        setIsEditorOpen(false);
+        resetEditor();
+      });
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : t("profiles.save_failed"));
     } finally {
@@ -117,11 +269,13 @@ export function ProfileSelectPage() {
     setIsSaving(true);
 
     try {
-      await deleteProfile(profile.id);
-      if (editingProfile?.id === profile.id) {
-        setIsEditorOpen(false);
-        resetEditor();
-      }
+      await withPinRetry(async (pin) => {
+        await deleteProfile(profile.id, pin);
+        if (editingProfile?.id === profile.id) {
+          setIsEditorOpen(false);
+          resetEditor();
+        }
+      });
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : t("profiles.delete_failed"));
     } finally {
@@ -195,7 +349,16 @@ export function ProfileSelectPage() {
               )}
             </div>
 
-            <div className="mt-2 flex h-7 items-start justify-center">
+            <div className="mt-2 flex h-7 items-start justify-center gap-2">
+              {profile.hasPin && (
+                <span
+                  className="flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-1 text-xs font-semibold text-amber-200"
+                  title={t("parental.pin_active")}
+                >
+                  <LockIcon className="h-3 w-3" />
+                  PIN
+                </span>
+              )}
               {profile.isKids && (
                 <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-emerald-200">
                   {t("profiles.kids_age_limit")}
@@ -324,6 +487,74 @@ export function ProfileSelectPage() {
                 </button>
               </form>
 
+              {!isCreateMode && editingProfile && !editingProfile.isKids && (
+                <div className="mt-6 space-y-3 rounded-lg border border-white/5 bg-surfaceHover p-4">
+                  <div className="flex items-center gap-2">
+                    <LockIcon className="h-4 w-4 text-amber-300" />
+                    <h4 className="font-medium text-white">{t("parental.section_title")}</h4>
+                  </div>
+                  <p className="text-xs text-gray-400">
+                    {editingProfile.hasPin ? t("parental.section_active") : t("parental.section_hint")}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      maxLength={6}
+                      value={newPin}
+                      onChange={(event) => setNewPin(event.target.value.replace(/\D/g, ""))}
+                      placeholder={editingProfile.hasPin ? t("parental.new_pin_optional") : t("parental.new_pin")}
+                      className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-white focus:border-accent focus:outline-none"
+                    />
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      maxLength={6}
+                      value={newPinConfirm}
+                      onChange={(event) => setNewPinConfirm(event.target.value.replace(/\D/g, ""))}
+                      placeholder={t("parental.confirm_pin")}
+                      className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-white focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <label className="block text-xs text-gray-400">
+                    {t("parental.max_age_rating")}
+                    <select
+                      value={ageLimit}
+                      onChange={(event) => setAgeLimit(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-white focus:border-accent focus:outline-none"
+                    >
+                      <option value="">{t("parental.no_limit")}</option>
+                      {AGE_LIMITS.map((rating) => (
+                        <option key={rating.value} value={rating.value}>{t(rating.labelKey)}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {pinMessage && <p className="text-sm text-emerald-300">{pinMessage}</p>}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => void handleSavePin()}
+                      className="flex-1 rounded-lg bg-amber-500 py-2 text-sm font-semibold text-black transition hover:bg-amber-400 disabled:opacity-50"
+                    >
+                      {editingProfile.hasPin ? t("parental.save") : t("parental.enable_pin")}
+                    </button>
+                    {editingProfile.hasPin && (
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={handleRemovePin}
+                        className="flex-1 rounded-lg border border-white/10 py-2 text-sm font-semibold text-white transition hover:bg-white/10 disabled:opacity-50"
+                      >
+                        {t("parental.remove_pin")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {!isCreateMode && editingProfile && !editingProfile.isDefault && (
                 <button
                   type="button"
@@ -338,6 +569,18 @@ export function ProfileSelectPage() {
           </div>
         )}
       </AnimatePresence>
+
+      <ParentalPinModal
+        isOpen={pinPrompt !== null}
+        title={pinPrompt?.title}
+        description={pinPrompt?.description}
+        submitLabel={pinPrompt?.submitLabel}
+        allowPasswordFallback={pinPrompt?.allowPasswordFallback}
+        onSubmit={async (proof) => {
+          await pinPrompt?.onSubmit(proof);
+        }}
+        onCancel={() => setPinPrompt(null)}
+      />
     </div>
   );
 }

@@ -158,7 +158,9 @@ export function Sidebar({ mobileOpen, onMobileClose }: SidebarProps) {
           id: "watch-parties",
           label: t("nav.watch_parties"),
           icon: VideoIcon,
-          show: can("content.view"),
+          // Watch parties are switched off on every storefront (web and iOS); the page stays
+          // in the code but is no longer reachable.
+          show: false,
         },
       ],
     },

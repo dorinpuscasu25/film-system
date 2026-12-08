@@ -18,7 +18,6 @@ const MovieDetailPage = lazy(() => import('./pages/MovieDetailPage').then((modul
 const PlayerPage = lazy(() => import('./pages/PlayerPage').then((module) => ({ default: module.PlayerPage })));
 const SearchPage = lazy(() => import('./pages/SearchPage').then((module) => ({ default: module.SearchPage })));
 const UserDashboardPage = lazy(() => import('./pages/UserDashboardPage').then((module) => ({ default: module.UserDashboardPage })));
-const WatchPartyPage = lazy(() => import('./pages/WatchPartyPage').then((module) => ({ default: module.WatchPartyPage })));
 const PaymentStatusPage = lazy(() => import('./pages/PaymentStatusPage').then((module) => ({ default: module.PaymentStatusPage })));
 const CmsPage = lazy(() => import('./pages/CmsPage').then((module) => ({ default: module.CmsPage })));
 const DeviceLinkPage = lazy(() => import('./pages/DeviceLinkPage').then((module) => ({ default: module.DeviceLinkPage })));
@@ -189,7 +188,6 @@ function AppFrame() {
             <Route path="/dashboard" element={<UserDashboardPage />} />
             <Route path="/payment/success" element={<PaymentStatusPage fallbackStatus="success" />} />
             <Route path="/payment/failed" element={<PaymentStatusPage fallbackStatus="failed" />} />
-            <Route path="/watch-party/:roomCode" element={<WatchPartyPage />} />
           </Routes>
         </Suspense>
       </main>

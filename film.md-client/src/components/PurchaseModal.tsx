@@ -7,6 +7,8 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 import { WalletModal } from './WalletModal';
 import { AccessLocationStep } from './AccessLocationStep';
+import { ParentalPinModal } from './ParentalPinModal';
+import { isPinRequiredError, pinRequiredProfileId, unlockStorefrontProfile } from '../lib/session';
 import { resizedImageUrl } from '../lib/images';
 import type { StorefrontAccessLocation } from '../lib/session';
 
@@ -131,6 +133,8 @@ export function PurchaseModal({
   const [selectedOfferId, setSelectedOfferId] = useState<string>(defaultOfferId);
   const [isAccessLocationStepOpen, setIsAccessLocationStepOpen] = useState(false);
   const [accessLocation, setAccessLocation] = useState<AccessLocation | null>(null);
+  /** Profile whose PIN lets this purchase past its age limit; set while the prompt is open. */
+  const [pinProfileId, setPinProfileId] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -169,6 +173,11 @@ export function PurchaseModal({
       onSuccess?.();
       onClose();
     } catch (error) {
+      if (isPinRequiredError(error)) {
+        setPinProfileId(pinRequiredProfileId(error) ?? activeProfile?.id ?? '');
+        setIsProcessing(false);
+        return;
+      }
       setErrorMessage(error instanceof Error ? error.message : t('checkout.purchase_failed'));
       setIsProcessing(false);
     }
@@ -365,6 +374,20 @@ export function PurchaseModal({
               movieId: movie.id,
               movieTitle: movie.title,
             }}
+          />
+          <ParentalPinModal
+            isOpen={pinProfileId !== null}
+            title={t('parental.unlock_title')}
+            description={t('parental.unlock_description')}
+            submitLabel={t('parental.unlock')}
+            onSubmit={async (proof) => {
+              await unlockStorefrontProfile(pinProfileId ?? '', proof.pin ?? '').catch(() => {
+                throw new Error(t('parental.pin_incorrect'));
+              });
+              setPinProfileId(null);
+              await handlePurchase();
+            }}
+            onCancel={() => setPinProfileId(null)}
           />
         </div>
       }

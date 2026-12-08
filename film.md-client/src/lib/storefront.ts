@@ -778,7 +778,11 @@ export async function getContentDetail(locale: LocaleCode, slug: string): Promis
 }
 
 export async function fetchContentReviews(slug: string): Promise<PublicReviewsResponse> {
-  return fetchJson<PublicReviewsResponse>(`/public/content/${slug}/reviews`);
+  // Signed in, the API leaves out the reviews of people the viewer blocked (here or in the app).
+  const token = typeof window !== "undefined" ? window.localStorage.getItem("film_auth_token") : null;
+  return fetchJson<PublicReviewsResponse>(`/public/content/${slug}/reviews`, undefined, token
+    ? { headers: { Authorization: `Bearer ${token}` } }
+    : {});
 }
 
 export async function getCmsPage(locale: LocaleCode, slug: string): Promise<PublicCmsPage> {
