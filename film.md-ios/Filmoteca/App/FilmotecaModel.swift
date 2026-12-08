@@ -14,6 +14,9 @@ final class FilmotecaModel {
     }
     var authPresented = false
     var profilePickerPresented = false
+    /// The app opened on a PIN-protected profile: the picker stays up until a profile is
+    /// entered (with its PIN), so a child reopening the app doesn't land on a parent's profile.
+    var isProfileLocked = false
     var globalError: String?
     var refreshID = UUID()
     /// Session restored and the first screen has its data — the intro may hand over.
@@ -70,6 +73,10 @@ final class FilmotecaModel {
             let response = try await container.sessionRepository.currentUser()
             applyUser(response)
             session = .authenticated
+            if activeProfile?.hasPin == true {
+                isProfileLocked = true
+                profilePickerPresented = true
+            }
             await refreshAccount()
         } catch let error as APIError where error.status == 401 {
             await container.sessionRepository.logout()
@@ -103,6 +110,7 @@ final class FilmotecaModel {
     func selectProfile(_ profile: Profile) {
         activeProfile = profile
         if let user { UserDefaults.standard.set(profile.id, forKey: "filmoteca.activeProfile.\(user.id)") }
+        isProfileLocked = false
         profilePickerPresented = false
     }
 
@@ -137,6 +145,7 @@ final class FilmotecaModel {
     /// deletion, where the token is already revoked server-side.
     func clearSession() {
         user = nil; activeProfile = nil; account = nil; session = .guest
+        isProfileLocked = false
     }
 
     func t(_ key: String) -> String {

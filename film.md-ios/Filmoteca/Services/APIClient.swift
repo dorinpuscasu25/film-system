@@ -5,11 +5,17 @@ struct APIError: LocalizedError {
     let message: String
     /// The untranslated text the server sent — match on this, never on `message`.
     let serverMessage: String
+    /// The API refused because the parental PIN is needed (403 `requires_pin`):
+    /// ask for it and retry (or unlock `pinProfileID` first, for a title above its age limit).
+    let requiresPin: Bool
+    let pinProfileID: String?
 
-    init(status: Int, message: String) {
+    init(status: Int, message: String, requiresPin: Bool = false, pinProfileID: String? = nil) {
         self.status = status
         self.serverMessage = message
         self.message = ServerMessages.localized(message)
+        self.requiresPin = requiresPin
+        self.pinProfileID = pinProfileID
     }
 
     var errorDescription: String? { message }
@@ -30,6 +36,14 @@ nonisolated enum ServerMessages {
         "Acest titlu nu este disponibil pentru profilul KID.": [.ro: "Acest titlu nu este disponibil pentru profilul KID.", .ru: "Этот фильм недоступен для детского профиля.", .en: "This title isn't available on a kids profile."],
         "Adresa video nu este validă.": [.ro: "Adresa video nu este validă.", .ru: "Некорректный адрес видео.", .en: "The video address is invalid."],
         "Cererea nu a putut fi finalizată.": [.ro: "Cererea nu a putut fi finalizată.", .ru: "Не удалось выполнить запрос.", .en: "The request couldn't be completed."],
+        "Acest conținut nu este disponibil în țara ta.": [.ro: "Acest conținut nu este disponibil în țara ta.", .ru: "Этот фильм недоступен в вашей стране.", .en: "This title isn't available in your country."],
+        "Acest conținut depășește limita de vârstă permisă pentru profilul copil.": [.ro: "Acest conținut depășește limita de vârstă permisă pentru profilul copil.", .ru: "Этот фильм выше возрастного ограничения детского профиля.", .en: "This title is above the age limit of the kids profile."],
+        "Acest titlu depășește limita de vârstă a profilului. Introdu PIN-ul pentru a continua.": [.ro: "Acest titlu depășește limita de vârstă a profilului. Introdu PIN-ul pentru a continua.", .ru: "Этот фильм выше возрастного ограничения профиля. Введите PIN, чтобы продолжить.", .en: "This title is above the profile's age limit. Enter the PIN to continue."],
+        "Plățile sunt disponibile numai dintr-un profil pentru adulți.": [.ro: "Plățile sunt disponibile numai dintr-un profil pentru adulți.", .ru: "Оплата доступна только во взрослом профиле.", .en: "Payments are available only from an adult profile."],
+        "Este necesar PIN-ul parental.": [.ro: "Este necesar PIN-ul parental.", .ru: "Нужен родительский PIN.", .en: "The parental PIN is needed."],
+        "PIN incorect.": [.ro: "PIN incorect.", .ru: "Неверный PIN.", .en: "Wrong PIN."],
+        "PIN-ul curent sau parola contului nu este corectă.": [.ro: "PIN-ul curent sau parola contului nu este corectă.", .ru: "Неверный текущий PIN или пароль аккаунта.", .en: "The current PIN or the account password is wrong."],
+        "You do not have active access to watch this title.": [.ro: "Nu ai acces activ la acest titlu.", .ru: "У вас нет доступа к этому фильму.", .en: "You don't have access to this title."],
     ]
 
     static func localized(_ message: String) -> String {
@@ -90,13 +104,21 @@ final class APIClient {
             let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             let errors = payload?["errors"] as? [String: [String]]
             let message = errors?.values.first?.first ?? (payload?["message"] as? String) ?? "Cererea nu a putut fi finalizată."
-            throw APIError(status: http.statusCode, message: message)
+            let profileID = (payload?["profile_id"] as? String) ?? (payload?["profile_id"] as? Int).map(String.init)
+            throw APIError(status: http.statusCode, message: message, requiresPin: (payload?["requires_pin"] as? Bool) == true, pinProfileID: profileID)
         }
         return try decoder.decode(T.self, from: data)
     }
 
     func home(locale: LocaleCode) async throws -> HomeResponse {
         try await request("public/home", query: [.init(name: "locale", value: locale.rawValue)])
+    }
+
+    /// A number that changes whenever the home curation changes — cheap to ask before reloading home.
+    func homeVersion() async throws -> Int {
+        struct Version: Decodable { let version: Int }
+        let response: Version = try await request("public/home-version")
+        return response.version
     }
 
     func catalog(
@@ -108,9 +130,13 @@ final class APIClient {
         country: String? = nil,
         access: String? = nil,
         minRating: Double? = nil,
+        sort: String? = nil,
+        taxonomy: CatalogTaxonomyFilter? = nil,
         page: Int = 1
     ) async throws -> CatalogResponse {
         var query = [URLQueryItem(name: "locale", value: locale.rawValue), .init(name: "page", value: String(page)), .init(name: "page_size", value: "30")]
+        if let sort, sort != "default" { query.append(.init(name: "sort", value: sort)) }
+        if let taxonomy { query.append(.init(name: taxonomy.kind.rawValue, value: taxonomy.slug)) }
         if !search.isEmpty { query.append(.init(name: "query", value: search)) }
         if let type { query.append(.init(name: "type", value: type)) }
         if let genre { query.append(.init(name: "genre", value: genre)) }
@@ -123,6 +149,11 @@ final class APIClient {
 
     func footerMenu(locale: LocaleCode) async throws -> PublicMenuResponse {
         try await request("public/menus/footer", query: [.init(name: "locale", value: locale.rawValue)])
+    }
+
+    /// The website's top navigation, managed from the admin like the footer.
+    func headerMenu(locale: LocaleCode) async throws -> PublicMenuResponse {
+        try await request("public/menus/header", query: [.init(name: "locale", value: locale.rawValue)])
     }
 
     func page(slug: String, locale: LocaleCode) async throws -> CmsPage {
@@ -272,17 +303,44 @@ final class APIClient {
         try await request("storefront/profiles/\(profileID)/favorites/\(slug)", method: add ? "PUT" : "DELETE", authenticated: true)
     }
 
-    func createProfile(name: String, color: String, isKids: Bool) async throws -> ProfileMutationResponse {
-        struct Body: Encodable { let name: String; let avatar_color: String; let avatar_label: String; let is_kids: Bool }
-        return try await request("storefront/profiles", method: "POST", body: Body(name: name, avatar_color: color, avatar_label: String(name.prefix(1)).uppercased(), is_kids: isKids), authenticated: true)
+    /// `pin`: the parental PIN, sent once the API asked for it (`APIError.requiresPin`).
+    func createProfile(name: String, color: String, isKids: Bool, pin: String? = nil) async throws -> ProfileMutationResponse {
+        struct Body: Encodable { let name: String; let avatar_color: String; let avatar_label: String; let is_kids: Bool; let pin: String? }
+        return try await request("storefront/profiles", method: "POST", body: Body(name: name, avatar_color: color, avatar_label: String(name.prefix(1)).uppercased(), is_kids: isKids, pin: pin), authenticated: true)
     }
 
-    func updateProfile(id: String, name: String, color: String, isKids: Bool) async throws -> ProfileMutationResponse {
-        struct Body: Encodable { let name: String; let avatar_color: String; let avatar_label: String; let is_kids: Bool }
-        return try await request("storefront/profiles/\(id)", method: "PATCH", body: Body(name: name, avatar_color: color, avatar_label: String(name.prefix(1)).uppercased(), is_kids: isKids), authenticated: true)
+    func updateProfile(id: String, name: String, color: String, isKids: Bool, pin: String? = nil) async throws -> ProfileMutationResponse {
+        struct Body: Encodable { let name: String; let avatar_color: String; let avatar_label: String; let is_kids: Bool; let pin: String? }
+        return try await request("storefront/profiles/\(id)", method: "PATCH", body: Body(name: name, avatar_color: color, avatar_label: String(name.prefix(1)).uppercased(), is_kids: isKids, pin: pin), authenticated: true)
     }
 
-    func deleteProfile(id: String) async throws -> ProfileMutationResponse { try await request("storefront/profiles/\(id)", method: "DELETE", authenticated: true) }
+    func deleteProfile(id: String, pin: String? = nil) async throws -> ProfileMutationResponse {
+        struct Body: Encodable { let pin: String? }
+        return try await request("storefront/profiles/\(id)", method: "DELETE", body: Body(pin: pin), authenticated: true)
+    }
+
+    /// Sets or changes the profile's PIN. Changing an existing one takes the old PIN or the account password.
+    func setProfilePin(id: String, pin: String, maxAgeRating: String?, currentPin: String?, currentPassword: String?) async throws -> ParentalPinResponse {
+        struct Body: Encodable { let pin: String; let max_age_rating: String?; let current_pin: String?; let current_password: String? }
+        return try await request(
+            "storefront/profiles/\(id)/parental/pin",
+            method: "POST",
+            body: Body(pin: pin, max_age_rating: maxAgeRating, current_pin: currentPin, current_password: currentPassword),
+            authenticated: true
+        )
+    }
+
+    /// Removes the PIN with that PIN or, when it was forgotten, the account password.
+    func clearProfilePin(id: String, pin: String?, currentPassword: String?) async throws -> ParentalPinResponse {
+        struct Body: Encodable { let pin: String?; let current_password: String? }
+        return try await request("storefront/profiles/\(id)/parental/pin", method: "DELETE", body: Body(pin: pin, current_password: currentPassword), authenticated: true)
+    }
+
+    /// Checks the PIN; the server then lets the profile past its age limit for 30 minutes.
+    func unlockProfile(id: String, pin: String) async throws {
+        struct Body: Encodable { let pin: String }
+        let _: ParentalUnlockResponse = try await request("storefront/profiles/\(id)/parental/unlock", method: "POST", body: Body(pin: pin), authenticated: true)
+    }
 
     func purchase(offerID: String, profileID: String?) async throws -> PurchaseResponse {
         struct Body: Encodable { let account_profile_id: String? }
@@ -309,9 +367,14 @@ final class APIClient {
         return try await request("storefront/tracking/watch-progress", method: "POST", body: body, authenticated: true)
     }
 
-    func submitReview(slug: String, rating: Int, comment: String) async throws -> ReviewSubmissionResponse {
-        struct Body: Encodable { let rating: Int; let comment: String }
-        return try await request("storefront/content/\(slug)/reviews", method: "POST", body: Body(rating: rating, comment: comment), authenticated: true)
+    func submitReview(slug: String, rating: Int, comment: String, profileID: String?, locale: LocaleCode) async throws -> ReviewSubmissionResponse {
+        struct Body: Encodable { let rating: Int; let comment: String; let account_profile_id: String?; let locale: String }
+        return try await request(
+            "storefront/content/\(slug)/reviews",
+            method: "POST",
+            body: Body(rating: rating, comment: comment, account_profile_id: profileID, locale: locale.rawValue),
+            authenticated: true
+        )
     }
     func deleteReview(slug: String, reviewID: String) async throws -> ReviewDeletionResponse {
         try await request("storefront/content/\(slug)/reviews/\(reviewID)", method: "DELETE", authenticated: true)
@@ -322,6 +385,35 @@ final class APIClient {
     }
     func blockUser(userID: String) async throws -> ModerationResponse {
         try await request("storefront/users/\(userID)/block", method: "POST", authenticated: true)
+    }
+    func unblockUser(userID: String) async throws -> ModerationResponse {
+        try await request("storefront/users/\(userID)/block", method: "DELETE", authenticated: true)
+    }
+    /// The people whose reviews the viewer blocked, here or on the website.
+    func blockedUsers() async throws -> BlockedUsersResponse {
+        try await request("storefront/users/blocked", authenticated: true)
+    }
+
+    /// The payment receipt (PDF) of a top-up paid on the website, saved to a temporary file.
+    func topUpReceipt(topUpID: String) async throws -> URL {
+        guard let token = KeychainStore.readToken() else { throw APIError(status: 401, message: "Autentifică-te pentru a continua.") }
+        var request = URLRequest(url: baseURL.appending(path: "storefront/wallet/top-ups/\(topUpID)/receipt"))
+        request.timeoutInterval = 30
+        request.setValue("application/pdf", forHTTPHeaderField: "Accept")
+        request.setValue("Filmoteca-iOS/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            throw APIError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, message: (payload?["message"] as? String) ?? "Cererea nu a putut fi finalizată.")
+        }
+        let disposition = http.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let name = disposition.components(separatedBy: "filename=").last?
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"; ")) ?? ""
+        let fileName = name.hasSuffix(".pdf") ? name : "bon-plata-\(topUpID).pdf"
+        let url = FileManager.default.temporaryDirectory.appending(path: fileName)
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     func lookupDevice(code: String) async throws -> DeviceLookup { try await request("device/\(code)", authenticated: true) }

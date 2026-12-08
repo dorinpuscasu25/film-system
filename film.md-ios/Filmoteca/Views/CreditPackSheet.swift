@@ -39,10 +39,13 @@ struct CreditPackSheet: View {
                 VStack(alignment: .leading, spacing: 22) {
                     balanceCard
 
-                    if let success {
+                    if app.isKidsProfile {
+                        kidsNotice
+                    } else if let success {
                         successView(success)
                             .transition(.scale(scale: 0.92).combined(with: .opacity))
                     } else {
+                        appleRateNotice
                         packsSection
                     }
 
@@ -269,6 +272,44 @@ struct CreditPackSheet: View {
         }
         .padding(14)
         .background((banner.kind == .error ? Color.orange : FilmotecaTheme.gold).opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// The packs are priced and charged by Apple in the App Store account's currency: the
+    /// exchange rate (e.g. to $) and any taxes are Apple's, not ours — said up front so nobody
+    /// expects our MDL prices converted at their bank's rate.
+    private var appleRateNotice: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "applelogo")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(.white.opacity(0.1), in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(app.tr("Plata se face prin Apple"))
+                    .font(.subheadline.weight(.bold))
+                Text(app.tr("Prețul pachetelor este stabilit și încasat de Apple, procesatorul plății, în moneda contului tău App Store. Cursul de schimb (de exemplu față de $) și eventualele taxe sunt stabilite de Apple, nu de FILMOTECA. Suma exactă o vezi în fereastra de confirmare Apple, înainte să plătești."))
+                    .font(.footnote)
+                    .foregroundStyle(FilmotecaTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(FilmotecaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(FilmotecaTheme.hairline))
+    }
+
+    /// Same rule as the website: only an adult profile adds money.
+    private var kidsNotice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(app.tr("Profil pentru copii"), systemImage: "figure.and.child.holdinghands").font(.headline)
+            Text(app.tr("Alimentarea se face doar dintr-un profil pentru adulți. Cere unui părinte să schimbe profilul din Cont."))
+                .font(.subheadline)
+                .foregroundStyle(FilmotecaTheme.muted)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(FilmotecaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var footer: some View {

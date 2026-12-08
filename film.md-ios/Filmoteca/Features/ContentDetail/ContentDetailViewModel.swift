@@ -12,6 +12,8 @@ final class ContentDetailViewModel {
     var content: Content?
     var reviews: ReviewsResponse?
     var recommendations: [RecommendationItem] = []
+    /// The parental PIN prompt, when playback was refused above the profile's age limit.
+    var pinRequest: PinPromptRequest?
     var playerRequest: PlayerRequest?
     var isPurchasePresented = false
     var isReviewPresented = false
@@ -75,6 +77,10 @@ final class ContentDetailViewModel {
                 contentSlug: content.slug,
                 tracking: context.tracking
             )
+        } catch let error as APIError where error.requiresPin {
+            pinRequest = .unlock(app: app, profileID: error.pinProfileID) { [weak self] in
+                await self?.startPlayback(app: app, episodeID: episodeID)
+            }
         } catch { app.globalError = error.localizedDescription }
     }
 
@@ -100,8 +106,14 @@ final class ContentDetailViewModel {
         await startPlayback(app: app)
     }
 
-    func submitReview(rating: Int, comment: String) async throws {
-        try await catalog.submitReview(slug: seed.slug, rating: rating, comment: comment.trimmingCharacters(in: .whitespacesAndNewlines))
+    func submitReview(rating: Int, comment: String, app: FilmotecaModel) async throws {
+        try await catalog.submitReview(
+            slug: seed.slug,
+            rating: rating,
+            comment: comment.trimmingCharacters(in: .whitespacesAndNewlines),
+            profileID: app.activeProfile?.id,
+            locale: app.locale
+        )
         await loadReviews()
     }
 

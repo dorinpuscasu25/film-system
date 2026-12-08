@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 /// Identifies a CMS page opened from the footer menu.
@@ -34,6 +35,10 @@ struct AccountView: View {
     @State private var isDashboardLoading = false
     @State private var transactionsPresented = false
     @State private var legalPresented = false
+    @State private var blockedUsersPresented = false
+    /// The receipt PDF being shown (QuickLook offers share / save / print).
+    @State private var receiptURL: URL?
+    @State private var downloadingReceiptID: String?
 
     var body: some View {
         ScrollView {
@@ -66,6 +71,7 @@ struct AccountView: View {
         .sheet(isPresented: $billingAddressPresented) { BillingAddressSheet() }
         .sheet(isPresented: $deleteAccountPresented) { DeleteAccountSheet() }
         .sheet(isPresented: $transactionsPresented) { transactionsSheet }
+        .sheet(isPresented: $blockedUsersPresented) { BlockedUsersSheet() }
         .sheet(item: $cmsPage) { route in CmsPageView(slug: route.slug, fallbackTitle: route.title) }
         .task(id: app.locale) { await loadFooterMenu() }
         .task(id: "\(app.activeProfile?.id ?? "guest")-\(app.locale.rawValue)") {
@@ -160,14 +166,17 @@ struct AccountView: View {
                         .overlay(Capsule().stroke(FilmotecaTheme.hairline))
                 }
                 .buttonStyle(PressableCardStyle())
-                Button { topUpPresented = true } label: {
-                    Label(app.tr("Alimentează"), systemImage: "plus")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(FilmotecaTheme.accent, in: Capsule())
+                // Same rule as the website: only an adult profile adds money.
+                if !app.isKidsProfile {
+                    Button { topUpPresented = true } label: {
+                        Label(app.tr("Alimentează"), systemImage: "plus")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(FilmotecaTheme.accent, in: Capsule())
+                    }
+                    .buttonStyle(PressableCardStyle())
                 }
-                .buttonStyle(PressableCardStyle())
             }
             .lineLimit(1)
         }
@@ -290,6 +299,21 @@ struct AccountView: View {
                                     Text("\(transaction.amount >= 0 ? "+" : "")\(transaction.amount.formatted(.number.precision(.fractionLength(2)))) \(transaction.currency)")
                                         .font(.subheadline.bold()).monospacedDigit()
                                         .foregroundStyle(transaction.amount >= 0 ? FilmotecaTheme.mint : .white)
+                                    if transaction.hasReceipt, let topUpID = transaction.paymentTopUpID {
+                                        Button { Task { await openReceipt(topUpID) } } label: {
+                                            if downloadingReceiptID == topUpID {
+                                                ProgressView().frame(width: 30, height: 30)
+                                            } else {
+                                                Image(systemName: "doc.text")
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .frame(width: 30, height: 30)
+                                                    .background(.white.opacity(0.08), in: Circle())
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(downloadingReceiptID != nil)
+                                        .accessibilityLabel(app.tr("Descarcă bonul de plată"))
+                                    }
                                 }
                                 .padding(14)
                                 if index < (app.account?.transactions.count ?? 0) - 1 {
@@ -306,12 +330,24 @@ struct AccountView: View {
             .background(FilmotecaTheme.background)
             .navigationTitle(app.tr("Istoricul tranzacțiilor"))
             .navigationBarTitleDisplayMode(.inline)
+            .quickLookPreview($receiptURL)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(app.t("close")) { transactionsPresented = false } }
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    /// Receipts exist for top-ups paid on the website; Apple sends its own for in-app purchases.
+    private func openReceipt(_ topUpID: String) async {
+        downloadingReceiptID = topUpID
+        defer { downloadingReceiptID = nil }
+        do {
+            receiptURL = try await app.container.sessionRepository.topUpReceipt(topUpID: topUpID)
+        } catch {
+            app.globalError = error.localizedDescription
+        }
     }
 
     private var settingsContent: some View {
@@ -327,6 +363,8 @@ struct AccountView: View {
                     Divider().overlay(FilmotecaTheme.hairline).padding(.leading, 59)
                 }
                 accountRow(app.tr("Gestionează profilurile"), icon: "person.2", action: { app.profilePickerPresented = true })
+                Divider().overlay(FilmotecaTheme.hairline).padding(.leading, 59)
+                accountRow(app.tr("Utilizatori blocați"), icon: "hand.raised", action: { blockedUsersPresented = true })
                 Divider().overlay(FilmotecaTheme.hairline).padding(.leading, 59)
                 accountRow(app.tr("Conectează televizorul"), icon: "tv", action: { tvPairingPresented = true })
                 Divider().overlay(FilmotecaTheme.hairline).padding(.leading, 59)
@@ -1067,4 +1105,60 @@ struct TVPairingView: View {
         }.presentationDetents([.large])
     }
 
+}
+
+/// People whose reviews the viewer blocked (here or on the website), with the way back.
+private struct BlockedUsersSheet: View {
+    @Environment(FilmotecaModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [BlockedUser] = []
+    @State private var isLoading = true
+    @State private var busyID: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if isLoading {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else if items.isEmpty {
+                        Text(app.tr("Nu ai blocat pe nimeni.")).foregroundStyle(FilmotecaTheme.muted)
+                    } else {
+                        ForEach(items) { item in
+                            HStack {
+                                Text(item.name)
+                                Spacer()
+                                Button(app.tr("Deblochează")) { Task { await unblock(item) } }
+                                    .buttonStyle(.bordered)
+                                    .disabled(busyID != nil)
+                            }
+                        }
+                    }
+                } footer: {
+                    Text(app.tr("Nu vezi recenziile acestor persoane. Deblochează pe cineva ca să-i vezi din nou recenziile."))
+                }
+            }
+            .navigationTitle(app.tr("Utilizatori blocați"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(app.t("close")) { dismiss() } } }
+            .task { await load() }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func load() async {
+        defer { isLoading = false }
+        do { items = try await app.container.catalogRepository.blockedUsers() } catch { app.globalError = error.localizedDescription }
+    }
+
+    private func unblock(_ item: BlockedUser) async {
+        busyID = item.id
+        defer { busyID = nil }
+        do {
+            try await app.container.catalogRepository.unblockUser(userID: item.id)
+            items.removeAll { $0.id == item.id }
+        } catch {
+            app.globalError = error.localizedDescription
+        }
+    }
 }

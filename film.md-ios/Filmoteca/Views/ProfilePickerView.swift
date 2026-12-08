@@ -21,7 +21,10 @@ struct ProfilePickerView: View {
                     Spacer()
                     Button(isManaging ? app.tr("Gata") : app.tr("Gestionează")) { withAnimation { isManaging.toggle() } }
                         .foregroundStyle(FilmotecaTheme.accent)
-                    Button(app.tr("Închide")) { app.profilePickerPresented = false }.foregroundStyle(.white.opacity(0.7))
+                    // Opened on a PIN-protected profile, the picker stays until a profile is entered.
+                    if !app.isProfileLocked {
+                        Button(app.tr("Închide")) { app.profilePickerPresented = false }.foregroundStyle(.white.opacity(0.7))
+                    }
                 }
                 .padding(.horizontal, 22)
                 Spacer()
@@ -30,13 +33,22 @@ struct ProfilePickerView: View {
                     ForEach(Array((app.user?.profiles ?? []).enumerated()), id: \.element.id) { index, profile in
                         Button {
                             if isManaging { viewModel.beginEditing(profile) }
-                            else { app.selectProfile(profile) }
+                            else { viewModel.select(profile, app: app) }
                         } label: {
                             VStack(spacing: 11) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 26).fill(LinearGradient(colors: [colors[index % colors.count], colors[(index + 2) % colors.count]], startPoint: .topLeading, endPoint: .bottomTrailing))
                                     Text(profile.avatarLabel ?? String(profile.name.prefix(1))).font(.system(size: 42, weight: .black))
                                     if profile.isKids == true { Text("KIDS").font(.system(size: 9, weight: .black)).padding(6).background(.black.opacity(0.5), in: Capsule()).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
+                                    if profile.hasPin == true {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .padding(7)
+                                            .background(.black.opacity(0.55), in: Circle())
+                                            .padding(8)
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                                            .accessibilityLabel(app.tr("Protejat cu PIN"))
+                                    }
                                     if isManaging {
                                         Image(systemName: "pencil")
                                             .padding(10)
@@ -56,18 +68,22 @@ struct ProfilePickerView: View {
                 Spacer()
             }.padding(.vertical, 22)
         }
+        .sheet(item: Binding(get: { viewModel.isEditPresented || viewModel.isCreatePresented ? nil : viewModel.pinRequest }, set: { viewModel.pinRequest = $0 })) { PinPromptSheet(request: $0) }
         .sheet(isPresented: Binding(get: { viewModel.isCreatePresented }, set: { viewModel.isCreatePresented = $0 })) {
             NavigationStack {
                 Form { TextField(app.tr("Numele profilului"), text: Binding(get: { viewModel.name }, set: { viewModel.name = $0 })); Toggle(app.tr("Profil pentru copii"), isOn: Binding(get: { viewModel.isKids }, set: { viewModel.isKids = $0 })) }
                     .navigationTitle(app.tr("Profil nou"))
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button(app.tr("Anulează")) { viewModel.isCreatePresented = false } }; ToolbarItem(placement: .confirmationAction) { Button(app.tr("Creează")) { Task { await viewModel.create(app: app) } }.disabled(viewModel.name.trimmingCharacters(in: .whitespaces).isEmpty) } }
-            }.presentationDetents([.medium])
+            }
+            .presentationDetents([.medium])
+            .sheet(item: Binding(get: { viewModel.pinRequest }, set: { viewModel.pinRequest = $0 })) { PinPromptSheet(request: $0) }
         }
         .sheet(isPresented: Binding(get: { viewModel.isEditPresented }, set: { viewModel.isEditPresented = $0 })) {
             NavigationStack {
                 Form {
                     TextField(app.tr("Numele profilului"), text: Binding(get: { viewModel.name }, set: { viewModel.name = $0 }))
                     Toggle(app.tr("Profil pentru copii"), isOn: Binding(get: { viewModel.isKids }, set: { viewModel.isKids = $0 }))
+                    if viewModel.editingProfile?.isKids != true { pinSection }
                     Section {
                         Button(app.tr("Șterge profilul"), role: .destructive) { confirmDelete = true }
                             .disabled((app.user?.profiles?.count ?? 0) <= 1)
@@ -92,8 +108,43 @@ struct ProfilePickerView: View {
                     Text(app.tr("Favoritele și progresul asociate profilului vor fi eliminate."))
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.large])
+            .sheet(item: Binding(get: { viewModel.pinRequest }, set: { viewModel.pinRequest = $0 })) { PinPromptSheet(request: $0) }
         }
     }
 
+    /// Parental PIN of an adult profile: who may open it, and the age limit above which a
+    /// title asks for the PIN.
+    private var pinSection: some View {
+        Section {
+            SecureField(
+                viewModel.editingProfile?.hasPin == true ? app.tr("PIN nou (opțional)") : app.tr("PIN nou"),
+                text: Binding(get: { viewModel.newPin }, set: { viewModel.newPin = String($0.filter(\.isNumber).prefix(6)) })
+            )
+            .keyboardType(.numberPad)
+            SecureField(app.tr("Confirmă PIN-ul"), text: Binding(get: { viewModel.newPinConfirm }, set: { viewModel.newPinConfirm = String($0.filter(\.isNumber).prefix(6)) }))
+                .keyboardType(.numberPad)
+            Picker(app.tr("Limită de vârstă"), selection: Binding(get: { viewModel.ageLimit ?? "" }, set: { viewModel.ageLimit = $0.isEmpty ? nil : $0 })) {
+                Text(app.tr("Fără limită de vârstă")).tag("")
+                ForEach(ProfilePickerViewModel.ageLimits, id: \.value) { option in
+                    Text(app.tr(option.label)).tag(option.value)
+                }
+            }
+            Button(viewModel.editingProfile?.hasPin == true ? app.tr("Salvează PIN-ul") : app.tr("Activează PIN")) {
+                Task { await viewModel.savePin(app: app) }
+            }
+            if viewModel.editingProfile?.hasPin == true {
+                Button(app.tr("Elimină PIN"), role: .destructive) { viewModel.removePin(app: app) }
+            }
+        } header: {
+            Label(app.tr("PIN parental"), systemImage: viewModel.editingProfile?.hasPin == true ? "lock.fill" : "lock.open")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(viewModel.editingProfile?.hasPin == true
+                     ? app.tr("PIN activ. Lasă câmpurile goale dacă schimbi doar limita de vârstă.")
+                     : app.tr("Cu PIN, profilul se deschide doar cu codul (așa copilul rămâne pe profilul KIDS). Opțional, titlurile peste limita de vârstă cer și ele PIN-ul."))
+                if let message = viewModel.pinMessage { Text(message).foregroundStyle(.green) }
+            }
+        }
+    }
 }

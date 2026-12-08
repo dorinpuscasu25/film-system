@@ -145,6 +145,14 @@ struct SearchView: View {
                         .background(FilmotecaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
 
+                    filterSection(title: app.tr("Sortare")) {
+                        FlowLayout(spacing: 8) {
+                            filterChip(app.tr("Recomandate"), selected: viewModel.sort == "default") { viewModel.sort = "default" }
+                            filterChip(app.tr("Rating: cele mai bune"), selected: viewModel.sort == "rating") { viewModel.sort = "rating" }
+                            filterChip(app.tr("Cele mai noi"), selected: viewModel.sort == "newest") { viewModel.sort = "newest" }
+                        }
+                    }
+
                     filterSection(title: app.t("access")) {
                         HStack(spacing: 8) {
                             filterChip(app.t("all"), selected: viewModel.selectedAccess == nil) { viewModel.selectedAccess = nil }

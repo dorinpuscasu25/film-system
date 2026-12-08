@@ -66,7 +66,8 @@ struct ContentDetailView: View {
             }
         }
         .sheet(isPresented: Binding(get: { viewModel.isPurchasePresented }, set: { viewModel.isPurchasePresented = $0 })) { if let content = viewModel.content { PurchaseSheet(content: content) { offer in try await viewModel.purchase(offer: offer, app: app) } } }
-        .sheet(isPresented: Binding(get: { viewModel.isReviewPresented }, set: { viewModel.isReviewPresented = $0 })) { if let content = viewModel.content { ReviewComposer(content: content) { rating, comment in try await viewModel.submitReview(rating: rating, comment: comment) } } }
+        .sheet(isPresented: Binding(get: { viewModel.isReviewPresented }, set: { viewModel.isReviewPresented = $0 })) { if let content = viewModel.content { ReviewComposer(content: content) { rating, comment in try await viewModel.submitReview(rating: rating, comment: comment, app: app) } } }
+        .sheet(item: Binding(get: { viewModel.pinRequest }, set: { viewModel.pinRequest = $0 })) { PinPromptSheet(request: $0) }
         .fullScreenCover(item: Binding(get: { viewModel.playerRequest }, set: { viewModel.playerRequest = $0 })) { PlayerView(request: $0, container: app.container, accountProfileID: app.activeProfile?.id) }
         .alert(
             app.tr("Ștergi recenzia?"),
@@ -143,11 +144,25 @@ struct ContentDetailView: View {
                     if let original = movie.originalTitle, original != movie.title { Text(original).font(.subheadline).italic().foregroundStyle(FilmotecaTheme.muted) }
                     HStack(spacing: 9) {
                         if let rating = movie.imdbRating, rating > 0 { Label("\(rating, specifier: "%.1f")", systemImage: "star.fill").font(.caption.weight(.heavy)).foregroundStyle(.black).padding(.horizontal, 8).padding(.vertical, 4).background(FilmotecaTheme.goldGradient, in: Capsule()) }
-                        Text(movie.metadata)
+                        Text(movie.metadataWithoutType)
                     }.font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
-                            // Each chip opens every title of that genre.
+                            // The type chip opens every title of that type; each genre chip every title of that genre.
+                            ForEach(movie.typeRoute.map { [$0] } ?? [], id: \.value) { route in
+                                NavigationLink(value: route) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "film").font(.system(size: 10, weight: .heavy))
+                                        Text(route.label)
+                                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .heavy)).opacity(0.7)
+                                    }
+                                    .font(.caption.weight(.bold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 11).padding(.vertical, 6)
+                                    .background(.white.opacity(0.14), in: Capsule())
+                                    .overlay(Capsule().stroke(.white.opacity(0.3)))
+                                }
+                                .buttonStyle(PressableCardStyle())
+                            }
                             ForEach(movie.genreRoutes, id: \.value) { route in
                                 NavigationLink(value: route) {
                                     HStack(spacing: 4) {
@@ -333,6 +348,7 @@ private struct PurchaseSheet: View {
     @State private var error: String?
     @State private var topUpPresented = false
     @State private var purchaseAfterTopUp = false
+    @State private var pinRequest: PinPromptRequest?
 
     var body: some View {
         NavigationStack {
@@ -346,6 +362,9 @@ private struct PurchaseSheet: View {
                         }
                     }
 
+                    if app.isKidsProfile {
+                        kidsNotice
+                    } else {
                     // Most expensive first (7 days before 2 days): the bigger price anchors the
                     // choice, and each duration gets its own colour so the blocks read at a glance.
                     ForEach(Array(offerGroups.enumerated()), id: \.element.id) { index, group in
@@ -404,6 +423,7 @@ private struct PurchaseSheet: View {
                     Text(app.tr("Plata accesului este efectuată din soldul existent. Alimentarea poate fi inițiată direct din aplicație."))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
+                    }
                 }
                 .padding(20)
             }
@@ -413,6 +433,7 @@ private struct PurchaseSheet: View {
         }
         .presentationDetents([.large])
         .onAppear { selected = offerGroups.first?.offers.first }
+        .sheet(item: $pinRequest) { PinPromptSheet(request: $0) }
         .sheet(isPresented: $topUpPresented, onDismiss: resumeAfterTopUp) {
             CreditPackSheet(
                 requiredAmount: selected.map { max(0, $0.priceAmount - app.balance) },
@@ -486,7 +507,33 @@ private struct PurchaseSheet: View {
         "\(offer.currency) \((amount ?? offer.priceAmount).formatted(.number.precision(.fractionLength(2))))"
     }
 
-    private func purchase() async { guard let selected else { return }; purchasing = true; defer { purchasing = false }; do { try await performPurchase(selected) } catch { self.error = error.localizedDescription } }
+    /// Same rule as the website: buying and paying happen only on an adult profile.
+    private var kidsNotice: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(app.tr("Profil pentru copii"), systemImage: "figure.and.child.holdinghands")
+                .font(.headline)
+            Text(app.tr("Cumpărările se fac doar dintr-un profil pentru adulți. Cere unui părinte să schimbe profilul din Cont."))
+                .font(.subheadline)
+                .foregroundStyle(FilmotecaTheme.muted)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(FilmotecaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func purchase() async {
+        guard let selected else { return }
+        purchasing = true
+        defer { purchasing = false }
+        do {
+            try await performPurchase(selected)
+        } catch let error as APIError where error.requiresPin {
+            // Above the profile's age limit: the PIN unlocks it, then the purchase runs again.
+            pinRequest = .unlock(app: app, profileID: error.pinProfileID) { await purchase() }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 }
 
 private struct PurchaseOfferGroup: Identifiable {

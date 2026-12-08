@@ -260,6 +260,11 @@ struct Content: Codable, Identifiable, Hashable {
 struct GenreItemDTO: Codable, Hashable { let slug: String; let label: String; var color: String? = nil }
 
 extension Content {
+    /// The catalog route for the title's type chip (Film, Serial, Scurtmetraj), when the API sends a label.
+    var typeRoute: GenreRoute? {
+        guard !type.isEmpty, let label = typeLabel?.trimmingCharacters(in: .whitespaces), !label.isEmpty else { return nil }
+        return GenreRoute(value: type, label: label, isContentType: true)
+    }
     /// One catalog route per genre chip on the title page: by slug when the API sends it, else by name.
     var genreRoutes: [GenreRoute] {
         let items = (genreItems ?? []).filter { !$0.slug.isEmpty && !$0.label.isEmpty && !$0.label.contains("\\") }
@@ -355,9 +360,11 @@ struct Profile: Codable, Identifiable, Hashable {
     var isKids: Bool?
     var isDefault: Bool?
     var maxAgeRating: String?
+    /// Protected by a parental PIN: opening, changing or deleting the profile asks for it.
+    var hasPin: Bool?
     var favoriteSlugs: [String]?
     var id: String { switch idValue { case .string(let value): value; case .int(let value): String(value) } }
-    enum CodingKeys: String, CodingKey { case idValue = "id", name; case avatarLabel = "avatar_label"; case avatarColor = "avatar_color"; case isKids = "is_kids"; case isDefault = "is_default"; case maxAgeRating = "max_age_rating"; case favoriteSlugs = "favorite_slugs" }
+    enum CodingKeys: String, CodingKey { case idValue = "id", name; case avatarLabel = "avatar_label"; case avatarColor = "avatar_color"; case isKids = "is_kids"; case isDefault = "is_default"; case maxAgeRating = "max_age_rating"; case hasPin = "has_pin"; case favoriteSlugs = "favorite_slugs" }
 }
 
 extension Profile {
@@ -458,7 +465,80 @@ struct LibraryItem: Codable, Identifiable {
     enum CodingKeys: String, CodingKey { case idValue = "id"; case contentSlug = "content_slug"; case contentTitle = "content_title"; case contentType = "content_type"; case posterURL = "poster_url"; case backdropURL = "backdrop_url"; case ageRating = "age_rating"; case accessType = "access_type"; case quality; case isActive = "is_active"; case currency; case priceAmount = "price_amount"; case grantedAt = "granted_at"; case expiresAt = "expires_at" }
 }
 
-struct Transaction: Codable, Identifiable { let idValue: StringOrInt; let type: String; let amount: Double; let balanceAfter: Double?; let currency: String; let description: String?; let status: String?; let createdAt: String?; var id: String { String(describing: idValue) }; enum CodingKeys: String, CodingKey { case idValue = "id", type, amount, currency, description, status; case balanceAfter = "balance_after"; case createdAt = "created_at" } }
+struct Transaction: Codable, Identifiable {
+    let idValue: StringOrInt
+    let type: String
+    let amount: Double
+    let balanceAfter: Double?
+    let currency: String
+    let description: String?
+    let status: String?
+    let createdAt: String?
+    /// The website top-up behind this line, when there is one: its receipt (PDF) can be downloaded.
+    let paymentTopUpID: String?
+    var id: String { String(describing: idValue) }
+
+    /// A paid (or refunded) website top-up has a receipt; Apple purchases get theirs from Apple.
+    var hasReceipt: Bool {
+        guard let paymentTopUpID, !paymentTopUpID.isEmpty, ["top_up", "topup"].contains(type) else { return false }
+        guard let status else { return true }
+        return ["paid", "refunded"].contains(status)
+    }
+
+    enum CodingKeys: String, CodingKey { case idValue = "id", type, amount, currency, description, status, meta; case balanceAfter = "balance_after"; case createdAt = "created_at" }
+    private enum MetaKeys: String, CodingKey { case paymentTopUpID = "payment_top_up_id" }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        idValue = try container.decode(StringOrInt.self, forKey: .idValue)
+        type = try container.decode(String.self, forKey: .type)
+        amount = try container.decode(Double.self, forKey: .amount)
+        balanceAfter = try container.decodeIfPresent(Double.self, forKey: .balanceAfter)
+        currency = try container.decode(String.self, forKey: .currency)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
+        // `meta` is a JSON object, or `[]` when empty: read it leniently.
+        let meta = try? container.nestedContainer(keyedBy: MetaKeys.self, forKey: .meta)
+        let topUp = (try? meta?.decodeIfPresent(StringOrInt.self, forKey: .paymentTopUpID)) ?? nil
+        paymentTopUpID = topUp?.stringValue
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(idValue, forKey: .idValue)
+        try container.encode(type, forKey: .type)
+        try container.encode(amount, forKey: .amount)
+        try container.encodeIfPresent(balanceAfter, forKey: .balanceAfter)
+        try container.encode(currency, forKey: .currency)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(status, forKey: .status)
+        try container.encodeIfPresent(createdAt, forKey: .createdAt)
+    }
+}
+
+struct ParentalPinResponse: Decodable {
+    let hasPin: Bool
+    let maxAgeRating: String?
+    enum CodingKeys: String, CodingKey { case hasPin = "has_pin"; case maxAgeRating = "max_age_rating" }
+}
+
+struct ParentalUnlockResponse: Decodable { let unlocked: Bool }
+
+struct BlockedUser: Decodable, Identifiable {
+    let id: String
+    let name: String
+}
+
+struct BlockedUsersResponse: Decodable { let items: [BlockedUser] }
+
+/// A catalog link from a menu: a collection, tag or badge slug.
+struct CatalogTaxonomyFilter: Hashable {
+    enum Kind: String { case collection, tag, badge }
+    let kind: Kind
+    let slug: String
+    let label: String
+}
 struct AccountResponse: Codable {
     let user: User
     let wallet: Wallet

@@ -15,19 +15,27 @@ final class LiveCatalogRepository: CatalogRepositoryProtocol {
         country: String? = nil,
         access: String? = nil,
         minRating: Double? = nil,
+        sort: String? = nil,
+        taxonomy: CatalogTaxonomyFilter? = nil,
         page: Int = 1
     ) async throws -> CatalogResponse {
-        try await api.catalog(locale: locale, search: search, type: type, genre: genre, year: year, country: country, access: access, minRating: minRating, page: page)
+        try await api.catalog(locale: locale, search: search, type: type, genre: genre, year: year, country: country, access: access, minRating: minRating, sort: sort, taxonomy: taxonomy, page: page)
     }
+    func homeVersion() async throws -> Int { try await api.homeVersion() }
     func footerMenu(locale: LocaleCode) async throws -> PublicMenuResponse { try await api.footerMenu(locale: locale) }
+    func headerMenu(locale: LocaleCode) async throws -> PublicMenuResponse { try await api.headerMenu(locale: locale) }
     func page(slug: String, locale: LocaleCode) async throws -> CmsPage { try await api.page(slug: slug, locale: locale) }
     func content(slug: String, locale: LocaleCode) async throws -> Content { try await api.content(slug: slug, locale: locale) }
     func recommendations(slug: String) async throws -> [RecommendationItem] { try await api.recommendations(slug: slug).items }
     func reviews(slug: String) async throws -> ReviewsResponse { try await api.reviews(slug: slug) }
-    func submitReview(slug: String, rating: Int, comment: String) async throws { _ = try await api.submitReview(slug: slug, rating: rating, comment: comment) }
+    func submitReview(slug: String, rating: Int, comment: String, profileID: String?, locale: LocaleCode) async throws {
+        _ = try await api.submitReview(slug: slug, rating: rating, comment: comment, profileID: profileID, locale: locale)
+    }
     func deleteReview(slug: String, reviewID: String) async throws { _ = try await api.deleteReview(slug: slug, reviewID: reviewID) }
     func reportReview(slug: String, reviewID: String, reason: String) async throws { _ = try await api.reportReview(slug: slug, reviewID: reviewID, reason: reason) }
     func blockUser(userID: String) async throws { _ = try await api.blockUser(userID: userID) }
+    func unblockUser(userID: String) async throws { _ = try await api.unblockUser(userID: userID) }
+    func blockedUsers() async throws -> [BlockedUser] { try await api.blockedUsers().items }
 }
 
 @MainActor
@@ -68,9 +76,21 @@ final class LiveSessionRepository: SessionRepositoryProtocol {
     }
     func store(token: String) { KeychainStore.saveToken(token) }
     func favorite(profileID: String, slug: String, add: Bool) async throws { _ = try await api.favorite(profileID: profileID, slug: slug, add: add) }
-    func createProfile(name: String, color: String, isKids: Bool) async throws -> ProfileMutationResponse { try await api.createProfile(name: name, color: color, isKids: isKids) }
-    func updateProfile(id: String, name: String, color: String, isKids: Bool) async throws -> ProfileMutationResponse { try await api.updateProfile(id: id, name: name, color: color, isKids: isKids) }
-    func deleteProfile(id: String) async throws -> ProfileMutationResponse { try await api.deleteProfile(id: id) }
+    func createProfile(name: String, color: String, isKids: Bool, pin: String?) async throws -> ProfileMutationResponse {
+        try await api.createProfile(name: name, color: color, isKids: isKids, pin: pin)
+    }
+    func updateProfile(id: String, name: String, color: String, isKids: Bool, pin: String?) async throws -> ProfileMutationResponse {
+        try await api.updateProfile(id: id, name: name, color: color, isKids: isKids, pin: pin)
+    }
+    func deleteProfile(id: String, pin: String?) async throws -> ProfileMutationResponse { try await api.deleteProfile(id: id, pin: pin) }
+    func setProfilePin(id: String, pin: String, maxAgeRating: String?, currentPin: String?, currentPassword: String?) async throws {
+        _ = try await api.setProfilePin(id: id, pin: pin, maxAgeRating: maxAgeRating, currentPin: currentPin, currentPassword: currentPassword)
+    }
+    func clearProfilePin(id: String, pin: String?, currentPassword: String?) async throws {
+        _ = try await api.clearProfilePin(id: id, pin: pin, currentPassword: currentPassword)
+    }
+    func unlockProfile(id: String, pin: String) async throws { try await api.unlockProfile(id: id, pin: pin) }
+    func topUpReceipt(topUpID: String) async throws -> URL { try await api.topUpReceipt(topUpID: topUpID) }
     func logout() async { _ = try? await api.logout(); KeychainStore.deleteToken() }
 }
 

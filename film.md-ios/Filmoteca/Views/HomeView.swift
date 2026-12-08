@@ -11,6 +11,7 @@ struct HomeView: View {
     /// Dominant colour of the hero artwork on screen; the whole page is lit with it.
     @State private var ambient: Color?
     @State private var heroWidth: CGFloat = 0
+    @State private var menuPage: HomeMenuLink?
     @Environment(\.displayScale) private var displayScale
 
     private struct Shelf: Identifiable { let id: String; let title: String; let subtitle: String?; let items: [Content] }
@@ -21,6 +22,7 @@ struct HomeView: View {
                 ScrollView {
                     LazyVStack(spacing: 34) {
                         hero(response).filmotecaReveal()
+                        if !viewModel.menuLinks.isEmpty { menuLinksRow.filmotecaReveal(delay: 0.06) }
                         if !viewModel.continueItems.isEmpty { continueRow.filmotecaReveal(delay: 0.08) }
                         shelves(response)
                     }.padding(.bottom, 40)
@@ -41,6 +43,40 @@ struct HomeView: View {
             app.markInitialRouteReady()
         }
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(item: $menuPage) { link in
+            if case .page(let slug, let title) = link { CmsPageView(slug: slug, fallbackTitle: title) }
+        }
+    }
+
+    /// The website's header navigation (managed from the admin), as chips under the hero.
+    private var menuLinksRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(viewModel.menuLinks) { link in
+                    switch link {
+                    case .catalog(let route):
+                        NavigationLink(value: route) { menuChip(link.title) }.buttonStyle(.plain)
+                    case .page:
+                        Button { menuPage = link } label: { menuChip(link.title) }.buttonStyle(.plain)
+                    case .web(let url, _):
+                        Link(destination: url) { menuChip(link.title, external: true) }
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+
+    private func menuChip(_ title: String, external: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            Text(title).font(.subheadline.weight(.semibold))
+            if external { Image(systemName: "arrow.up.right").font(.caption2.weight(.bold)) }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.white.opacity(0.08), in: Capsule())
+        .overlay(Capsule().stroke(FilmotecaTheme.hairline))
     }
 
     /// Poster shelves with the Top 10, genre tiles and spotlight cards woven in, so the

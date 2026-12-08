@@ -12,17 +12,23 @@ protocol CatalogRepositoryProtocol {
         country: String?,
         access: String?,
         minRating: Double?,
+        sort: String?,
+        taxonomy: CatalogTaxonomyFilter?,
         page: Int
     ) async throws -> CatalogResponse
+    func homeVersion() async throws -> Int
     func footerMenu(locale: LocaleCode) async throws -> PublicMenuResponse
+    func headerMenu(locale: LocaleCode) async throws -> PublicMenuResponse
     func page(slug: String, locale: LocaleCode) async throws -> CmsPage
     func content(slug: String, locale: LocaleCode) async throws -> Content
     func recommendations(slug: String) async throws -> [RecommendationItem]
     func reviews(slug: String) async throws -> ReviewsResponse
-    func submitReview(slug: String, rating: Int, comment: String) async throws
+    func submitReview(slug: String, rating: Int, comment: String, profileID: String?, locale: LocaleCode) async throws
     func deleteReview(slug: String, reviewID: String) async throws
     func reportReview(slug: String, reviewID: String, reason: String) async throws
     func blockUser(userID: String) async throws
+    func unblockUser(userID: String) async throws
+    func blockedUsers() async throws -> [BlockedUser]
 }
 
 @MainActor
@@ -48,9 +54,14 @@ protocol SessionRepositoryProtocol {
     func redeemAppleIap(signedTransaction: String) async throws -> AppleIapRedeemResponse
     func store(token: String)
     func favorite(profileID: String, slug: String, add: Bool) async throws
-    func createProfile(name: String, color: String, isKids: Bool) async throws -> ProfileMutationResponse
-    func updateProfile(id: String, name: String, color: String, isKids: Bool) async throws -> ProfileMutationResponse
-    func deleteProfile(id: String) async throws -> ProfileMutationResponse
+    func createProfile(name: String, color: String, isKids: Bool, pin: String?) async throws -> ProfileMutationResponse
+    func updateProfile(id: String, name: String, color: String, isKids: Bool, pin: String?) async throws -> ProfileMutationResponse
+    func deleteProfile(id: String, pin: String?) async throws -> ProfileMutationResponse
+    func setProfilePin(id: String, pin: String, maxAgeRating: String?, currentPin: String?, currentPassword: String?) async throws
+    func clearProfilePin(id: String, pin: String?, currentPassword: String?) async throws
+    func unlockProfile(id: String, pin: String) async throws
+    /// Downloads the receipt PDF of a website top-up to a temporary file.
+    func topUpReceipt(topUpID: String) async throws -> URL
     func logout() async
 }
 

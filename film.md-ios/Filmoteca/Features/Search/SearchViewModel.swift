@@ -12,6 +12,8 @@ final class SearchViewModel {
     var selectedCountry: String?
     var selectedAccess: String?
     var minRating = 0.0
+    /// `default`, `rating` or `newest` — the same orders the website offers.
+    var sort = "default"
     var items: [Content] = []
     var filters: CatalogFilters?
     var total = 0
@@ -35,7 +37,7 @@ final class SearchViewModel {
     var canLoadMore: Bool { hasMorePages && !isLoadingMore }
 
     var searchID: String {
-        [query, selectedType, selectedGenre, selectedYear, selectedCountry, selectedAccess, minRating > 0 ? String(minRating) : nil]
+        [query, selectedType, selectedGenre, selectedYear, selectedCountry, selectedAccess, minRating > 0 ? String(minRating) : nil, sort]
             .map { $0 ?? "" }
             .joined(separator: "|")
     }
@@ -53,6 +55,8 @@ final class SearchViewModel {
                 country: selectedCountry,
                 access: selectedAccess,
                 minRating: minRating > 0 ? minRating : nil,
+                sort: sort,
+                taxonomy: nil,
                 page: 1
             )
             try Task.checkCancellation()
@@ -86,6 +90,8 @@ final class SearchViewModel {
                 country: selectedCountry,
                 access: selectedAccess,
                 minRating: minRating > 0 ? minRating : nil,
+                sort: sort,
+                taxonomy: nil,
                 page: nextPage
             )
             let visibleItems = result.items.filter { profile?.allows(ageRating: $0.ageRating) ?? true }
@@ -107,6 +113,7 @@ final class SearchViewModel {
         selectedCountry = nil
         selectedAccess = nil
         minRating = 0
+        sort = "default"
         items = []
         total = 0
         page = 1

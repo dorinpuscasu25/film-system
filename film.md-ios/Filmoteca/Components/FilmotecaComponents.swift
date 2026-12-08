@@ -371,7 +371,16 @@ struct SpotlightCard: View {
 }
 
 struct SectionRoute: Hashable { let title: String; let subtitle: String?; let items: [Content] }
-struct GenreRoute: Hashable { let value: String; let label: String; var color: String? = nil; var index: Int = 0 }
+struct GenreRoute: Hashable {
+    let value: String
+    let label: String
+    var color: String? = nil
+    var index: Int = 0
+    /// Set when the route is a collection, tag or badge (a menu link) instead of a genre.
+    var taxonomy: CatalogTaxonomyFilter.Kind? = nil
+    /// Set when the route lists every title of a content type (film, serial, short), as the web's type link does.
+    var isContentType = false
+}
 
 /// Every title of a home shelf, as a grid.
 struct SectionGridView: View {
@@ -410,7 +419,20 @@ struct GenreGridView: View {
         failed = false
         defer { isLoading = false }
         do {
-            let result = try await app.container.catalogRepository.catalog(locale: app.locale, search: "", type: nil, genre: route.value, year: nil, country: nil, access: nil, minRating: nil, page: page + 1)
+            let taxonomy = route.taxonomy.map { CatalogTaxonomyFilter(kind: $0, slug: route.value, label: route.label) }
+            let result = try await app.container.catalogRepository.catalog(
+                locale: app.locale,
+                search: "",
+                type: route.isContentType ? route.value : nil,
+                genre: taxonomy == nil && !route.isContentType ? route.value : nil,
+                year: nil,
+                country: nil,
+                access: nil,
+                minRating: nil,
+                sort: nil,
+                taxonomy: taxonomy,
+                page: page + 1
+            )
             let fresh = result.items.filter { item in app.allows(item) && !items.contains { $0.id == item.id } }
             items.append(contentsOf: fresh)
             total = result.total
@@ -503,6 +525,10 @@ struct EmptyLibraryCard: View {
 
 extension Content {
     var metadata: String {
-        [releaseYear.map(String.init), runtimeMinutes.map { "\($0) min" }, ageRating, typeLabel].compactMap { $0 }.joined(separator: "  •  ")
+        [metadataWithoutType, typeLabel].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  •  ")
+    }
+    /// Year, runtime and age rating only: the title page shows the type as its own tappable chip.
+    var metadataWithoutType: String {
+        [releaseYear.map(String.init), runtimeMinutes.map { "\($0) min" }, ageRating].compactMap { $0 }.joined(separator: "  •  ")
     }
 }
