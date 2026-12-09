@@ -163,10 +163,10 @@ return [
             fn (string $origin): string => rtrim(trim($origin), '/'),
             explode(',', (string) env('CYBERSOURCE_TARGET_ORIGINS', '')),
         ))),
-        // false (bank's recommended default): AUTH, captured by us right after the confirmation,
-        // before the wallet is credited; a payment without full 3DS is reversed. true: sale (CAPTURE),
-        // released with a void instead.
-        'capture' => (bool) env('CYBERSOURCE_CAPTURE', false),
+        // true (Victoriabank, 2026-12-09: authorization and clearing in ONE request): sale (CAPTURE),
+        // released with a void. false: AUTH, then a separate capture before crediting (not accepted
+        // by the bank for certification). Saving a card / paying with a saved card is always a sale.
+        'capture' => (bool) env('CYBERSOURCE_CAPTURE', true),
         // PANENTRY, plus APPLEPAY / GOOGLEPAY once the bank enables them on the MID.
         'payment_types' => array_values(array_filter(array_map('trim', explode(',', (string) env('CYBERSOURCE_PAYMENT_TYPES', 'PANENTRY'))))),
         // Apple Pay / Google Pay (device cryptogram): count the wallet cryptogram as authentication

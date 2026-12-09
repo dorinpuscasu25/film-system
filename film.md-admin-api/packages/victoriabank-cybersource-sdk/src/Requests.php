@@ -387,6 +387,37 @@ final class Requests
         ];
     }
 
+    /**
+     * UC first payment that also saves the card (rules uc_session_pay_and_save_card, Victoriabank 2026-12-09): ONE sale at
+     * CyberSource - authorization + capture + 3-D Secure + TOKEN_CREATE (customer + payment instrument), one request ID, as in
+     * the bank's reference request. The card is typed in (PANENTRY only); credentialStoredOnFile marks this CIT as the one that
+     * stores the credential, so its networkTransactionId is the previousTransactionId of later MITs with the card.
+     */
+    public static function ucSessionPayAndSaveCard(string $targetOrigin, string $reference, mixed $amount, string $currency, ?array $billTo,
+        string $locale = 'ro_RO'): array
+    {
+        return [
+            'targetOrigins' => [$targetOrigin],
+            'country' => 'MD',
+            'locale' => $locale,
+            'allowedCardNetworks' => ['VISA', 'MASTERCARD'],
+            'allowedPaymentTypes' => ['PANENTRY'],
+            'buttonType' => 'PAY',
+            'captureMandate' => ['billingType' => 'FULL', 'requestEmail' => true, 'requestPhone' => false, 'requestShipping' => false,
+                'showAcceptedNetworkIcons' => true, 'showConfirmationStep' => false],
+            'completeMandate' => [
+                'type' => 'CAPTURE', 'decisionManager' => false, 'consumerAuthentication' => '3DS',
+                'tms' => ['tokenCreate' => true, 'tokenTypes' => ['customer', 'paymentInstrument', 'instrumentIdentifier']],
+            ],
+            'transientTokenResponseOptions' => ['includeCardPrefix' => false],
+            'data' => [
+                'clientReferenceInformation' => ['code' => $reference],
+                'orderInformation' => ['amountDetails' => ['totalAmount' => self::amount($amount), 'currency' => $currency], 'billTo' => self::normalizeBillTo($billTo)],
+                'processingInformation' => ['authorizationOptions' => ['initiator' => ['credentialStoredOnFile' => true]]],
+            ],
+        ];
+    }
+
     /** The TMS token that selects the card (R3): payment instrument of a specific card, or the Customer (default card). */
     public static function tokenRef(?string $customerId, ?string $paymentInstrumentId): array
     {

@@ -282,6 +282,7 @@
     "card_try_again": "Încearcă din nou",
     "card_step_save": "Pasul 1 din 2 · Salvăm cardul",
     "card_step_pay": "Pasul 2 din 2 · Confirmă plata",
+    "card_save_with_payment": "Cardul se salvează securizat la Victoriabank odată cu această plată, pentru suplinirile următoare.",
     "card_save_notice": "Verificăm cardul cu 0,00 și îl păstrăm la Victoriabank pentru suplinirile următoare. Nu se reține nicio sumă acum; plata urmează imediat după.",
     "card_paying_with": "Plătești cu {{card}}",
     "saved_cards_title": "Cardurile salvate",

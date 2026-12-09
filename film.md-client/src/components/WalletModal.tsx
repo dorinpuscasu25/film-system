@@ -287,8 +287,9 @@ export function WalletModal({ isOpen, onClose, returnContext }: WalletModalProps
         return;
       }
 
-      if (topUp.card_session) {
-        // Victoriabank card form, embedded in this modal (no redirect).
+      if (topUp.card_session || (topUp.provider === 'cybersource' && !topUp.payment_url)) {
+        // Victoriabank card form, embedded in this modal (no redirect). A saved card is charged
+        // by the server right away: no form, the modal only follows the result.
         setCardTopUp(topUp);
         setIsAccessLocationStepOpen(false);
         setIsSubmitting(false);

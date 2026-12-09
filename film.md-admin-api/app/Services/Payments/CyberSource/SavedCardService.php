@@ -16,13 +16,14 @@ use Victoriabank\CyberSource\VbCyberSource;
 /**
  * Cards kept as CyberSource TMS tokens (bank scenario B, customer-initiated top-ups only).
  *
- *   save      UC session 1: 0.00 Account Verification + TOKEN_CREATE (R2, R6), see CyberSourcePaymentService
+ *   save      the first payment with the card: Unified Checkout sale + 3-D Secure + TOKEN_CREATE (one request),
+ *             see CyberSourcePaymentService; its NTID is kept for the later merchant-initiated charges
  *   retrieve  GET    /tms/v2/customers/{customer}/payment-instruments/{pi}          refresh()
  *   update    PATCH  /tms/v2/customers/{customer}/payment-instruments/{pi}          makeDefault()
  *   delete    DELETE /tms/v2/customers/{customer}/payment-instruments/{pi}          delete()
  *             DELETE /tms/v2/customers/{customer} when the account is deleted       forgetUser()
  *
- * Every payment with a saved card still goes through 3-D Secure (R3, R4).
+ * Later payments with a saved card are merchant-initiated sales with the tokens and that NTID (R5), no CVV.
  */
 class SavedCardService
 {
@@ -108,12 +109,52 @@ class SavedCardService
             'expiration_month' => $this->month($paymentCard['expirationMonth'] ?? null),
             'expiration_year' => $this->year($paymentCard['expirationYear'] ?? null),
             'verified_at' => now(),
+            // NTID of the transaction that stored the card: previousTransactionId of every later MIT (R5).
+            'raw' => [...((array) $card->raw), 'network_transaction_id' => $this->validNtid($tokens['networkTransactionId'] ?? null)],
         ])->save();
 
         // Retrieve the token we just got: it must be ACTIVE, and it fills in what the verification lacked.
         $this->refresh($card);
 
         return $card->fresh();
+    }
+
+    /**
+     * NTID of the transaction that stored the card. Cards saved before 2026-12-09 (0.00 verification) did not
+     * keep it: it is read once from that transaction (GET /tss/v2/transactions/{verification_id}) and kept.
+     */
+    public function networkTransactionId(SavedPaymentCard $card): ?string
+    {
+        $ntid = $this->validNtid(((array) $card->raw)['network_transaction_id'] ?? null);
+        if ($ntid !== null || blank($card->verification_id)) {
+            return $ntid;
+        }
+
+        try {
+            $response = $this->vb()->getTransaction((string) $card->verification_id);
+        } catch (\Throwable $exception) {
+            Log::channel('payments')->warning('CyberSource NTID lookup failed', [
+                'saved_card_uuid' => $card->uuid,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        $ntid = (int) ($response['httpStatus'] ?? 0) === 200 && is_array($response['data'] ?? null)
+            ? $this->validNtid(Requests::tokensFrom($response['data'])['networkTransactionId'] ?? null)
+            : null;
+
+        if ($ntid !== null) {
+            $card->forceFill(['raw' => [...((array) $card->raw), 'network_transaction_id' => $ntid]])->save();
+        }
+
+        return $ntid;
+    }
+
+    protected function validNtid(mixed $value): ?string
+    {
+        return is_string($value) && preg_match('/^\d{15}$/', $value) ? $value : null;
     }
 
     public function fail(SavedPaymentCard $card, string $reason): void

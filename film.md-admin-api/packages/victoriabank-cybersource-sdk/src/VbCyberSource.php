@@ -147,6 +147,18 @@ final class VbCyberSource
             Requests::ucSessionDirect($targetOrigin, $reference, $amount, $this->currency, $billTo, $locale, $allowedPaymentTypes, $capture));
     }
 
+    /**
+     * Unified Checkout first payment that saves the card (Victoriabank 2026-12-09): one sale request - authorization +
+     * capture + 3-D Secure + TOKEN_CREATE. The result carries the new tokens and the NTID for later MITs. A sale is
+     * released with voidPayment($paymentId), never with reverse().
+     */
+    public function createUcPayAndSaveCardSession(string $targetOrigin, string $reference, string|int|float $amount, ?array $billTo,
+        string $locale = 'ro_RO'): array
+    {
+        return $this->ucSession('uc_session_pay_and_save_card',
+            Requests::ucSessionPayAndSaveCard($targetOrigin, $reference, $amount, $this->currency, $billTo, $locale));
+    }
+
     private function ucSession(string $scenario, array $body): array
     {
         $r = $this->send($scenario, 'POST', Requests::ENDPOINTS['ucSessions'], $body);

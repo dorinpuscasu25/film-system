@@ -24,14 +24,20 @@ use Victoriabank\CyberSource\VbCyberSource;
 use Victoriabank\CyberSource\Webhook;
 
 /**
- * Card top-ups through Victoriabank / CyberSource Unified Checkout. Three flows, all customer-initiated
- * (no MIT: there are no subscriptions):
+ * Card top-ups through Victoriabank / CyberSource Unified Checkout. Every payment is ONE request at
+ * CyberSource with authorization and capture together (a sale: one request ID, authorization and
+ * clearing not separated; Victoriabank 2026-12-09):
  *
  *   direct      scenario A: card / Apple Pay / Google Pay, 3-D Secure, nothing stored (uc_session_direct)
- *   add_card    scenario B, first time: UC session 1 = 0.00 Account Verification + TOKEN_CREATE (R2, R6),
- *               then, in the same top-up, the payment with the new token + 3-D Secure from our server (R3, R4)
- *   saved_card  scenario B, later: payment with the token + 3-D Secure from our server, no CVV asked again
- *               (STAGE_TOKEN_3DS: setup → device data collection → authorization → challenge if the issuer asks)
+ *   add_card    first payment with a new card: Unified Checkout sale + 3-D Secure + TOKEN_CREATE in one
+ *               request (uc_session_pay_and_save_card); the tokens and NTID are kept on the saved card
+ *   saved_card  later payments: POST /pts/v2/payments from our server with the customer + payment
+ *               instrument tokens, capture true, merchant-initiated (commerceIndicator recurring,
+ *               storedCredentialUsed, previousTransactionId = NTID of the payment that saved the card);
+ *               no form, no CVV, no 3-D Secure
+ *
+ * Top-ups opened before 2026-12-09 may still be in the old stages (STAGE_ADD_CARD: 0.00 verification,
+ * STAGE_TOKEN_3DS: token payment with server-side 3-D Secure); they are finished the old way.
  *
  *   server  POST /uc/v1/sessions (autoProcessing, completeMandate CAPTURE|AUTH + 3DS)   initiateTopUp()
  *   browser VAS.UnifiedCheckout(jwt).createCheckout({autoProcessing:true}).mount()     → result JWT
@@ -106,8 +112,9 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         $amount = round((float) $payload['amount'], 2);
         $currency = strtoupper((string) ($payload['currency'] ?? $wallet->currency ?? Wallet::DEFAULT_CURRENCY));
         $origin = $this->targetOrigin($request);
-        // The token payment session of the bank SDK is AUTH only; we capture before crediting.
-        $capture = $flow === self::FLOW_DIRECT && (bool) config('services.cybersource.capture', false);
+        // Victoriabank wants authorization and clearing in one request: saving a card and paying with a
+        // saved card are always sales; a direct payment follows the config (default: sale too).
+        $capture = $flow !== self::FLOW_DIRECT || (bool) config('services.cybersource.capture', true);
         $paymentTypes = $flow === self::FLOW_DIRECT ? (array) config('services.cybersource.payment_types', ['PANENTRY']) : ['PANENTRY'];
         $locale = $this->locale((string) ($payload['locale'] ?? $user->preferred_locale ?? 'ro'));
         $billTo = $this->billTo($user, $payload['billing_address'] ?? null);
@@ -147,24 +154,23 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         ]);
 
         if ($flow === self::FLOW_ADD_CARD) {
+            // The card is saved by the payment itself (TOKEN_CREATE in the same sale): pending until it is paid.
             $card = SavedPaymentCard::query()->create([
                 'uuid' => (string) Str::uuid(),
                 'user_id' => $user->id,
                 'provider' => PaymentTopUp::PROVIDER_CYBERSOURCE,
                 'status' => SavedPaymentCard::STATUS_PENDING,
-                // The 0.00 verification is its own operation: own reference, suffix of the top-up's (R10).
-                'provider_reference' => $reference.'-AV1',
-                'customer_id' => $this->cards->customerId($user),
+                'provider_reference' => $reference,
             ]);
             $topUp->forceFill(['saved_payment_card_id' => $card->id])->save();
 
-            return $this->openSession($topUp, self::STAGE_ADD_CARD, fn (VbCyberSource $vb): array => $vb->createUcAddCardSession(
-                $origin, $card->provider_reference, $billTo, $card->customer_id, $locale,
+            return $this->openSession($topUp, self::STAGE_PAY, fn (VbCyberSource $vb): array => $vb->createUcPayAndSaveCardSession(
+                $origin, $reference, number_format($amount, 2, '.', ''), $billTo, $locale,
             ));
         }
 
         if ($flow === self::FLOW_SAVED_CARD) {
-            return $this->openTokenPayment($topUp, $savedCard);
+            return $this->chargeSavedCard($topUp, $savedCard);
         }
 
         return $this->openSession($topUp, self::STAGE_PAY, fn (VbCyberSource $vb): array => $vb->createUcDirectSession(
@@ -177,7 +183,95 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         return $this->isAvailable() && (bool) config('services.cybersource.saved_cards', true);
     }
 
-    /** Saved card, step 1: 3-D Secure setup with the TMS customer; the browser then runs device data collection. */
+    /**
+     * Saved card: one POST /pts/v2/payments from our server with the TMS tokens, capture true (sale), merchant-
+     * initiated with the stored credential (as in Victoriabank's reference request, 2026-12-09). No form, no CVV,
+     * no 3-D Secure. The result is confirmed through GET /tss/v2/transactions like every payment (R9).
+     */
+    protected function chargeSavedCard(PaymentTopUp $topUp, SavedPaymentCard $card): PaymentTopUp
+    {
+        $topUp->forceFill([
+            'saved_payment_card_id' => $card->id,
+            'raw_request' => [...((array) $topUp->raw_request), 'mit' => true, 'capture' => true],
+        ])->save();
+
+        $ntid = $this->cards->networkTransactionId($card);
+        if ($ntid === null) {
+            Log::channel('payments')->error('CyberSource saved card has no network transaction ID', [
+                'top_up_uuid' => $topUp->uuid,
+                'saved_card_uuid' => $card->uuid,
+            ]);
+            $topUp->forceFill(['status' => PaymentTopUp::STATUS_FAILED, 'provider_status' => 'saved_card_without_ntid'])->save();
+
+            throw ValidationException::withMessages(['saved_card_id' => ['Cardul salvat trebuie adăugat din nou. Plătește cu cardul introdus manual și bifează „Salvează cardul”.']]);
+        }
+
+        $topUp->forceFill(['status' => PaymentTopUp::STATUS_PROCESSING, 'provider_status' => 'charging'])->save();
+
+        try {
+            $result = $this->vb($topUp->currency)->chargeStoredCard(
+                (string) $topUp->provider_reference,
+                (string) $card->customer_id,
+                (string) $card->payment_instrument_id,
+                number_format((float) $topUp->amount, 2, '.', ''),
+                null,
+                'recurring',
+                $ntid,
+                $card->card_brand,
+                null,
+                true,
+            );
+        } catch (UnknownStatusException $exception) {
+            // May have gone through: the poller finds it by reference (R10), never a second attempt.
+            $this->markConfirming($topUp, 'charge_unknown');
+
+            return $topUp->fresh();
+        } catch (\Throwable $exception) {
+            Log::channel('payments')->error('CyberSource saved-card charge refused before sending', [
+                'top_up_uuid' => $topUp->uuid,
+                'exception_class' => $exception::class,
+                'exception_message' => $exception->getMessage(),
+                'violations' => $exception instanceof VbRuleException ? $exception->violations : null,
+            ]);
+            $topUp->forceFill(['status' => PaymentTopUp::STATUS_FAILED, 'provider_status' => 'charge_not_sent'])->save();
+
+            throw ValidationException::withMessages(['payment' => ['Nu am putut iniția plata cu cardul. Încearcă din nou.']]);
+        }
+
+        $next = (string) ($result['outcome']['next'] ?? 'UNKNOWN');
+        $data = is_array($result['data'] ?? null) ? $result['data'] : [];
+        $paymentId = is_string($data['id'] ?? null) ? $data['id'] : '';
+
+        Log::channel('payments')->info('CyberSource saved-card charge', [
+            'top_up_uuid' => $topUp->uuid,
+            'saved_card_uuid' => $card->uuid,
+            'http_status' => $result['httpStatus'] ?? null,
+            'status' => $data['status'] ?? null,
+            'next' => $next,
+            'payment_id' => $paymentId,
+        ]);
+
+        if ($paymentId !== '' && in_array($next, ['APPROVED', 'REVIEW', 'PARTIAL'], true)) {
+            $this->markConfirming($topUp, 'charged', $paymentId);
+
+            return $this->refreshStatus($topUp->fresh(), true);
+        }
+
+        $topUp->forceFill([
+            'status' => PaymentTopUp::STATUS_FAILED,
+            'provider_status' => strtolower($next).(($result['outcome']['reason'] ?? null) ? ':'.$result['outcome']['reason'] : ''),
+            'raw_details' => [
+                'payment_id' => $paymentId ?: null,
+                'status' => $data['status'] ?? null,
+                'next' => $next,
+                'reason' => $result['outcome']['reason'] ?? null,
+            ],
+        ])->save();
+
+        return $topUp->fresh();
+    }
+
+    /** Saved card, step 1 (top-ups opened before 2026-12-09 only): 3-D Secure setup with the TMS customer. */
     protected function openTokenPayment(PaymentTopUp $topUp, SavedPaymentCard $card): PaymentTopUp
     {
         try {
@@ -619,7 +713,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         ])->save();
 
         try {
-            return $this->openTokenPayment($topUp->fresh(), $card);
+            return $this->chargeSavedCard($topUp->fresh(), $card);
         } catch (ValidationException) {
             // The card is saved; this top-up failed to continue. The customer can pay with the saved card.
             return $topUp->fresh();
@@ -672,6 +766,11 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         // Evidence: the signed result as Unified Checkout returned it (signature verified above).
         $this->evidence->recordStep($topUp, 'verified-uc-result', '/uc/browser-result', (string) ($confirmation['id'] ?? ''), is_array($confirmation['result'] ?? null) ? $confirmation['result'] : null);
 
+        // Pay-and-save-card: the signed result names the new tokens; keep them for the card.
+        if (is_array($confirmation['tokens'] ?? null) && filled($confirmation['tokens']['paymentInstrumentId'] ?? null)) {
+            $topUp->forceFill(['raw_response' => [...((array) $topUp->raw_response), 'card_tokens' => $confirmation['tokens']]])->save();
+        }
+
         // The signed result may carry the authentication data the transaction details leave out (XID).
         $result = is_array($confirmation['result'] ?? null) ? $confirmation['result'] : [];
         $resultCai = (array) ($result['details']['consumerAuthenticationInformation'] ?? $result['consumerAuthenticationInformation'] ?? []);
@@ -706,7 +805,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         }
 
         // A saved-card authorization / validation is being sent right now: let it finish first.
-        if (in_array($topUp->provider_status, ['authorizing', 'validating'], true) && $topUp->updated_at?->gt(now()->subMinutes(2))) {
+        if (in_array($topUp->provider_status, ['authorizing', 'validating', 'charging'], true) && $topUp->updated_at?->gt(now()->subMinutes(2))) {
             return $topUp;
         }
 
@@ -742,6 +841,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
                 // No transaction yet: the customer is still on the form, or walked away.
                 if ($this->sessionStartedAt($topUp)->lt(now()->subMinutes(self::SESSION_TTL_MINUTES + 15))) {
                     $topUp->forceFill(['status' => PaymentTopUp::STATUS_CANCELED, 'provider_status' => 'session_expired'])->save();
+                    $this->failPendingCard($topUp, 'session_expired');
                 }
 
                 return $topUp->fresh();
@@ -1206,6 +1306,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         }
 
         if ($c['mustRelease'] ?? false) {
+            $this->failPendingCard($topUp, 'payment_released');
             $this->release($topUp, $paymentId, $c['authorizedAmount'] ?? $topUp->amount, 'RV');
             $topUp->forceFill([
                 'status' => PaymentTopUp::STATUS_FAILED,
@@ -1217,6 +1318,7 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         }
 
         if (in_array($next, ['DECLINED', 'AUTH_FAILED', 'FIX_REQUEST'], true)) {
+            $this->failPendingCard($topUp, 'payment_'.strtolower($next));
             $topUp->forceFill([
                 'status' => PaymentTopUp::STATUS_FAILED,
                 'provider_status' => strtolower($next).($c['outcome']['reason'] ?? null ? ':'.$c['outcome']['reason'] : ''),
@@ -1257,12 +1359,44 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
         }
 
         $this->settlement->creditWallet($topUp, $details, (string) ($c['status'] ?? 'AUTHORIZED'));
-        $this->rememberCardUse($topUp, (array) ($c['transaction'] ?? []));
+        $this->saveCardFromPayment($topUp->fresh(), $paymentId, (array) ($c['transaction'] ?? []));
+        $this->rememberCardUse($topUp->fresh(), (array) ($c['transaction'] ?? []));
 
         // The customer's payment receipt, once per top-up (bank test case: "bon de plată" by email).
         $this->receipts->sendFor($topUp);
 
         return $topUp->fresh();
+    }
+
+    /**
+     * add_card: the sale that was just paid also created the TMS tokens (TOKEN_CREATE); the pending card
+     * becomes active with them and with the NTID of this payment (previousTransactionId of later MITs).
+     * The payment stands even if the card cannot be kept.
+     */
+    protected function saveCardFromPayment(PaymentTopUp $topUp, string $paymentId, array $tx): void
+    {
+        $card = $topUp->savedCard;
+        if (($topUp->raw_request['flow'] ?? null) !== self::FLOW_ADD_CARD || $card === null || $card->status !== SavedPaymentCard::STATUS_PENDING) {
+            return;
+        }
+
+        $fromTx = Requests::tokensFrom($tx);
+        $tokens = (array) (($topUp->raw_response ?? [])['card_tokens'] ?? []);
+        foreach ($fromTx as $key => $value) {
+            if (blank($tokens[$key] ?? null) && filled($value)) {
+                $tokens[$key] = $value;
+            }
+        }
+
+        try {
+            $this->cards->activate($card, $tokens, $tx, $paymentId);
+        } catch (\Throwable $exception) {
+            Log::channel('payments')->warning('CyberSource card could not be saved from the payment', [
+                'top_up_uuid' => $topUp->uuid,
+                'saved_card_uuid' => $card->uuid,
+                'exception_message' => $exception->getMessage(),
+            ]);
+        }
     }
 
     /** The saved card a token payment used (the transaction names the payment instrument). */
@@ -1381,6 +1515,12 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
 
         $outcome = Requests::interpretPayment(201, ['status' => $status, 'errorInformation' => $tx['errorInformation'] ?? null]);
         $evidence = $this->walletAware($this->bankEvidence($this->withAuthorizationXid($vb->evidence($this->withPaddedEci($tx)), $topUp, $paymentId)), $tx);
+        if ((bool) (($topUp->raw_request ?? [])['mit'] ?? false)) {
+            // Merchant-initiated charge of a saved card: no 3-D Secure by definition (R5); the card was
+            // authenticated on the payment that saved it.
+            $evidence['by'] = 'mit';
+            $evidence['full3ds'] = true;
+        }
         $mustReverse = in_array($outcome['next'], ['APPROVED', 'REVIEW'], true) && ! $evidence['full3ds'];
 
         return [

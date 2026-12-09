@@ -2216,6 +2216,85 @@
         }
       ]
     },
+    "uc_session_pay_and_save_card": {
+      "endpoint": "POST /uc/v1/sessions",
+      "note": "Unified Checkout first payment that also saves the card (Victoriabank, 2026-12-09): ONE sale request at CyberSource - authorization + capture (completeMandate CAPTURE) + 3-D Secure + TOKEN_CREATE - so the bank sees one request ID, authorization and clearing together. Replaces 0.00 Account Verification + separate payment + separate capture. Its networkTransactionId is the previousTransactionId of later MITs with the stored card.",
+      "rules": [
+        {
+          "path": "completeMandate",
+          "rule": "exists",
+          "id": "R12"
+        },
+        {
+          "path": "data.orderInformation.amountDetails.totalAmount",
+          "rule": "exists",
+          "id": "data"
+        },
+        {
+          "path": "data.orderInformation.amountDetails.totalAmount",
+          "rule": "pattern",
+          "value": "^\\d{1,12}\\.\\d{2}$",
+          "id": "data"
+        },
+        {
+          "path": "data.orderInformation.amountDetails.totalAmount",
+          "rule": "notEquals",
+          "value": "0.00",
+          "id": "R2",
+          "why": "the card is saved on the real payment, not on a 0.00 verification"
+        },
+        {
+          "path": "completeMandate.type",
+          "rule": "equals",
+          "value": "CAPTURE",
+          "id": "VB-2026-12-09",
+          "why": "authorization and clearing in one request"
+        },
+        {
+          "path": "completeMandate.consumerAuthentication",
+          "rule": "equals",
+          "value": "3DS",
+          "id": "R4"
+        },
+        {
+          "path": "completeMandate.tms.tokenCreate",
+          "rule": "equals",
+          "value": true,
+          "id": "R2"
+        },
+        {
+          "path": "completeMandate.tms.tokenTypes[]",
+          "rule": "contains",
+          "value": "paymentInstrument",
+          "id": "R2"
+        },
+        {
+          "path": "allowedPaymentTypes[]",
+          "rule": "allMatch",
+          "value": "^PANENTRY$",
+          "id": "R12",
+          "why": "a card is typed in once; saved cards are charged from the server (no CVV again)"
+        },
+        {
+          "path": "targetOrigins[]",
+          "rule": "allMatch",
+          "value": "^(https://[^*/]+|http://(localhost|127\\.0\\.0\\.1)(:\\d+)?)$",
+          "id": "R12"
+        },
+        {
+          "path": "data.processingInformation.authorizationOptions.initiator.credentialStoredOnFile",
+          "rule": "equals",
+          "value": true,
+          "id": "R2",
+          "why": "this payment stores the credential for later MITs"
+        },
+        {
+          "path": "data.processingInformation.authorizationOptions.initiator.merchantInitiatedTransaction",
+          "rule": "absent",
+          "id": "R6"
+        }
+      ]
+    },
     "follow_on": {
       "endpoint": "POST /pts/v2/{payments|captures|refunds}/{id}/{captures|reversals|refunds|voids}",
       "rules": [

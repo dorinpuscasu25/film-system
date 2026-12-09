@@ -139,7 +139,7 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
   const challengeFrame = `cardinal-challenge-${baseId}`;
   const [phase, setPhase] = useState<Phase>('loading');
   const [topUp, setTopUp] = useState(initialTopUp);
-  // Saving a card takes two forms in a row: 0.00 verification, then the payment with the new token.
+  // Card form session (none when a saved card is charged by the server).
   const [session, setSession] = useState(initialTopUp.card_session ?? null);
   const [message, setMessage] = useState<string | null>(null);
   const paidReported = useRef(false);
@@ -157,7 +157,15 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
       return undefined;
     }
 
-    if (!session?.session_jwt || !session.client_library) {
+    if (!session) {
+      // Saved card: charged by the server already (no form, no CVV). Follow the result.
+      if (initialTopUp.status === 'processing' || initialTopUp.status === 'pending') {
+        setPhase('confirming');
+      }
+      return undefined;
+    }
+
+    if (!session.session_jwt || !session.client_library) {
       setPhase('failed');
       setMessage(t('wallet.card_session_missing'));
       return undefined;
@@ -213,7 +221,7 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
       checkout?.destroy();
       client?.destroy();
     };
-  }, [initialTopUp.id, session, screenId, selectionId]);
+  }, [initialTopUp.id, initialTopUp.status, session, screenId, selectionId]);
 
   // Saved card, step 1: Cardinal device data collection in a hidden iframe, then the server authorizes.
   useEffect(() => {
@@ -381,13 +389,14 @@ export function CardCheckout({ topUp: initialTopUp, onPaid, onRetry }: CardCheck
         {topUp.currency} {Number(topUp.amount).toFixed(2)}
       </p>
 
-      {session?.flow === 'add_card' ? (
-        <p className="mb-3 text-center text-xs font-semibold uppercase tracking-wide text-gray-400">
-          {stage === 'add_card' ? t('wallet.card_step_save') : t('wallet.card_step_pay')}
-        </p>
-      ) : null}
       {stage === 'add_card' ? (
-        <p className="mb-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-300">{t('wallet.card_save_notice')}</p>
+        // Top-ups opened before the one-request flow: 0.00 verification first.
+        <>
+          <p className="mb-3 text-center text-xs font-semibold uppercase tracking-wide text-gray-400">{t('wallet.card_step_save')}</p>
+          <p className="mb-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-300">{t('wallet.card_save_notice')}</p>
+        </>
+      ) : session?.flow === 'add_card' && stage === 'pay' ? (
+        <p className="mb-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-300">{t('wallet.card_save_with_payment')}</p>
       ) : savedCard ? (
         <p className="mb-4 flex items-center justify-center gap-2 text-sm text-gray-300">
           <CreditCardIcon className="h-4 w-4" />

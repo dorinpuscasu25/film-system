@@ -280,6 +280,7 @@
     "card_try_again": "Try again",
     "card_step_save": "Step 1 of 2 · Saving your card",
     "card_step_pay": "Step 2 of 2 · Confirm the payment",
+    "card_save_with_payment": "The card is saved securely at Victoriabank together with this payment, for your next top-ups.",
     "card_save_notice": "We verify the card for 0.00 and keep it with Victoriabank for your next top-ups. Nothing is charged now; the payment follows right after.",
     "card_paying_with": "Paying with {{card}}",
     "saved_cards_title": "Saved cards",
