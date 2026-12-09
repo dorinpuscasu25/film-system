@@ -548,8 +548,15 @@ class CyberSourceTopUpTest extends TestCase
         $this->assertNull($this->transport->lastRequest('PATCH', '/tms/v2/customers/'.self::CUSTOMER_ID.'/payment-instruments/'.$card->payment_instrument_id));
 
         // Confirmed through the transaction like every payment; no 3-D Secure is expected on a MIT.
+        // Real sandbox answer of a sale (2026-12-09): the top-level status is the capture's (PENDING until
+        // the batch); the authorization result is in ics_auth.
         $tx = $this->transaction($topUp, '80.00', eci: null, cavv: null, type: '002');
-        $tx['paymentInformation'] = ['paymentInstrument' => ['id' => $card->payment_instrument_id], 'customer' => ['id' => self::CUSTOMER_ID]];
+        $tx['applicationInformation'] = ['status' => 'PENDING', 'reasonCode' => 100, 'applications' => [
+            ['name' => 'ics_auth', 'reasonCode' => '100', 'rCode' => '1', 'rFlag' => 'SOK'],
+            ['name' => 'ics_bill', 'status' => 'PENDING', 'reasonCode' => '100', 'rCode' => '1', 'rFlag' => 'SOK'],
+        ]];
+        $tx['errorInformation'] = ['message' => 'Request was processed successfully.'];
+        $tx['paymentInformation'] = ['paymentInstrument' => ['id' => $card->payment_instrument_id], 'customer' => ['customerId' => self::CUSTOMER_ID]];
         $this->transport->transactions[self::PAYMENT_ID] = $tx;
         $this->travel(10)->seconds();
         $this->getJson('/api/v1/storefront/wallet/top-ups/'.$topUp->uuid, $this->auth())

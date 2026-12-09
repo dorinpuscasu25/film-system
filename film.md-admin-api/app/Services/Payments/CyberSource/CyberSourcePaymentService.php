@@ -1545,7 +1545,11 @@ class CyberSourcePaymentService implements TopUpPaymentProvider
     protected function transactionStatus(array $tx): ?string
     {
         $info = (array) ($tx['applicationInformation'] ?? []);
-        if (is_string($info['status'] ?? null) && $info['status'] !== '') {
+        // A sale (authorization + capture in one request) reports the state of its capture here:
+        // PENDING until the daily batch, then TRANSMITTED / SETTLED. The authorization result is in
+        // the applications (seen on apitest.cybersource.com, 2026-12-09).
+        if (is_string($info['status'] ?? null) && $info['status'] !== ''
+            && ! in_array(strtoupper($info['status']), ['PENDING', 'TRANSMITTED', 'SETTLED'], true)) {
             return $info['status'];
         }
 
