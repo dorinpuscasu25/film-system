@@ -582,6 +582,25 @@ class CyberSourceTopUpTest extends TestCase
         $this->assertSame('016153570198200', $card->fresh()->raw['network_transaction_id']);
     }
 
+    public function test_a_mastercard_saved_card_is_charged_with_its_trace_id(): void
+    {
+        // Sandbox 2026-12-11: Mastercard's network transaction ID is a trace ID (MMDD + 9 characters),
+        // padded with spaces - not 15 digits like Visa's.
+        $card = $this->activeCard('9B1F0000000000000000000000000002', '2235', default: true, type: '002', ntid: null);
+        $card->forceFill(['verification_id' => self::VERIFICATION_ID])->save();
+        $tx = $this->verification($card->provider_reference);
+        $tx['processorInformation'] = ['networkTransactionId' => '1211MCC014091  ', 'responseCode' => '00'];
+        $this->transport->transactions[self::VERIFICATION_ID] = $tx;
+
+        $this->createTopUp(30, [], ['saved_card_id' => $card->uuid])->assertCreated();
+
+        $charge = $this->transport->lastRequest('POST', '/pts/v2/payments');
+        $mit = $charge['processingInformation']['authorizationOptions']['initiator']['merchantInitiatedTransaction'];
+        $this->assertSame('1211MCC014091', $mit['previousTransactionId']);
+        $this->assertSame('recurring', $charge['processingInformation']['commerceIndicator']);
+        $this->assertSame('1211MCC014091', $card->fresh()->raw['network_transaction_id']);
+    }
+
     public function test_a_saved_card_without_any_ntid_is_not_charged(): void
     {
         $card = $this->activeCard(self::INSTRUMENT_ID, '2503', default: true, ntid: null);

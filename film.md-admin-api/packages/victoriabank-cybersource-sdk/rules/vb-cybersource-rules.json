@@ -45,7 +45,7 @@
     "storedCredentials": {
       "status": "provisional - values from review_final/08 (Credentialed Transactions guide, VPC); cells with pendingConfirmation must be confirmed in writing by CyberSource / Victoriabank (08 §5)",
       "why": "single source of the stored-credential values: SDK chargeStoredCard() / agreement options (Node, PHP), check-request.js classifier, simulator and guide read this table; the scenarios below enforce it",
-      "ntidPattern": "^\\d{15}$",
+      "ntidPattern": "^(\\d{15}|\\d{4}[A-Z0-9]{9})$",
       "ntidSource": "processorInformation.networkTransactionId ?? processorInformation.transactionId of the transaction that ESTABLISHED THE AGREEMENT (equal on VPC); stored per agreement, not per card (cred:250, 263)",
       "networks": {
         "001": "visa",
@@ -1687,9 +1687,9 @@
         {
           "path": "processingInformation.authorizationOptions.initiator.merchantInitiatedTransaction.previousTransactionId",
           "rule": "pattern",
-          "value": "^\\d{15}$",
+          "value": "^(\\d{15}|\\d{4}[A-Z0-9]{9})$",
           "id": "R5",
-          "why": "Visa / Mastercard NTID = 15 digits (af:24426-24428); not the 22-digit request id"
+          "why": "Visa NTID = 15 digits (af:24426-24428); Mastercard trace ID = MMDD + 9 characters (e.g. 1211MCC014091, sandbox 2026-12-11); never the 22-digit request id"
         },
         {
           "path": "processingInformation.authorizationOptions.initiator.credentialStoredOnFile",

@@ -69,7 +69,8 @@ final class Requests
     /** 15-digit network transaction ID (Visa / Mastercard), as a PCRE pattern. */
     public static function ntidPattern(): string
     {
-        return '/' . (self::storedCredentials()['ntidPattern'] ?? '^\d{15}$') . '/D';
+        // Visa: 15 digits; Mastercard: trace ID = MMDD + 9 alphanumerics (e.g. 1211MCC014091, sandbox 2026-12-11)
+        return '/' . (self::storedCredentials()['ntidPattern'] ?? '^(\d{15}|\d{4}[A-Z0-9]{9})$') . '/D';
     }
 
     /** @return string[] MIT kinds the SDK sends (at least one network supported). */
@@ -549,7 +550,7 @@ final class Requests
                 . 'the agreement (agreement CIT or Account Verification), stored per agreement (frequent mistake: MIT without NTID)']);
         }
         if (!preg_match(self::ntidPattern(), $previousTransactionId)) {
-            throw new VbRuleException($cell['scenario'], ["R5: previousTransactionId \"$previousTransactionId\" is not a 15-digit network transaction ID: use "
+            throw new VbRuleException($cell['scenario'], ["R5: previousTransactionId \"$previousTransactionId\" is not a network transaction ID (Visa 15 digits, Mastercard MMDD + 9 characters): use "
                 . 'processorInformation.networkTransactionId / transactionId of the agreement transaction, not the payment id (22 digits)']);
         }
         $mi = ['previousTransactionId' => $previousTransactionId];
@@ -761,8 +762,9 @@ final class Requests
         $t = $r['tokenInformation'] ?? [];
         $p = $r['paymentInformation'] ?? [];
         $proc = $r['processorInformation'] ?? [];
-        $nt = isset($proc['networkTransactionId']) && $proc['networkTransactionId'] !== '' ? (string) $proc['networkTransactionId'] : null;
-        $tx = isset($proc['transactionId']) && $proc['transactionId'] !== '' ? (string) $proc['transactionId'] : null;
+        // Mastercard trace IDs come padded with spaces ("1211MCC014091  ")
+        $nt = isset($proc['networkTransactionId']) && trim((string) $proc['networkTransactionId']) !== '' ? trim((string) $proc['networkTransactionId']) : null;
+        $tx = isset($proc['transactionId']) && trim((string) $proc['transactionId']) !== '' ? trim((string) $proc['transactionId']) : null;
         return [
             'customerId' => $t['customer']['id'] ?? $p['customer']['id'] ?? null,
             'paymentInstrumentId' => $t['paymentInstrument']['id'] ?? $p['paymentInstrument']['id'] ?? null,

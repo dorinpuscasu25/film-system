@@ -154,7 +154,10 @@ class SavedCardService
 
     protected function validNtid(mixed $value): ?string
     {
-        return is_string($value) && preg_match('/^\d{15}$/', $value) ? $value : null;
+        // Visa: 15 digits; Mastercard: MMDD + 9 characters, padded with spaces by CyberSource.
+        $value = is_string($value) ? trim($value) : null;
+
+        return $value !== null && preg_match(Requests::ntidPattern(), $value) ? $value : null;
     }
 
     public function fail(SavedPaymentCard $card, string $reason): void
