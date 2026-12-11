@@ -3,18 +3,24 @@ import { Link, useLocation } from 'react-router-dom';
 import { ChevronDownIcon, HeartIcon } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { getPublicMenu, PublicMenuItem, PublicMenuSummary } from '../lib/storefront';
-import amexLogo from '../assets/payment/amex.png';
-import maibLogo from '../assets/payment/maib.png';
 import mastercardLogo from '../assets/payment/mastercard.png';
 import visaLogo from '../assets/payment/visa.png';
 import { BrandLogo } from './BrandMark';
 
+// Card payments are acquired by Victoriabank (CyberSource): Visa and Mastercard only.
 const paymentLogos = [
-  { src: maibLogo, alt: 'maib', className: 'h-5 w-auto md:h-6' },
   { src: visaLogo, alt: 'Visa', className: 'h-3.5 w-auto md:h-4' },
   { src: mastercardLogo, alt: 'Mastercard', className: 'h-5 w-auto md:h-6' },
-  { src: amexLogo, alt: 'American Express', className: 'h-6 w-auto md:h-7' },
 ];
+
+// The merchant, exactly as in the Terms and conditions (required next to the card logos).
+const MERCHANT = {
+  name: '609 FILM S.R.L.',
+  fiscalCode: '1025600008639',
+  address: 'mun. Chișinău, or. Codru, str. Grenoble 130/3, of. 125, Republica Moldova',
+  email: 'filmoteca.md@gmail.com',
+  phone: '+373 79 777 609',
+};
 const languageFooterLabels = new Set(['english', 'romana', 'română', 'русский']);
 type FooterMenuNode = PublicMenuItem & { children: FooterMenuNode[] };
 type FooterMenuGroup = PublicMenuSummary & { items: FooterMenuNode[] };
@@ -196,11 +202,19 @@ export function Footer() {
           </div>
         </div>
 
+        <address className="mb-4 border-t border-white/5 pt-4 text-center text-[11px] not-italic leading-5 text-gray-500 md:text-left">
+          {t('footer.operated_by')} <span className="font-medium text-gray-400">{MERCHANT.name}</span>
+          {' · '}{t('footer.fiscal_code')}: {MERCHANT.fiscalCode}
+          {' · '}{MERCHANT.address}
+          {' · '}<a href={`mailto:${MERCHANT.email}`} className="hover:text-white">{MERCHANT.email}</a>
+          {' · '}<a href={`tel:${MERCHANT.phone.replace(/\s/g, '')}`} className="hover:text-white">{MERCHANT.phone}</a>
+        </address>
+
         <div className="flex flex-col items-center gap-4 border-t border-white/5 pt-5 text-[11px] text-gray-600 md:flex-row md:justify-between">
           <p>&copy; {new Date().getFullYear()} filmoteca.md. {t('footer.rights')}</p>
           <div
             className="flex flex-wrap items-center justify-center gap-2 rounded-md border border-white/10 bg-white/[0.03] px-3 py-2"
-            aria-label="Sisteme de plată acceptate"
+            aria-label={t('footer.accepted_cards')}
           >
             {paymentLogos.map((logo) => (
               <img

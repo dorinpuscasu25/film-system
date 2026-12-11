@@ -364,7 +364,10 @@
     "privacy": "Privacy policy",
     "cookies": "Cookie policy",
     "rights": "All rights reserved.",
-    "support_message": "Thank you for your support"
+    "support_message": "Thank you for your support",
+    "operated_by": "The platform is operated by",
+    "fiscal_code": "Fiscal code",
+    "accepted_cards": "Accepted cards"
   },
   "payment": {
     "paid_title": "Payment completed successfully",

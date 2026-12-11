@@ -366,7 +366,10 @@
     "privacy": "Politica de confidențialitate",
     "cookies": "Politica cookies",
     "rights": "Toate drepturile rezervate.",
-    "support_message": "Mulțumim pentru susținere"
+    "support_message": "Mulțumim pentru susținere",
+    "operated_by": "Platforma este operată de",
+    "fiscal_code": "Cod fiscal",
+    "accepted_cards": "Carduri acceptate"
   },
   "payment": {
     "paid_title": "Plata a fost efectuată cu succes",
