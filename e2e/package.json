@@ -5,6 +5,8 @@
   "description": "Browser end-to-end tests of the titular (Producer) portal; see README.md",
   "scripts": {
     "test": "playwright test",
+    "test:cms": "playwright test --config=playwright.cms.config.ts",
+    "test:commerce": "playwright test --config=playwright.commerce.config.ts",
     "test:staging": "E2E_TARGET=staging playwright test",
     "report": "playwright show-report",
     "typecheck": "tsc --noEmit"

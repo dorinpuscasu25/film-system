@@ -685,7 +685,7 @@ export function VideoPlayer({
     video.addEventListener('timeupdate', updateTime);
     video.addEventListener('durationchange', updateTime);
     video.addEventListener('progress', updateTime);
-    video.addEventListener('play', onPlay);
+    video.addEventListener('playing', onPlay);
     video.addEventListener('pause', onPause);
     video.addEventListener('ended', onEnded);
 
@@ -702,7 +702,7 @@ export function VideoPlayer({
       video.removeEventListener('timeupdate', updateTime);
       video.removeEventListener('durationchange', updateTime);
       video.removeEventListener('progress', updateTime);
-      video.removeEventListener('play', onPlay);
+      video.removeEventListener('playing', onPlay);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('ended', onEnded);
       window.clearInterval(heartbeat);

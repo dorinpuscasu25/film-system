@@ -21,11 +21,17 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'granted_at',
     'starts_at',
     'expires_at',
+    'activation_deadline_at',
+    'activated_at',
+    'rental_duration_seconds',
+    'activation_reminder_sent_at',
     'revoked_at',
     'meta',
 ])]
 class ContentEntitlement extends Model
 {
+    public const ACTIVATION_WINDOW_DAYS = 30;
+
     public const STATUS_ACTIVE = 'active';
 
     public const STATUS_EXPIRED = 'expired';
@@ -77,6 +83,10 @@ class ContentEntitlement extends Model
             return false;
         }
 
+        if ($this->activated_at === null && $this->activation_deadline_at !== null && $this->activation_deadline_at->lte($now)) {
+            return false;
+        }
+
         return $this->expires_at === null || $this->expires_at->gt($now);
     }
 
@@ -87,6 +97,7 @@ class ContentEntitlement extends Model
         return $query
             ->where('status', self::STATUS_ACTIVE)
             ->whereNull('revoked_at')
+            ->where(fn ($q) => $q->whereNotNull('activated_at')->orWhereNull('activation_deadline_at')->orWhere('activation_deadline_at', '>', $now))
             ->where(function ($builder) use ($now): void {
                 $builder->whereNull('starts_at')->orWhere('starts_at', '<=', $now);
             })
@@ -103,6 +114,10 @@ class ContentEntitlement extends Model
             'granted_at' => 'datetime',
             'starts_at' => 'datetime',
             'expires_at' => 'datetime',
+            'activation_deadline_at' => 'datetime',
+            'activated_at' => 'datetime',
+            'activation_reminder_sent_at' => 'datetime',
+            'rental_duration_seconds' => 'integer',
             'revoked_at' => 'datetime',
         ];
     }

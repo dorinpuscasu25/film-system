@@ -52,6 +52,9 @@ class StorefrontPurchaseService
                 ->lockForUpdate()
                 ->findOrFail($offer->id);
             $now = now();
+            if ($lockedOffer->offer_type === Offer::TYPE_RENTAL && ($lockedOffer->accessHours() ?? 0) <= 0) {
+                throw ValidationException::withMessages(['offer' => ['Această închiriere nu are o durată de vizionare validă.']]);
+            }
 
             $existingEntitlement = ContentEntitlement::query()
                 ->where('user_id', $user->id)
@@ -127,8 +130,11 @@ class StorefrontPurchaseService
                 'access_location' => $accessLocation,
                 'price_amount' => $priceAmount,
                 'granted_at' => $now,
-                'starts_at' => $now,
-                'expires_at' => $this->resolveExpiry($lockedOffer, $now),
+                'starts_at' => $lockedOffer->offer_type === Offer::TYPE_RENTAL ? null : $now,
+                'expires_at' => $lockedOffer->offer_type === Offer::TYPE_RENTAL ? null : $this->resolveExpiry($lockedOffer, $now),
+                'activation_deadline_at' => $lockedOffer->offer_type === Offer::TYPE_RENTAL ? $now->copy()->addDays(ContentEntitlement::ACTIVATION_WINDOW_DAYS) : null,
+                // Snapshot the purchased duration: later plan edits must not alter it.
+                'rental_duration_seconds' => $lockedOffer->offer_type === Offer::TYPE_RENTAL ? max(1, (int) $lockedOffer->accessHours()) * 3600 : null,
                 'meta' => [
                     'content_slug' => $content->slug,
                     'offer_name' => $lockedOffer->name,
@@ -150,13 +156,15 @@ class StorefrontPurchaseService
         });
     }
 
-    public function resolveActiveEntitlement(User $user, Content $content): ?ContentEntitlement
+    public function resolveActiveEntitlement(User $user, Content $content, ?string $quality = null): ?ContentEntitlement
     {
         return ContentEntitlement::query()
             ->where('user_id', $user->id)
             ->where('content_id', $content->id)
+            ->when($quality !== null, fn ($q) => $q->where('quality', $quality))
             ->with('offer')
             ->active()
+            ->orderByRaw("case quality when '4K' then 5 when 'Full HD' then 4 when 'HD' then 3 when 'SD' then 2 else 1 end desc")
             ->orderByRaw("case when access_type = 'lifetime' then 0 else 1 end")
             ->orderByDesc('expires_at')
             ->orderByDesc('granted_at')

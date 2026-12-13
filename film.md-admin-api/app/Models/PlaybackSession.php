@@ -12,6 +12,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'content_id',
     'content_format_id',
     'offer_id',
+    'content_entitlement_id',
+    'first_played_at',
+    'last_heartbeat_at',
+    'play_count',
     'account_profile_id',
     'session_token',
     'country_code',
@@ -33,6 +37,13 @@ class PlaybackSession extends Model
     public const STATUS_STOPPED = 'stopped';
 
     public const STATUS_COMPLETED = 'completed';
+
+    public const STATUS_REVOKED = 'revoked';
+
+    public function entitlement(): BelongsTo
+    {
+        return $this->belongsTo(ContentEntitlement::class, 'content_entitlement_id');
+    }
 
     public function user(): BelongsTo
     {
@@ -58,6 +69,9 @@ class PlaybackSession extends Model
     {
         return [
             'started_at' => 'datetime',
+            'first_played_at' => 'datetime',
+            'last_heartbeat_at' => 'datetime',
+            'play_count' => 'integer',
             'ended_at' => 'datetime',
             'watch_time_seconds' => 'integer',
             'max_position_seconds' => 'integer',

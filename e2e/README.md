@@ -174,6 +174,14 @@ Do it with two people if possible: one as admin, one as the test titular. Note t
 
 ## Files
 
+Rental checkout and playback refusal/offline regressions run with `npm run test:commerce`
+using mocked storefront responses.
+
+CMS formatting regressions run separately with `npm run test:cms`. They start
+isolated admin/client servers and mock the API, without touching a database or
+using account credentials. They check CKEditor source editing and saving,
+colors/cards and table scrolling at desktop, 390px and 320px widths.
+
 ```
 e2e/
   playwright.config.ts   targets, projects (setup → titular, flows), local web servers

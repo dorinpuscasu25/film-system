@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -28,8 +29,13 @@ object Bunny {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    fun widevineLicenseUrl(ids: BunnyIds): String =
-        "$STREAM_API/WidevineLicense/${ids.libraryId}/${ids.videoId}"
+    fun widevineLicenseUrl(ids: BunnyIds, token: String? = null, expires: Long? = null): String =
+        authenticatedUrl("$STREAM_API/WidevineLicense/${ids.libraryId}/${ids.videoId}", token, expires)
+
+    private fun authenticatedUrl(url: String, token: String?, expires: Long?): String = url.toHttpUrl().newBuilder().apply {
+        if (!token.isNullOrBlank()) addQueryParameter("token", token)
+        if (expires != null) addQueryParameter("expires", expires.toString())
+    }.build().toString()
 
     /** Parse `.../embed/{lib}/{video}` (or a trailing `{lib}/{video}`) into ids. */
     fun parseIds(rawUrl: String?): BunnyIds? {
@@ -49,10 +55,10 @@ object Bunny {
     }
 
     /** Fetch the HLS playlist URL from Bunny's /play endpoint, with a Referer. */
-    suspend fun playlistUrl(ids: BunnyIds, referer: String): String? = withContext(Dispatchers.IO) {
+    suspend fun playlistUrl(ids: BunnyIds, referer: String, token: String? = null, expires: Long? = null): String? = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
-                .url("$STREAM_API/library/${ids.libraryId}/videos/${ids.videoId}/play")
+                .url(authenticatedUrl("$STREAM_API/library/${ids.libraryId}/videos/${ids.videoId}/play", token, expires))
                 .header("Referer", referer)
                 .header("Accept", "application/json")
                 .build()

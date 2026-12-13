@@ -49,4 +49,24 @@ class BunnyTokenServiceTest extends TestCase
 
         $this->assertNull($result);
     }
+
+    public function test_short_tokens_never_outlive_an_expiring_rental(): void
+    {
+        $resolver = $this->createMock(BunnyLibraryResolver::class);
+        $resolver->method('forFormat')->willReturn(['kind' => 'movies', 'api_key' => 'native-key']);
+        $this->travelTo(now()->startOfSecond());
+        $result = (new BunnyTokenService($resolver))->embedViewToken(new ContentFormat(['bunny_video_id' => 'movie']), ttlSeconds: 5);
+        $this->assertSame(now()->addSeconds(5)->timestamp, $result['expires']);
+    }
+
+    public function test_iframe_tokens_use_the_separate_library_security_key(): void
+    {
+        $resolver = $this->createMock(BunnyLibraryResolver::class);
+        $resolver->method('forFormat')->willReturn(['kind' => 'movies', 'api_key' => 'native-api-key']);
+        config(['services.bunny.libraries.movies.token_key' => 'iframe-security-key']);
+        $format = new ContentFormat(['bunny_video_id' => 'video-123']);
+        $result = (new BunnyTokenService($resolver))->iframeViewToken($format, ttlSeconds: 5);
+        $this->assertSame(hash('sha256', 'iframe-security-key'.'video-123'.$result['expires']), $result['token']);
+        $this->assertStringNotContainsString('iframe-security-key', $result['token']);
+    }
 }

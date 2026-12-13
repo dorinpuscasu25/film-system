@@ -79,9 +79,11 @@ return [
         'libraries' => [
             'movies' => [
                 'api_key' => env('MOVIES_BUNNY_API_KEY'),
+                'token_key' => env('MOVIES_BUNNY_TOKEN_KEY', env('BUNNY_STREAM_TOKEN_KEY')),
             ],
             'trailers' => [
                 'api_key' => env('TRAILERS_BUNNY_API_KEY'),
+                'token_key' => env('TRAILERS_BUNNY_TOKEN_KEY', env('BUNNY_STREAM_TOKEN_KEY')),
             ],
         ],
 

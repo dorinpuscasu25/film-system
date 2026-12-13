@@ -105,10 +105,9 @@ class FilmotecaRepository(
     suspend fun reviews(slug: String): ReviewsResponse? =
         runCatching { api.reviews(slug).body() }.getOrNull()
 
-    /** Best-effort progress ping; failures never interrupt playback. */
-    suspend fun reportProgress(request: WatchProgressRequest) {
-        runCatching { api.watchProgress(request) }
-    }
+    /** Network failures can retry; explicit access refusals must stop playback. */
+    suspend fun reportProgress(request: WatchProgressRequest): Int? =
+        runCatching { api.watchProgress(request).code() }.getOrNull()
 
     /** Returns true if the PIN unlocked the profile. */
     suspend fun unlockParental(profileId: String, pin: String): Boolean =

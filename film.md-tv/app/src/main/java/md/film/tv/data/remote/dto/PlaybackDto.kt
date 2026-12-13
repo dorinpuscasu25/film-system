@@ -29,6 +29,8 @@ data class PlaybackStreamDto(
     @Json(name = "content_format_id") val contentFormatId: Int? = null,
     @Json(name = "drm") val drm: DrmDto? = null,
     @Json(name = "session_token") val sessionToken: String? = null,
+    @Json(name = "bunny_token") val bunnyToken: String? = null,
+    @Json(name = "bunny_expires") val bunnyExpires: Long? = null,
 )
 
 @JsonClass(generateAdapter = true)

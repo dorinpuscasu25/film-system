@@ -9,10 +9,11 @@ use App\Models\WatchProgress;
 use App\Services\IpGeoLocationService;
 use App\Services\ParentalControlService;
 use App\Services\PlaybackAccessService;
+use App\Services\PlaybackLifecycleService;
 use App\Services\RecommendationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 
 class StorefrontTrackingController extends ApiController
@@ -26,96 +27,19 @@ class StorefrontTrackingController extends ApiController
 
     public function startPlaybackSession(Request $request, string $identifier): JsonResponse
     {
-        $content = Content::query()
-            ->where('slug', $identifier)
-            ->orWhere('id', ctype_digit($identifier) ? (int) $identifier : 0)
-            ->firstOrFail();
-
-        $userId = $request->user()?->id;
-        $profileId = $request->integer('account_profile_id') ?: null;
-        $formatId = $request->integer('content_format_id') ?: null;
-
-        if ($request->user() !== null && $profileId !== null) {
-            $profile = $request->user()->profiles()->whereKey($profileId)->first();
-            if ($profile === null) {
-                return response()->json([
-                    'message' => 'The requested profile was not found.',
-                ], Response::HTTP_NOT_FOUND);
-            }
-
-            if (! $this->parentalControls->canAccessContent($profile, $content)) {
-                return $this->parentalRefusal($profile, $content);
-            }
+        // One preparation path: legacy clients get the same ownership, format,
+        // territory and purchase checks as the main playback endpoint.
+        $response = app(StorefrontController::class)->playback($request, $identifier);
+        if ($response->getStatusCode() !== Response::HTTP_OK) {
+            return $response;
         }
+        $body = $response->getData(true);
+        $session = PlaybackSession::query()->where('session_token', $body['playback']['session_token'])->firstOrFail();
 
-        // Geo-restriction: block playback session creation if the user's country
-        // has no rights window for this content.
-        $countryCode = $this->geoLocation->resolveCountryCode($request);
-        $availableFormat = $this->playbackAccess->resolveAvailableFormat($content, $countryCode);
-        if ($availableFormat === null) {
-            return response()->json([
-                'message' => 'Acest conținut nu este disponibil în țara ta.',
-                'country_code' => $countryCode,
-            ], Response::HTTP_FORBIDDEN);
-        }
-
-        // Reuse a recent open session for the same (user/profile + content) so a
-        // page refresh or pause/resume cycle does NOT create a new DRM charge.
-        // Cutoff: 5 minutes — long enough to cover refreshes/network drops.
-        $session = PlaybackSession::query()
-            ->where('content_id', $content->id)
-            ->when($userId, fn ($q) => $q->where('user_id', $userId))
-            ->when($profileId, fn ($q) => $q->where('account_profile_id', $profileId))
-            ->where('status', '!=', PlaybackSession::STATUS_STOPPED)
-            ->where('status', '!=', PlaybackSession::STATUS_COMPLETED)
-            ->where('started_at', '>=', now()->subMinutes(5))
-            ->latest('id')
-            ->first();
-
-        $isNewSession = $session === null;
-
-        if ($isNewSession) {
-            $session = PlaybackSession::query()->create([
-                'user_id' => $userId,
-                'content_id' => $content->id,
-                'content_format_id' => $formatId,
-                'offer_id' => $request->integer('offer_id') ?: null,
-                'account_profile_id' => $profileId,
-                'session_token' => Str::random(40),
-                // The client may not know its country (the iOS app never sends one): keep the
-                // country resolved above for geo-restriction, so every session is reportable.
-                'country_code' => $request->string('country_code')->toString() ?: $countryCode,
-                'device_type' => $request->string('device_type')->toString() ?: null,
-                'status' => PlaybackSession::STATUS_STARTED,
-                'started_at' => now(),
-                'meta' => [
-                    'user_agent' => $request->userAgent(),
-                    'referrer' => $request->headers->get('referer'),
-                ],
-            ]);
-        }
-
-        // Only emit a 'play' event for NEW sessions. Refresh/resume reuses the
-        // existing session and should NOT generate another DRM charge.
-        if ($isNewSession) {
-            ProcessVideoAnalyticsEvent::dispatch([
-                'content_id' => $content->id,
-                'content_format_id' => $session->content_format_id,
-                'playback_session_id' => $session->id,
-                'event_type' => 'play',
-                'country_code' => $session->country_code,
-                'occurred_at' => now()->toIso8601String(),
-            ]);
-        }
-
-        return response()->json([
-            'session' => [
-                'id' => $session->id,
-                'token' => $session->session_token,
-                'status' => $session->status,
-                'started_at' => $session->started_at?->toIso8601String(),
-            ],
-        ], Response::HTTP_CREATED);
+        return response()->json(['session' => [
+            'id' => $session->id, 'token' => $session->session_token,
+            'status' => $session->status, 'started_at' => $session->started_at?->toIso8601String(),
+        ]], Response::HTTP_CREATED);
     }
 
     public function updateWatchProgress(Request $request): JsonResponse
@@ -128,70 +52,37 @@ class StorefrontTrackingController extends ApiController
             'position_seconds' => ['nullable', 'integer', 'min:0'],
             'duration_seconds' => ['nullable', 'integer', 'min:0'],
             'watch_time_seconds' => ['nullable', 'integer', 'min:0'],
-            'event_type' => ['required', 'string', 'max:64'],
+            'watch_time_delta_seconds' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'event_type' => ['required', Rule::in(['play', 'playing', 'progress', 'heartbeat', 'pause', 'stop', 'complete'])],
             'country_code' => ['nullable', 'string', 'max:5'],
         ]);
 
-        $session = PlaybackSession::query()->where('session_token', $payload['session_token'])->firstOrFail();
-        $user = $request->user();
-
-        $session->forceFill([
-            'status' => match ($payload['event_type']) {
-                'pause' => PlaybackSession::STATUS_PAUSED,
-                'stop' => PlaybackSession::STATUS_STOPPED,
-                'complete' => PlaybackSession::STATUS_COMPLETED,
-                default => PlaybackSession::STATUS_STARTED,
-            },
-            'ended_at' => in_array($payload['event_type'], ['stop', 'complete'], true) ? now() : $session->ended_at,
-            'watch_time_seconds' => max((int) $session->watch_time_seconds, (int) ($payload['watch_time_seconds'] ?? 0)),
-            'max_position_seconds' => max((int) $session->max_position_seconds, (int) ($payload['position_seconds'] ?? 0)),
-            'counted_as_view' => $session->counted_as_view || $payload['event_type'] === 'stop' || $payload['event_type'] === 'complete',
-        ])->save();
-
-        WatchProgress::query()->updateOrCreate(
-            [
-                'user_id' => $user?->id,
-                'account_profile_id' => $session->account_profile_id,
-                'content_id' => $payload['content_id'],
-                'episode_id' => $payload['episode_id'] ?? null,
-            ],
-            [
-                'content_format_id' => $payload['content_format_id'] ?? null,
-                'position_seconds' => (int) ($payload['position_seconds'] ?? 0),
-                'duration_seconds' => (int) ($payload['duration_seconds'] ?? 0),
-                'watch_time_seconds' => (int) ($payload['watch_time_seconds'] ?? 0),
-                'last_watched_at' => now(),
-                'is_completed' => $payload['event_type'] === 'complete',
-                'meta' => ['session_token' => $payload['session_token']],
-            ],
+        $result = app(PlaybackLifecycleService::class)->record(
+            $request->user(), $payload['session_token'], $payload, $this->geoLocation->resolveCountryCode($request),
         );
+        $session = $result['session'];
+        if ($session->first_played_at !== null) {
+            ProcessVideoAnalyticsEvent::dispatch([
+                'content_id' => $session->content_id,
+                'content_format_id' => $session->content_format_id,
+                'playback_session_id' => $session->id,
+                'event_type' => $result['new_play'] ? 'play' : $payload['event_type'],
+                'country_code' => $session->country_code,
+                'position_seconds' => $payload['position_seconds'] ?? 0,
+                'watch_time_seconds' => $result['watch_delta'],
+                'occurred_at' => now()->toIso8601String(),
+            ]);
+        }
 
-        ProcessVideoAnalyticsEvent::dispatch([
-            'content_id' => $payload['content_id'],
-            'content_format_id' => $payload['content_format_id'] ?? null,
-            'playback_session_id' => $session->id,
-            'event_type' => $payload['event_type'],
-            'country_code' => $payload['country_code'] ?? $session->country_code,
-            'position_seconds' => $payload['position_seconds'] ?? 0,
-            'watch_time_seconds' => $payload['watch_time_seconds'] ?? 0,
-            'occurred_at' => now()->toIso8601String(),
-        ]);
-
-        return response()->json([
-            'session' => [
-                'id' => $session->id,
-                'status' => $session->status,
-                'watch_time_seconds' => $session->watch_time_seconds,
-                'max_position_seconds' => $session->max_position_seconds,
-            ],
-        ]);
+        return response()->json(['session' => [
+            'id' => $session->id, 'status' => $session->status,
+            'watch_time_seconds' => $session->watch_time_seconds,
+            'max_position_seconds' => $session->max_position_seconds,
+            'expires_at' => $result['entitlement']?->expires_at?->toIso8601String(),
+            'activated_at' => $result['entitlement']?->activated_at?->toIso8601String(),
+        ]]);
     }
 
-    /**
-     * Lightweight ping every ~30s during active playback. Updates
-     * watch_time_seconds + max_position incrementally without spawning a full
-     * analytics event per beat. Used for accurate watch_time + DRM keep-alive.
-     */
     public function heartbeat(Request $request): JsonResponse
     {
         $payload = $request->validate([
@@ -199,21 +90,23 @@ class StorefrontTrackingController extends ApiController
             'position_seconds' => ['required', 'integer', 'min:0'],
             'watch_time_delta_seconds' => ['nullable', 'integer', 'min:0', 'max:120'],
         ]);
-
-        $session = PlaybackSession::query()->where('session_token', $payload['session_token'])->firstOrFail();
-        $delta = (int) ($payload['watch_time_delta_seconds'] ?? 30);
-
-        $session->forceFill([
-            'watch_time_seconds' => (int) $session->watch_time_seconds + $delta,
-            'max_position_seconds' => max((int) $session->max_position_seconds, (int) $payload['position_seconds']),
-            'status' => PlaybackSession::STATUS_STARTED,
-        ])->save();
-
-        return response()->json([
-            'session_id' => $session->id,
-            'watch_time_seconds' => $session->watch_time_seconds,
-            'next_heartbeat_in_seconds' => 30,
+        // A delta is translated to a cumulative value while holding the same
+        // account/session locks as progress updates (no lost concurrent beats).
+        $session = PlaybackSession::query()->where('user_id', $request->user()->id)
+            ->where('session_token', $payload['session_token'])->firstOrFail();
+        $request->merge([
+            'content_id' => $session->content_id, 'event_type' => 'heartbeat',
+            'watch_time_delta_seconds' => (int) ($payload['watch_time_delta_seconds'] ?? 30),
         ]);
+
+        $response = $this->updateWatchProgress($request);
+        $body = $response->getData(true);
+        $response->setData([
+            ...$body, 'session_id' => $body['session']['id'],
+            'watch_time_seconds' => $body['session']['watch_time_seconds'], 'next_heartbeat_in_seconds' => 30,
+        ]);
+
+        return $response;
     }
 
     public function continueWatching(Request $request): JsonResponse

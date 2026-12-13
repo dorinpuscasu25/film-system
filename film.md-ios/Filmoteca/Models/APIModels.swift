@@ -468,9 +468,9 @@ struct BillingAddressResponse: Codable {
 }
 
 struct LibraryItem: Codable, Identifiable {
-    let idValue: StringOrInt; let contentSlug: String; let contentTitle: String; let contentType: String; let posterURL: String?; let backdropURL: String?; let ageRating: String?; let accessType: String; let quality: String?; let isActive: Bool; let currency: String; let priceAmount: Double; let grantedAt: String?; let expiresAt: String?
+    let idValue: StringOrInt; let contentSlug: String; let contentTitle: String; let contentType: String; let posterURL: String?; let backdropURL: String?; let ageRating: String?; let accessType: String; let quality: String?; let isActive: Bool; let currency: String; let priceAmount: Double; let grantedAt: String?; let expiresAt: String?; let activationDeadlineAt: String?; let activatedAt: String?
     var id: String { contentSlug }
-    enum CodingKeys: String, CodingKey { case idValue = "id"; case contentSlug = "content_slug"; case contentTitle = "content_title"; case contentType = "content_type"; case posterURL = "poster_url"; case backdropURL = "backdrop_url"; case ageRating = "age_rating"; case accessType = "access_type"; case quality; case isActive = "is_active"; case currency; case priceAmount = "price_amount"; case grantedAt = "granted_at"; case expiresAt = "expires_at" }
+    enum CodingKeys: String, CodingKey { case idValue = "id"; case contentSlug = "content_slug"; case contentTitle = "content_title"; case contentType = "content_type"; case posterURL = "poster_url"; case backdropURL = "backdrop_url"; case ageRating = "age_rating"; case accessType = "access_type"; case quality; case isActive = "is_active"; case currency; case priceAmount = "price_amount"; case grantedAt = "granted_at"; case expiresAt = "expires_at"; case activationDeadlineAt = "activation_deadline_at"; case activatedAt = "activated_at" }
 }
 
 struct Transaction: Codable, Identifiable {
@@ -576,7 +576,7 @@ struct PlaybackResponse: Codable {
 struct ContentReference: Codable { let idValue: StringOrInt; let slug: String; let title: String; let type: String; let posterURL: String?; let backdropURL: String?; var id: String { idValue.stringValue }; enum CodingKeys: String, CodingKey { case idValue = "id", slug, title, type; case posterURL = "poster_url"; case backdropURL = "backdrop_url" } }
 struct ContinuePosition: Codable { let positionSeconds: Double; let durationSeconds: Double; enum CodingKeys: String, CodingKey { case positionSeconds = "position_seconds"; case durationSeconds = "duration_seconds" } }
 struct PlaybackSessionResponse: Codable { struct Session: Codable { let id: Int; let token: String; let status: String }; let session: Session }
-struct TrackingResponse: Codable { struct Session: Codable { let id: Int; let status: String }; let session: Session }
+struct TrackingResponse: Codable { struct Session: Codable { let id: Int; let status: String; let expiresAt: String?; enum CodingKeys: String, CodingKey { case id, status; case expiresAt = "expires_at" } }; let session: Session }
 
 struct Review: Codable, Identifiable {
     let idValue: StringOrInt

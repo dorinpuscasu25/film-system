@@ -65,6 +65,8 @@ function mapPurchase(item: Awaited<ReturnType<typeof fetchStorefrontAccount>>["l
     movieTitle: item.content_title,
     purchaseDate: item.granted_at ?? new Date().toISOString(),
     expiresAt: item.expires_at ?? null,
+    activationDeadlineAt: item.activation_deadline_at ?? null,
+    activatedAt: item.activated_at ?? null,
     price: Number(item.price_amount ?? 0),
     currency: item.currency,
     quality: item.quality ?? undefined,
@@ -214,6 +216,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       return false;
     }
 
+    if (purchase.isActive === false) return false;
+    if (!purchase.activatedAt && purchase.activationDeadlineAt) return new Date() < new Date(purchase.activationDeadlineAt);
     if (!purchase.expiresAt) {
       return true;
     }
@@ -227,6 +231,10 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       return null;
     }
 
+    if (!purchase.activatedAt && purchase.activationDeadlineAt) {
+      return new Date() < new Date(purchase.activationDeadlineAt)
+        ? t('checkout.start_before', { date: new Date(purchase.activationDeadlineAt).toLocaleDateString() }) : null;
+    }
     if (!purchase.expiresAt) {
       return "Lifetime";
     }

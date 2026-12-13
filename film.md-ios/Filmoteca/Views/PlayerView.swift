@@ -34,6 +34,9 @@ struct PlayerView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+            if let refusal = viewModel.playbackRefusal {
+                Text(refusal).foregroundStyle(.white).multilineTextAlignment(.center).padding(32)
+            } else {
             switch viewModel.request.source {
             case .native:
                 if let player = viewModel.player { SystemVideoPlayer(player: player).ignoresSafeArea() }
@@ -53,6 +56,8 @@ struct PlayerView: View {
                             }
                         }
                 }
+            }
+
             }
 
             VStack {
@@ -128,7 +133,9 @@ struct PlayerView: View {
     @ViewBuilder
     private func embeddedPlayer(url: URL) -> some View {
         if viewModel.contentReleased {
-            EmbeddedVideoPlayer(url: url).ignoresSafeArea()
+            EmbeddedVideoPlayer(url: url, startPosition: viewModel.request.startPosition) { event, position, duration, watched in
+                viewModel.reportEmbedded(event: event, position: position, duration: duration, watched: watched)
+            }.ignoresSafeArea()
         } else if viewModel.activeAdBreak == nil {
             ProgressView().tint(.white)
         }
@@ -266,9 +273,29 @@ private struct PlaybackSettingsSheet: View {
 
 private struct EmbeddedVideoPlayer: UIViewRepresentable {
     let url: URL
+    let startPosition: Double
+    var onProgress: (String, Double, Double, Double) -> Void
+
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        var onProgress: (String, Double, Double, Double) -> Void
+        var position = 0.0
+        var duration = 0.0
+        var watched = 0.0
+        init(_ onProgress: @escaping (String, Double, Double, Double) -> Void) { self.onProgress = onProgress }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let data = message.body as? [String: Any], let event = data["event"] as? String else { return }
+            position = (data["position"] as? Double) ?? 0
+            duration = (data["duration"] as? Double) ?? 0
+            watched = (data["watched"] as? Double) ?? 0
+            onProgress(event, position, duration, watched)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onProgress) }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(context.coordinator, name: "filmotecaPlayback")
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
 
@@ -281,9 +308,11 @@ private struct EmbeddedVideoPlayer: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ webView: WKWebView, context: Context) { context.coordinator.onProgress = onProgress }
 
-    static func dismantleUIView(_ webView: WKWebView, coordinator: Void) {
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.onProgress("stop", coordinator.position, coordinator.duration, coordinator.watched)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "filmotecaPlayback")
         webView.stopLoading()
         webView.loadHTMLString("", baseURL: nil)
     }
@@ -299,6 +328,21 @@ private struct EmbeddedVideoPlayer: UIViewRepresentable {
         <style>html,body,iframe{margin:0;width:100%;height:100%;background:#000;border:0;overflow:hidden}</style>
         </head><body>
         <iframe src="\(escapedURL)" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+        <script src="https://assets.mediadelivery.net/playerjs/playerjs-latest.min.js"></script>
+        <script>
+        let position=0, duration=0, watched=0, playing=false, ready=false;
+        function report(event) { window.webkit.messageHandlers.filmotecaPlayback.postMessage({event, position, duration, watched}); }
+        setTimeout(() => { if (!ready) report('error'); }, 20000);
+        if (window.playerjs) {
+          const player = new playerjs.Player(document.querySelector('iframe'));
+          player.on('ready', () => { ready=true; if (\(max(0, startPosition)) > 2) player.setCurrentTime(\(max(0, startPosition))); });
+          player.on('timeupdate', data => { position=Number(data.seconds)||0; duration=Number(data.duration)||duration; });
+          player.on('play', () => { playing=true; report('play'); });
+          player.on('pause', () => { playing=false; report('pause'); });
+          player.on('ended', () => { playing=false; report('complete'); });
+          setInterval(() => { if (playing) { watched+=5; report('heartbeat'); } }, 5000);
+        } else report('error');
+        </script>
         </body></html>
         """
         webView.loadHTMLString(html, baseURL: FilmotecaTheme.webBaseURL)

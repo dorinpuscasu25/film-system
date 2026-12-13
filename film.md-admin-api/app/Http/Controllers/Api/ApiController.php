@@ -146,6 +146,10 @@ class ApiController extends Controller
             'currency' => $entitlement->currency,
             'price_amount' => round((float) $entitlement->price_amount, 2),
             'granted_at' => $entitlement->granted_at?->toIso8601String(),
+            'activation_deadline_at' => $entitlement->activation_deadline_at?->toIso8601String(),
+            'activated_at' => $entitlement->activated_at?->toIso8601String(),
+            'rental_duration_seconds' => $entitlement->rental_duration_seconds,
+            'awaiting_activation' => $entitlement->isActive() && $entitlement->activation_deadline_at !== null && $entitlement->activated_at === null,
             'expires_at' => $entitlement->expires_at?->toIso8601String(),
             'created_at' => $entitlement->created_at?->toIso8601String(),
             'updated_at' => $entitlement->updated_at?->toIso8601String(),
@@ -822,7 +826,6 @@ class ApiController extends Controller
                         'runtime_minutes' => data_get($episode, 'runtime_minutes'),
                         'thumbnail_url' => data_get($episode, 'thumbnail_url'),
                         'backdrop_url' => data_get($episode, 'backdrop_url'),
-                        'video_url' => data_get($episode, 'video_url'),
                         'trailer_url' => data_get($episode, 'trailer_url'),
                         'sort_order' => (int) data_get($episode, 'sort_order', 0),
                     ])

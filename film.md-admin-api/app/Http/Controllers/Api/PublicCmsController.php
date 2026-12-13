@@ -7,6 +7,7 @@ use App\Models\CmsPage;
 use App\Models\Menu;
 use App\Models\MenuItem;
 use App\Models\Taxonomy;
+use App\Services\CmsPricePlans;
 use App\Services\RichTextSanitizer;
 use App\Services\StorefrontCacheService;
 use Illuminate\Http\JsonResponse;
@@ -49,6 +50,15 @@ class PublicCmsController extends ApiController
             'canonical_url' => $page->canonical_url,
             'updated_at' => $page->updated_at?->toIso8601String(),
         ]);
+
+        // Resolve after the page cache so plan creation, edits and deletion are
+        // reflected without resaving the CMS page or waiting for its cache TTL.
+        $pricing = app(CmsPricePlans::class);
+        if ($pricing->contains($payload['content'])) {
+            $payload['content'] = $pricing->render($payload['content'], $locale);
+
+            return $this->storefrontJson($payload)->header('Cache-Control', 'private, no-store');
+        }
 
         return $this->storefrontJson($payload);
     }

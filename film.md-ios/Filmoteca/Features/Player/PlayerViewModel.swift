@@ -80,6 +80,13 @@ final class PlayerViewModel {
     private(set) var player: AVPlayer?
     private(set) var loadingState: LoadingState
     let request: PlayerRequest
+    private(set) var playbackRefusal: String?
+    private var playbackDisposed = false
+    private var playbackVerificationAt = Date()
+    private var playbackRunning = false
+    private var accessWatchdogTask: Task<Void, Never>?
+    private var accessExpiryTask: Task<Void, Never>?
+    private var timeControlObserver: NSKeyValueObservation?
     private var observer: Any?
     private var itemStatusObserver: NSKeyValueObservation?
     private var playbackFailureObserver: NSObjectProtocol?
@@ -254,7 +261,14 @@ final class PlayerViewModel {
         contentWaitingForAds = true
         releaseContentIfPossible()
         guard observer == nil else { return }
-        report(event: "play")
+        timeControlObserver = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
+            let playing = player.timeControlStatus == .playing
+            let paused = player.timeControlStatus == .paused
+            Task { @MainActor in
+                if playing { self?.report(event: "play") }
+                else if paused { self?.report(event: "pause") }
+            }
+        }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: Self.progressTickSeconds, preferredTimescale: 1), queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -262,8 +276,8 @@ final class PlayerViewModel {
                 // player still fires the periodic observer.
                 if self.player?.timeControlStatus == .playing {
                     self.watchedSeconds += Self.progressTickSeconds
+                    self.report(event: "progress")
                 }
-                self.report(event: "progress")
                 self.checkMidRollBreak()
             }
         }
@@ -476,6 +490,11 @@ final class PlayerViewModel {
         // marks the session as counted_as_view server-side — a plain pause-in-place never
         // calls this method.
         if player != nil { report(event: "stop") }
+        timeControlObserver = nil
+        accessExpiryTask?.cancel()
+        accessWatchdogTask?.cancel()
+        accessWatchdogTask = nil
+        playbackDisposed = true
         cleanupPlayer()
         adsTask?.cancel()
         adsTask = nil
@@ -529,19 +548,65 @@ final class PlayerViewModel {
     }
 
     private func report(event: String) {
-        guard let player, let tracking = request.tracking else { return }
+        guard let player, request.tracking != nil else { return }
         let position = player.currentTime().seconds
         let duration = player.currentItem?.duration.seconds ?? 0
         let watched = watchedSeconds
-        Task {
-            await playback.track(
-                tracking,
-                position: position.isFinite ? max(position, 0) : 0,
-                duration: duration.isFinite ? duration : 0,
-                watchTimeSeconds: watched,
-                event: event
-            )
+        recordProgress(position: position.isFinite ? max(position, 0) : 0, duration: duration.isFinite ? duration : 0, watched: watched, event: event)
+    }
+
+    func reportEmbedded(event: String, position: Double, duration: Double, watched: Double) {
+        if event == "error" && request.tracking != nil {
+            refusePlayback("Nu putem verifica accesul la redare. Încearcă din nou.")
+            return
         }
+        recordProgress(position: position, duration: duration, watched: watched, event: event)
+    }
+
+    private func recordProgress(position: Double, duration: Double, watched: Double, event: String) {
+        guard let tracking = request.tracking, playbackRefusal == nil else { return }
+        let playing = ["play", "playing", "heartbeat", "progress"].contains(event)
+        if playing && !playbackRunning { playbackVerificationAt = Date() }
+        playbackRunning = playing
+        if accessWatchdogTask == nil {
+            accessWatchdogTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled, let self else { return }
+                    if self.playbackRunning && Date().timeIntervalSince(self.playbackVerificationAt) >= 85 {
+                        self.refusePlayback("Conexiunea pentru verificarea accesului s-a întrerupt. Încearcă din nou.")
+                        return
+                    }
+                }
+            }
+        }
+        Task {
+            do {
+                let response = try await playback.track(tracking, position: max(0, position.rounded()), duration: max(0, duration.rounded()), watchTimeSeconds: watched, event: event)
+                guard !playbackDisposed else { return }
+                playbackVerificationAt = Date()
+                if let expiry = response.session.expiresAt,
+                   let date = ISO8601DateFormatter().date(from: expiry) {
+                    accessExpiryTask?.cancel()
+                    accessExpiryTask = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow)))
+                        guard !Task.isCancelled else { return }
+                        self?.refusePlayback("Perioada de vizionare a expirat.")
+                    }
+                }
+            } catch let error as APIError where [401, 403, 404, 409].contains(error.status) {
+                refusePlayback(error.localizedDescription)
+            } catch {
+                logger.warning("Playback check unavailable: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    private func refusePlayback(_ message: String) {
+        playbackRefusal = message
+        playbackRunning = false
+        player?.pause()
+
     }
 }
 

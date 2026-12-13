@@ -617,6 +617,10 @@ class RightsReportingService
         if ($entitlement->offer?->rental_days) {
             return (int) $entitlement->offer->rental_days;
         }
+        if ($entitlement->access_type === 'rental' && $entitlement->rental_duration_seconds !== null) {
+            return max(1, (int) round($entitlement->rental_duration_seconds / 86400));
+        }
+
         if ($entitlement->access_type === 'rental' && $entitlement->expires_at !== null) {
             $start = Carbon::parse($entitlement->starts_at ?? $entitlement->granted_at ?? $entitlement->created_at ?? now());
 

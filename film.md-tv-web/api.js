@@ -62,6 +62,10 @@ var Api = (function () {
       return request('/public/content/' + encodeURIComponent(slug));
     },
 
+    watchProgress: function (body) {
+      return request('/storefront/tracking/watch-progress', { auth: true, method: 'POST', body: body });
+    },
+
     // --- Playback (auth) ---
     playback: function (slug, episodeId) {
       var qs = episodeId ? '?episode_id=' + encodeURIComponent(episodeId) : '';

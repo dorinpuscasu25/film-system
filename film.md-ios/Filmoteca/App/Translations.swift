@@ -6,6 +6,9 @@ import Foundation
 /// Short, reusable UI labels with a stable identifier still go through `FilmotecaModel.t(_:)`.
 enum Translations {
     static let table: [String: (ru: String, en: String)] = [
+        "Cumpără acum. Privește când vrei.": ("Покупайте сейчас. Смотрите, когда удобно.", "Buy now. Watch when you want."),
+        "Ai 30 de zile de la cumpărare să începi filmul. Perioada aleasă începe la prima redare efectivă, nu la cumpărare sau la vizionarea trailerului.": ("У вас есть 30 дней после покупки, чтобы начать фильм. Выбранный период начинается с первого воспроизведения фильма, а не с покупки или просмотра трейлера.", "You have 30 days after purchase to start the film. Your chosen viewing period begins with actual playback, not purchase or watching the trailer."),
+        "Începe până la {0}": ("Начните до {0}", "Start before {0}"),
         // Account
         "Filmele mele": ("Мои фильмы", "My films"),
         "Favorite": ("Избранное", "Favorites"),

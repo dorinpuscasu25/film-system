@@ -122,8 +122,8 @@ final class LivePlaybackRepository: PlaybackRepositoryProtocol {
         )
     }
 
-    func track(_ context: PlayerTrackingContext, position: Double, duration: Double, watchTimeSeconds: Double, event: String) async {
-        _ = try? await api.track(sessionToken: context.sessionToken, contentID: context.contentID, contentFormatID: context.contentFormatID, episodeID: context.episodeID, position: position, duration: duration, watchTimeSeconds: watchTimeSeconds, event: event)
+    func track(_ context: PlayerTrackingContext, position: Double, duration: Double, watchTimeSeconds: Double, event: String) async throws -> TrackingResponse {
+        try await api.track(sessionToken: context.sessionToken, contentID: context.contentID, contentFormatID: context.contentFormatID, episodeID: context.episodeID, position: position, duration: duration, watchTimeSeconds: watchTimeSeconds, event: event)
     }
 }
 

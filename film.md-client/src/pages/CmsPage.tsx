@@ -44,10 +44,29 @@ export function CmsPage() {
   }, [currentLanguage.code, slug]);
 
   // The API already sanitizes CMS HTML; this is a second, client-side barrier.
-  const safeContent = useMemo(
-    () => DOMPurify.sanitize(page?.content || "", { FORBID_TAGS: ["style", "form", "iframe"], ADD_TAGS: ["oembed"], ADD_ATTR: ["url", "target"] }),
-    [page?.content],
-  );
+  const safeContent = useMemo(() => {
+    const fragment = DOMPurify.sanitize(page?.content || "", {
+      USE_PROFILES: { html: true },
+      FORBID_TAGS: ["style", "form", "iframe", "input", "button", "textarea", "select"],
+      ADD_TAGS: ["oembed"],
+      ADD_ATTR: ["url", "target"],
+      RETURN_DOM_FRAGMENT: true,
+    });
+    // Imported tables also scroll within the article on small screens.
+    fragment.querySelectorAll("table").forEach((table) => {
+      if (table.parentElement?.classList.contains("cms-table-scroll")) return;
+      const wrapper = document.createElement("div");
+      wrapper.className = "cms-table-scroll";
+      wrapper.tabIndex = 0;
+      wrapper.setAttribute("role", "region");
+      wrapper.setAttribute("aria-label", table.caption?.textContent || page?.title || "Tabel");
+      table.replaceWith(wrapper);
+      wrapper.appendChild(table);
+    });
+    const container = document.createElement("div");
+    container.appendChild(fragment);
+    return container.innerHTML;
+  }, [page?.content, page?.title]);
 
   if (isLoading) {
     return <div className="container mx-auto px-4 pb-20 pt-32 text-gray-400 md:px-8">Se încarcă pagina...</div>;
@@ -66,7 +85,7 @@ export function CmsPage() {
       <article className="cms-content text-gray-200">
         <h1 className="mb-6 text-4xl font-bold text-white md:text-5xl">{page.title}</h1>
         {page.excerpt ? <p className="mb-8 text-lg leading-8 text-gray-400">{page.excerpt}</p> : null}
-        <div dangerouslySetInnerHTML={{ __html: safeContent }} />
+        <div className="cms-body" dangerouslySetInnerHTML={{ __html: safeContent }} />
       </article>
     </div>
   );

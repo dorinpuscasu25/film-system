@@ -187,6 +187,8 @@ export interface Purchase {
   movieTitle: string;
   purchaseDate: string;
   expiresAt: string | null;
+  activationDeadlineAt?: string | null;
+  activatedAt?: string | null;
   price: number;
   currency?: string;
   quality?: string;

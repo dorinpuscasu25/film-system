@@ -240,7 +240,7 @@ async function copyText(value: string) {
 export function MovieDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { hasAccess, getTimeRemaining, toggleFavorite, isFavorite } = useWallet();
+  const { hasAccess, getTimeRemaining, toggleFavorite, isFavorite, purchases } = useWallet();
   const { isAuthenticated, openAuthModal, isLoading: isAuthLoading, user, activeProfile } = useAuth();
   const userId = user?.id;
   const { currentLanguage, t } = useLanguage();
@@ -547,6 +547,7 @@ export function MovieDetailPage() {
 
   const access = isAuthenticated && hasAccess(movie.id);
   const timeRemaining = access ? getTimeRemaining(movie.id) : null;
+  const awaitingActivation = purchases.some((purchase) => purchase.movieId === movie.id && purchase.activationDeadlineAt && !purchase.activatedAt);
   const isFav = isFavorite(movie.id);
   const priceFrom = movie.offers && movie.offers.length > 0
     ? Math.min(...movie.offers.map((offer) => offer.price))
@@ -926,7 +927,7 @@ export function MovieDetailPage() {
                     <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-surface px-4 py-2 text-sm text-gray-400">
                       <ClockIcon className="h-4 w-4" />
                       <span>
-                        {timeRemaining === "Lifetime" ? t("movie.access") : t("movie.access_ends_in")}{" "}
+                        {awaitingActivation ? "" : timeRemaining === "Lifetime" ? t("movie.access") : t("movie.access_ends_in")}{" "}
                         <strong className="text-white">{timeRemaining}</strong>
                       </span>
                     </div>
@@ -1279,7 +1280,7 @@ export function MovieDetailPage() {
         isOpen={isPurchaseModalOpen}
         onClose={() => setIsPurchaseModalOpen(false)}
         movie={movie}
-        onSuccess={() => navigate(`/watch/${movie.id}`)}
+
       />
 
       <AnimatePresence>

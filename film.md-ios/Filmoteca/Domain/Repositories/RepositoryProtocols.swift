@@ -70,7 +70,7 @@ protocol PlaybackRepositoryProtocol {
     func continueWatching(locale: LocaleCode, profileID: String?) async throws -> [ContinueItem]
     func purchase(offerID: String, profileID: String?) async throws
     func playback(slug: String, episodeID: String?, profileID: String?, locale: LocaleCode) async throws -> PlaybackContext
-    func track(_ context: PlayerTrackingContext, position: Double, duration: Double, watchTimeSeconds: Double, event: String) async
+    func track(_ context: PlayerTrackingContext, position: Double, duration: Double, watchTimeSeconds: Double, event: String) async throws -> TrackingResponse
 }
 
 @MainActor

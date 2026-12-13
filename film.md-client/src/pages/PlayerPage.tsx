@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
@@ -45,6 +45,8 @@ export function PlayerPage() {
     endsAt?: string | null;
     message?: string;
   } | null>(null);
+  const playbackLease = useRef({ playing: false, verifiedAt: Date.now() });
+  const [accessExpiresAt, setAccessExpiresAt] = useState<string | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [subtitles, setSubtitles] = useState<Array<{
     id: number;
@@ -70,14 +72,15 @@ export function PlayerPage() {
       return;
     }
 
+    const contentIdentifier = id;
     let active = true;
     async function loadMovie() {
       setIsLoading(true);
 
       try {
         const [detail, playback] = await Promise.all([
-          getContentDetail(currentLanguage.code, id),
-          fetchStorefrontPlayback(id, {
+          getContentDetail(currentLanguage.code, contentIdentifier).then((detail) => { if (active) setMovie(detail); return detail; }),
+          fetchStorefrontPlayback(contentIdentifier, {
             locale: currentLanguage.code,
             episodeId,
             accountProfileId: activeProfile?.id ?? null,
@@ -101,13 +104,14 @@ export function PlayerPage() {
         setPlaybackDrm(playback.playback.drm ?? null);
         setEpisodeTitle(playback.episode?.title ?? null);
         setSessionToken(playback.playback.session_token ?? null);
+        setAccessExpiresAt(playback.playback.expires_at ?? null);
         setContentFormatId(playback.playback.content_format_id ?? null);
         setCurrentEpisodeId(playback.episode?.id ?? episodeId ?? null);
         setInitialPositionSeconds(playback.continue_watching?.position_seconds ?? 0);
         setSubtitles(playback.subtitles ?? []);
 
         if (!playback.playback.session_token) {
-          const session = await startStorefrontPlaybackSession(id, {
+          const session = await startStorefrontPlaybackSession(contentIdentifier, {
             content_format_id: playback.playback.content_format_id ?? null,
             account_profile_id: activeProfile?.id ?? null,
             device_type: "web",
@@ -161,6 +165,24 @@ export function PlayerPage() {
       active = false;
     };
   }, [activeProfile?.id, currentLanguage.code, episodeId, id, isAuthenticated, isAuthLoading, navigate, openAuthModal, t, reloadKey]);
+
+  useEffect(() => {
+    playbackLease.current = { playing: false, verifiedAt: Date.now() };
+    const timer = window.setInterval(() => {
+      if (playbackLease.current.playing && Date.now() - playbackLease.current.verifiedAt >= 85_000) {
+        playbackLease.current.playing = false;
+        setPlaybackError(t('player.verification_lost'));
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [sessionToken, t]);
+
+  useEffect(() => {
+    if (!accessExpiresAt) return;
+    const remaining = new Date(accessExpiresAt).getTime() - Date.now();
+    const timer = window.setTimeout(() => setPlaybackError(t('player.access_expired')), Math.max(0, Math.min(remaining, 2147483647)));
+    return () => window.clearTimeout(timer);
+  }, [accessExpiresAt, t]);
 
   if (pinProfileId) {
     return (
@@ -292,6 +314,9 @@ export function PlayerPage() {
             return;
           }
 
+          const playing = ['play', 'playing', 'heartbeat', 'progress'].includes(payload.event_type);
+          if (playing && !playbackLease.current.playing) playbackLease.current.verifiedAt = Date.now();
+          playbackLease.current.playing = playing;
           void updateStorefrontWatchProgress({
             session_token: sessionToken,
             content_id: playbackContentId,
@@ -301,6 +326,11 @@ export function PlayerPage() {
             duration_seconds: payload.duration_seconds,
             watch_time_seconds: payload.watch_time_seconds,
             event_type: payload.event_type,
+          }).then((response) => {
+            playbackLease.current.verifiedAt = Date.now();
+            if (response.session.expires_at) setAccessExpiresAt(response.session.expires_at);
+          }).catch((error: RequestErrorWithPayload) => {
+            if ([401, 403, 404, 409].includes(error.status ?? 0)) setPlaybackError(error.message || t('player.playback_start_failed'));
           });
         }}
         onBack={() => navigate(`/movie/${movie.id}`)}

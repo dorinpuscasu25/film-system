@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -67,7 +69,7 @@ fun BunnyPlayerView(
         value = if (ids == null) {
             PlaylistState.Error
         } else {
-            Bunny.playlistUrl(ids, referer)?.let { PlaylistState.Ready(it) } ?: PlaylistState.Error
+            Bunny.playlistUrl(ids, referer, data.playback.bunnyToken, data.playback.bunnyExpires)?.let { PlaylistState.Ready(it) } ?: PlaylistState.Error
         }
     }
 
@@ -77,9 +79,10 @@ fun BunnyPlayerView(
             PlaylistState.Error -> Text("Nu am putut porni redarea.", color = TextPrimary, fontSize = 18.sp)
             is PlaylistState.Ready -> ExoSurface(
                 playlistUrl = s.url,
-                licenseUrl = Bunny.widevineLicenseUrl(ids!!),
+                licenseUrl = Bunny.widevineLicenseUrl(ids!!, data.playback.bunnyToken, data.playback.bunnyExpires),
                 referer = referer,
                 onEvent = onEvent,
+                startPosition = data.continueWatching?.positionSeconds ?: 0.0,
             )
         }
     }
@@ -92,6 +95,7 @@ private fun ExoSurface(
     licenseUrl: String,
     referer: String,
     onEvent: (Int, Int, String) -> Unit,
+    startPosition: Double,
 ) {
     val context = LocalContext.current
     var secLevel by remember { mutableStateOf("?") }
@@ -137,6 +141,7 @@ private fun ExoSurface(
                         .setMimeType(MimeTypes.APPLICATION_M3U8)
                         .build(),
                 )
+                if (startPosition > 2) seekTo((startPosition * 1000).toLong())
                 prepare()
                 playWhenReady = true
             }
@@ -150,8 +155,10 @@ private fun ExoSurface(
     var renderedFirstFrame by remember { mutableStateOf(false) }
 
     DisposableEffect(player) {
-        onEvent(0, 0, "play")
         val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                onEvent((player.currentPosition / 1000).toInt().coerceAtLeast(0), (player.duration / 1000).toInt().coerceAtLeast(0), if (isPlaying) "play" else "pause")
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 stateName = when (state) {
                     Player.STATE_IDLE -> "IDLE"
@@ -160,7 +167,7 @@ private fun ExoSurface(
                     Player.STATE_ENDED -> "ENDED"
                     else -> "?"
                 }
-                if (state == Player.STATE_ENDED) onEvent(0, 0, "complete")
+                if (state == Player.STATE_ENDED) onEvent((player.currentPosition / 1000).toInt().coerceAtLeast(0), (player.duration / 1000).toInt().coerceAtLeast(0), "complete")
             }
 
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -187,6 +194,13 @@ private fun ExoSurface(
             onEvent(pos, 0, "stop")
             player.removeListener(listener)
             player.release()
+        }
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            delay(5000)
+            if (player.isPlaying) onEvent((player.currentPosition / 1000).toInt().coerceAtLeast(0), (player.duration / 1000).toInt().coerceAtLeast(0), "heartbeat")
         }
     }
 

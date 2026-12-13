@@ -7,6 +7,7 @@ use App\Models\ContentFormat;
 use App\Models\ContentRightsWindow;
 use App\Models\Offer;
 use App\Models\PremiereEvent;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -30,6 +31,17 @@ class PlaybackAccessService
 
         foreach ($candidateFormats as $format) {
             if ($this->isAllowedForCountry($content, $format, $countryCode)) {
+                // A label on the player cannot constrain a multi-resolution
+                // Bunny asset. Refuse known reuse of a higher-tier asset.
+                $rank = fn (?string $value): int => (int) array_search($value, ['SD', 'HD', 'Full HD', '4K'], true);
+                $sharedHigherSource = $quality !== null && $formats->contains(fn (ContentFormat $other): bool => $other->is_active
+                    && $other->format_type === ContentFormat::TYPE_MAIN && $rank($other->quality) > $rank($quality)
+                    && (($format->bunny_video_id && $other->bunny_video_id === $format->bunny_video_id && $other->bunny_library_id === $format->bunny_library_id)
+                        || ($format->stream_url && $other->stream_url === $format->stream_url)));
+                if ($sharedHigherSource) {
+                    throw new HttpResponseException(response()->json(['code' => 'quality_source_misconfigured', 'message' => 'Sursa video trebuie configurată separat pentru calitatea procurată.'], 403));
+                }
+
                 return $format;
             }
         }

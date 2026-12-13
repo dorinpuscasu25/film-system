@@ -23,7 +23,9 @@ use App\Services\FundingLedgerBackfill;
 use App\Services\ImdbRatingService;
 use App\Services\MediaUploadService;
 use App\Services\MediaUrlMigrationService;
+use App\Services\Payments\CyberSource\CaptureTrackingService;
 use App\Services\Payments\CyberSource\CyberSourceSdkFactory;
+use App\Services\Payments\CyberSource\EvidenceExporter;
 use App\Services\Payments\PaymentHealthService;
 use App\Services\Payments\TopUpPaymentGateway;
 use App\Services\Reporting\HolderSettlementService;
@@ -361,7 +363,7 @@ Artisan::command('payments:cybersource-check {--transport= : official or builtin
 
 Artisan::command(
     'payments:evidence {top-up : UUID, referință FLM…, ID CyberSource sau ID-ul plății} {--case= : Codul cazului din lista băncii, ex. T-UC-03} {--notes= : Note pentru bancă} {--number= : Numărul fișierului (scenario-NN)} {--out= : Dosarul de ieșire (implicit storage/app/bank-evidence)} {--refresh : Citește întâi starea capture-ului de la CyberSource}',
-    function (\App\Services\Payments\CyberSource\EvidenceExporter $exporter, \App\Services\Payments\CyberSource\CaptureTrackingService $captures) {
+    function (EvidenceExporter $exporter, CaptureTrackingService $captures) {
         $topUp = $exporter->find((string) $this->argument('top-up'));
         if ($topUp === null) {
             $this->error('Nu am găsit plata cu cardul: '.$this->argument('top-up'));
@@ -406,7 +408,7 @@ Artisan::command(
     },
 )->purpose('Export one card payment as a Victoriabank test-case evidence file (JSON)');
 
-Artisan::command('payments:track-captures {--limit=100}', function (\App\Services\Payments\CyberSource\CaptureTrackingService $captures) {
+Artisan::command('payments:track-captures {--limit=100}', function (CaptureTrackingService $captures) {
     $stats = $captures->track((int) $this->option('limit'));
     $this->info(sprintf('Capture-uri verificate: %d · transmise în clearing: %d · încă în așteptare: %d · fără răspuns: %d.', $stats['checked'], $stats['transmitted'], $stats['pending'], $stats['errors']));
 
@@ -515,6 +517,7 @@ Schedule::command('ad-events:prune --days=7')->dailyAt('03:00');
 Schedule::command('payments:poll-topups --limit=50')->everyMinute()->withoutOverlapping();
 Schedule::command('payments:track-captures')->hourlyAt(17)->withoutOverlapping();
 Schedule::command('payments:health')->everyTenMinutes()->withoutOverlapping();
+Schedule::command('rentals:remind-unstarted')->hourly()->withoutOverlapping();
 Schedule::command('analytics:recalculate-costs')->hourly();
 Schedule::command('bunny:pull-stats')->dailyAt('01:30');
 Schedule::command('imdb:sync-ratings')->dailyAt('05:15')->withoutOverlapping();

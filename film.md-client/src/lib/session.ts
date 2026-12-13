@@ -91,6 +91,10 @@ export interface StorefrontLibraryItemPayload {
   price_amount: number;
   granted_at?: string | null;
   expires_at?: string | null;
+  activation_deadline_at?: string | null;
+  activated_at?: string | null;
+  awaiting_activation?: boolean;
+  rental_duration_seconds?: number | null;
 }
 
 export interface StorefrontAccountPayload {
@@ -840,7 +844,7 @@ export async function updateStorefrontWatchProgress(payload: {
   event_type: string;
   country_code?: string | null;
 }) {
-  return requestJson<{ session: { id: number; status: string; watch_time_seconds: number; max_position_seconds: number } }>(
+  return requestJson<{ session: { id: number; status: string; watch_time_seconds: number; max_position_seconds: number; expires_at?: string | null } }>(
     "/storefront/tracking/watch-progress",
     {
       method: "POST",

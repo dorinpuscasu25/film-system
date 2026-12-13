@@ -17,6 +17,7 @@
 
   var stack = [];        // navigation stack: [{name, params}]
   var pollTimer = null;
+  var playbackState = null;
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -210,16 +211,66 @@
       var pb = res.data.playback;
       var src = pb.embed_url || pb.url;
       if (!src) { showBuyOnPhone(slug); return; }
-      openPlayer(src);
+      openPlayer(src, res.data);
     });
   }
 
-  function openPlayer(src) {
+  function playbackFailure(message) {
+    closePlayer();
+    setScreen('<div class="screen center"><div class="error">' + esc(message) + '</div><div id="d-back" class="focusable btn">Înapoi</div></div>');
+  }
+
+  function sendPlaybackProgress(state, event) {
+    if (!state || !state.data.playback.session_token) return;
+    Api.watchProgress({
+      session_token: state.data.playback.session_token, content_id: state.data.content.id,
+      content_format_id: state.data.playback.content_format_id, episode_id: state.data.episode ? state.data.episode.id : null,
+      position_seconds: Math.max(0, Math.floor(state.position)), duration_seconds: Math.max(0, Math.floor(state.duration)),
+      watch_time_seconds: Math.floor(state.watched), event_type: event
+    }).then(function (res) {
+      if (playbackState !== state) return;
+      if ([401, 403, 404, 409].indexOf(res.status) >= 0) {
+        playbackFailure(res.data && res.data.message || 'Accesul la redare a expirat.'); return;
+      }
+      if (res.ok) state.verifiedAt = Date.now();
+      if (res.ok && res.data.session && res.data.session.expires_at) {
+        state.expires = Date.parse(res.data.session.expires_at);
+      }
+    });
+  }
+
+  function openPlayer(src, data) {
+    if (!window.playerjs || !data.playback.session_token) { playbackFailure('Nu putem verifica accesul la redare. Încearcă din nou.'); return; }
+    closePlayer();
+    var state = { data: data, position: 0, duration: 0, watched: 0, playing: false, ready: false, verifiedAt: Date.now(), expires: data.playback.expires_at ? Date.parse(data.playback.expires_at) : null };
+    playbackState = state;
     frame.setAttribute('src', src);
     overlay.classList.remove('hidden');
+    state.player = new window.playerjs.Player(frame);
+    state.player.on('ready', function () {
+      state.ready = true;
+      var start = data.continue_watching && data.continue_watching.position_seconds;
+      if (start > 2) state.player.setCurrentTime(start);
+    });
+    state.player.on('timeupdate', function (event) { state.position = Number(event.seconds) || 0; state.duration = Number(event.duration) || state.duration; });
+    state.player.on('play', function () { if (!state.playing) state.verifiedAt = Date.now(); state.playing = true; sendPlaybackProgress(state, 'play'); });
+    state.player.on('pause', function () { state.playing = false; sendPlaybackProgress(state, 'pause'); });
+    state.player.on('ended', function () { state.playing = false; sendPlaybackProgress(state, 'complete'); });
+    state.timer = setInterval(function () {
+      if (state.expires && Date.now() >= state.expires) { playbackFailure('Perioada de vizionare a expirat.'); return; }
+      if (state.playing && Date.now() - state.verifiedAt >= 85000) { playbackFailure('Conexiunea pentru verificarea accesului s-a întrerupt. Încearcă din nou.'); return; }
+      if (state.playing) { state.watched += 5; sendPlaybackProgress(state, 'heartbeat'); }
+    }, 5000);
+    state.readyTimer = setTimeout(function () { if (!state.ready && playbackState === state) playbackFailure('Playerul nu răspunde. Încearcă din nou.'); }, 20000);
   }
 
   function closePlayer() {
+    var state = playbackState;
+    playbackState = null;
+    if (state) {
+      clearInterval(state.timer); clearTimeout(state.readyTimer);
+      sendPlaybackProgress(state, 'stop');
+    }
     overlay.classList.add('hidden');
     frame.setAttribute('src', 'about:blank');
   }

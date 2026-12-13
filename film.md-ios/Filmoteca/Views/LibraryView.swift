@@ -62,6 +62,9 @@ private struct LibraryItemRow: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text(item.contentTitle).font(.headline)
                 Text([item.quality, item.accessType == "lifetime" ? app.tr("Acces permanent") : app.tr("Închiriat")].compactMap { $0 }.joined(separator: " • ")).font(.caption).foregroundStyle(FilmotecaTheme.muted)
+                if item.activatedAt == nil, let deadline = item.activationDeadlineAt, let date = ISO8601DateFormatter().date(from: deadline) {
+                    Text(app.tr("Începe până la {0}", date.formatted(date: .abbreviated, time: .omitted))).font(.caption).foregroundStyle(FilmotecaTheme.muted)
+                }
                 Label(app.tr("Disponibil"), systemImage: "checkmark.circle.fill").font(.caption.weight(.semibold)).foregroundStyle(.green)
             }
             Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary)

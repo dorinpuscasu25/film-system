@@ -247,7 +247,11 @@
     "discount": "Discount",
     "total": "Total",
     "pay": "Pay",
-    "coupon_invalid": "Coupon is not valid"
+    "coupon_invalid": "Coupon is not valid",
+    "watch_later_title": "Buy now. Watch when you want.",
+    "watch_later_description": "You have 30 days after purchase to start the film. Your chosen viewing period ({{duration}}) begins with actual playback, not purchase or watching the trailer. You can rewatch during this period.",
+    "start_before": "Start before {{date}}",
+    "purchased_later": "Your film is in your library. You can start it any time within the next 30 days."
   },
   "wallet": {
     "channel_card": "Card",
@@ -350,7 +354,9 @@
     "quality": "Quality",
     "speed": "Speed",
     "picture_in_picture": "Picture in picture",
-    "fullscreen": "Fullscreen"
+    "fullscreen": "Fullscreen",
+    "access_expired": "Your viewing period has expired.",
+    "verification_lost": "The connection used to verify playback was lost. Please try again."
   },
   "footer": {
     "tagline": "Premium pay-per-content streaming. No subscriptions, just great movies.",

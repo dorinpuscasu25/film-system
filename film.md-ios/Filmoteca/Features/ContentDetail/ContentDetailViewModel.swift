@@ -103,7 +103,6 @@ final class ContentDetailViewModel {
         try await playback.purchase(offerID: offer.id, profileID: app.activeProfile?.id)
         await app.refreshAccount()
         isPurchasePresented = false
-        await startPlayback(app: app)
     }
 
     func submitReview(rating: Int, comment: String, app: FilmotecaModel) async throws {

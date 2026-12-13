@@ -202,9 +202,10 @@ class StorefrontController extends ApiController
             }
         }
 
-        $entitlement = $this->purchases->resolveActiveEntitlement($user, $content);
+        $requestedQuality = $request->validate(['quality' => ['nullable', Rule::in(Content::availableQualities())]])['quality'] ?? null;
+        $entitlement = $this->purchases->resolveActiveEntitlement($user, $content, $requestedQuality);
         $hasFreeAccess = (bool) $content->is_free
-            || $content->offers->contains(fn (Offer $offer): bool => $offer->offer_type === Offer::TYPE_FREE && $offer->isCurrentlyAvailable());
+            || $content->offers->contains(fn (Offer $offer): bool => $offer->offer_type === Offer::TYPE_FREE && $offer->isCurrentlyAvailable() && ($requestedQuality === null || $offer->quality === $requestedQuality));
 
         if ($entitlement === null && ! $hasFreeAccess) {
             return response()->json([
@@ -212,6 +213,12 @@ class StorefrontController extends ApiController
             ], Response::HTTP_FORBIDDEN);
         }
 
+        $playbackEntitlement = $entitlement;
+        if ($playbackEntitlement === null && ! $content->is_free) {
+            $freeOffer = $content->offers->first(fn (Offer $offer): bool => $offer->offer_type === Offer::TYPE_FREE && $offer->isCurrentlyAvailable() && ($requestedQuality === null || $offer->quality === $requestedQuality));
+            $playbackEntitlement = new ContentEntitlement(['quality' => $freeOffer->quality, 'offer_id' => $freeOffer->id, 'access_type' => Offer::TYPE_FREE]);
+            $playbackEntitlement->setRelation('offer', $freeOffer);
+        }
         $episodeId = $request->query('episode_id');
         $resolvedEpisodeId = is_string($episodeId) ? $episodeId : null;
 
@@ -228,7 +235,7 @@ class StorefrontController extends ApiController
         $countryCode = $this->geoLocation->resolveCountryCode($request);
         $playback = $this->resolvePlaybackPayload(
             $content,
-            $entitlement,
+            $playbackEntitlement,
             $resolvedEpisodeId,
             $locale,
             $countryCode,
@@ -245,10 +252,11 @@ class StorefrontController extends ApiController
             'user_id' => $user?->id,
             'content_id' => $content->id,
             'content_format_id' => $playback['content_format_id'],
-            'offer_id' => $entitlement?->offer_id,
+            'offer_id' => $playbackEntitlement?->offer_id,
+            'content_entitlement_id' => $entitlement?->id,
             'account_profile_id' => $profile?->id,
             'country_code' => $countryCode,
-            'status' => PlaybackSession::STATUS_STARTED,
+            'status' => 'prepared',
             'started_at' => now(),
             'session_token' => Str::random(40),
             'meta' => [
@@ -256,24 +264,6 @@ class StorefrontController extends ApiController
                 'episode_id' => $resolvedEpisodeId,
             ],
         ]);
-
-        if ($user !== null && $resolvedEpisodeId !== null) {
-            $progress = WatchProgress::query()->firstOrNew([
-                'user_id' => $user->id,
-                'account_profile_id' => $profile?->id,
-                'content_id' => $content->id,
-                'episode_id' => $resolvedEpisodeId,
-            ]);
-
-            $progress->forceFill([
-                'content_format_id' => $playback['content_format_id'],
-                'last_watched_at' => now(),
-                'meta' => [
-                    ...($progress->meta ?? []),
-                    'last_playback_session_token' => $playbackSession->session_token,
-                ],
-            ])->save();
-        }
 
         return response()->json([
             'content' => [
@@ -292,7 +282,7 @@ class StorefrontController extends ApiController
                 'url' => $playback['url'],
                 'embed_url' => $this->appendBunnyAuthentication(
                     $playback['embed_url'],
-                    $playback['bunny_auth'] ?? null,
+                    $playback['embed_auth'] ?? null,
                 ),
                 'hls_url' => $playback['hls_url'] ?? null,
                 'bunny_token' => data_get($playback, 'bunny_auth.token'),
@@ -302,13 +292,16 @@ class StorefrontController extends ApiController
                 'drm' => $playback['drm'],
                 'offer_type' => $entitlement?->access_type ?? ($hasFreeAccess ? Offer::TYPE_FREE : null),
                 'expires_at' => $entitlement?->expires_at?->toIso8601String(),
-                'is_lifetime' => $entitlement?->expires_at === null,
+                'is_lifetime' => $entitlement?->access_type === Offer::TYPE_LIFETIME,
+                'activation_deadline_at' => $entitlement?->activation_deadline_at?->toIso8601String(),
+                'activated_at' => $entitlement?->activated_at?->toIso8601String(),
+                'rental_duration_seconds' => $entitlement?->rental_duration_seconds,
                 'country_code' => $countryCode,
                 'session_token' => $playbackSession->session_token,
             ],
             'subtitles' => $playback['subtitles'],
             'continue_watching' => $this->continueWatchingData($user?->id, $profile?->id, $content->id, $resolvedEpisodeId),
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -336,8 +329,14 @@ class StorefrontController extends ApiController
                             return $leftActiveScore <=> $rightActiveScore;
                         }
 
-                        $leftLifetimeScore = $left->expires_at === null ? 0 : 1;
-                        $rightLifetimeScore = $right->expires_at === null ? 0 : 1;
+                        $qualityRank = ['SD' => 0, 'HD' => 1, 'Full HD' => 2, '4K' => 3];
+                        $qualityComparison = ($qualityRank[$right->quality] ?? -1) <=> ($qualityRank[$left->quality] ?? -1);
+                        if ($qualityComparison !== 0) {
+                            return $qualityComparison;
+                        }
+
+                        $leftLifetimeScore = $left->access_type === Offer::TYPE_LIFETIME ? 0 : 1;
+                        $rightLifetimeScore = $right->access_type === Offer::TYPE_LIFETIME ? 0 : 1;
 
                         if ($leftLifetimeScore !== $rightLifetimeScore) {
                             return $leftLifetimeScore <=> $rightLifetimeScore;
@@ -373,6 +372,7 @@ class StorefrontController extends ApiController
         $sortedVideos = collect($content->videos ?? [])->sortBy('sort_order')->values();
         $primaryVideo = $sortedVideos->firstWhere('is_primary', true) ?? $sortedVideos->first();
         $primaryVideoUrl = data_get($primaryVideo, 'video_url') ?: $content->trailer_url;
+        $ttlSeconds = $entitlement?->expires_at ? max(1, min(300, $entitlement->expires_at->timestamp - now()->timestamp)) : 300;
         $resolvedFormat = $this->playbackAccess->resolveAvailableFormat($content, $countryCode, $entitlement?->quality);
 
         if (! $this->playbackAccess->isContentCurrentlyAvailable($content)) {
@@ -546,7 +546,7 @@ class StorefrontController extends ApiController
             $episodeUrl = $episodeEmbedUrl
                 ?: data_get($seriesEpisode, 'video_url')
                 ?: data_get($seriesEpisode, 'trailer_url')
-                ?: $this->bunnyToken->signedStreamUrl($resolvedFormat)
+                ?: $this->bunnyToken->signedStreamUrl($resolvedFormat, expiresAt: $entitlement?->expires_at?->timestamp)
                 ?: $primaryVideoUrl;
             $episodeVideoId = (string) (data_get($seriesEpisode, 'bunny_video_id') ?: $resolvedFormat->bunny_video_id);
 
@@ -554,7 +554,8 @@ class StorefrontController extends ApiController
                 'url' => $episodeUrl,
                 'embed_url' => $episodeEmbedUrl ?: $this->bunnyEmbedUrl($resolvedFormat),
                 'hls_url' => $this->resolveWebHlsUrl($resolvedFormat),
-                'bunny_auth' => $this->bunnyToken->embedViewToken($resolvedFormat, $episodeVideoId),
+                'bunny_auth' => $this->bunnyToken->embedViewToken($resolvedFormat, $episodeVideoId, $ttlSeconds),
+                'embed_auth' => $this->bunnyToken->iframeViewToken($resolvedFormat, $episodeVideoId, $ttlSeconds),
                 'quality' => $resolvedFormat->quality,
                 'content_format_id' => $resolvedFormat->id,
                 'drm' => $this->formatDrmData($resolvedFormat),
@@ -575,13 +576,14 @@ class StorefrontController extends ApiController
         }
 
         return [
-            'url' => $this->bunnyToken->signedStreamUrl($resolvedFormat) ?: $primaryVideoUrl,
+            'url' => $this->bunnyToken->signedStreamUrl($resolvedFormat, expiresAt: $entitlement?->expires_at?->timestamp) ?: $primaryVideoUrl,
             'embed_url' => $this->bunnyEmbedUrl($resolvedFormat),
             // Lets the web client own the player instead of falling back to
             // Bunny's iframe, which cannot host our ad breaks or controls.
             // Gated: see services.bunny.web_native_playback.
             'hls_url' => $this->resolveWebHlsUrl($resolvedFormat),
-            'bunny_auth' => $this->bunnyToken->embedViewToken($resolvedFormat),
+            'bunny_auth' => $this->bunnyToken->embedViewToken($resolvedFormat, ttlSeconds: $ttlSeconds),
+            'embed_auth' => $this->bunnyToken->iframeViewToken($resolvedFormat, ttlSeconds: $ttlSeconds),
             'quality' => $resolvedFormat->quality,
             'content_format_id' => $resolvedFormat->id,
             'drm' => $this->formatDrmData($resolvedFormat),
@@ -689,7 +691,7 @@ class StorefrontController extends ApiController
         }
 
         return [
-            'position_seconds' => $progress->position_seconds,
+            'position_seconds' => $progress->is_completed ? 0 : $progress->position_seconds,
             'duration_seconds' => $progress->duration_seconds,
             'watch_time_seconds' => $progress->watch_time_seconds,
             'last_watched_at' => $progress->last_watched_at?->toIso8601String(),

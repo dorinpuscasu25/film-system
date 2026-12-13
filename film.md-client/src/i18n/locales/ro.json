@@ -249,7 +249,11 @@
     "discount": "Reducere",
     "total": "Total",
     "pay": "Plătește",
-    "coupon_invalid": "Cuponul nu este valid"
+    "coupon_invalid": "Cuponul nu este valid",
+    "watch_later_title": "Cumpără acum. Privește când vrei.",
+    "watch_later_description": "Ai 30 de zile de la cumpărare să începi filmul. Perioada aleasă ({{duration}}) începe abia la prima redare efectivă, nu la cumpărare sau la vizionarea trailerului. Poți revedea filmul în această perioadă.",
+    "start_before": "Începe până la {{date}}",
+    "purchased_later": "Filmul este în biblioteca ta. Îl poți începe când dorești, în următoarele 30 de zile."
   },
   "wallet": {
     "channel_card": "Card",
@@ -352,7 +356,9 @@
     "quality": "Calitate",
     "speed": "Viteză",
     "picture_in_picture": "Imagine în imagine",
-    "fullscreen": "Ecran complet"
+    "fullscreen": "Ecran complet",
+    "access_expired": "Perioada de vizionare a expirat.",
+    "verification_lost": "Conexiunea pentru verificarea accesului s-a întrerupt. Încearcă din nou."
   },
   "footer": {
     "tagline": "Streaming premium pay-per-content. Fără abonamente, doar filme bune.",

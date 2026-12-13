@@ -365,6 +365,12 @@ private struct PurchaseSheet: View {
                     if app.isKidsProfile {
                         kidsNotice
                     } else {
+                    if selected?.offerType == "rental" || (selected == nil && content.purchaseOffers.contains(where: { $0.offerType == "rental" })) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(app.tr("Cumpără acum. Privește când vrei.")).font(.headline).foregroundStyle(FilmotecaTheme.accent)
+                            Text(app.tr("Ai 30 de zile de la cumpărare să începi filmul. Perioada aleasă începe la prima redare efectivă, nu la cumpărare sau la vizionarea trailerului.")).font(.subheadline).foregroundStyle(FilmotecaTheme.muted)
+                        }.padding().background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                    }
                     // Most expensive first (7 days before 2 days): the bigger price anchors the
                     // choice, and each duration gets its own colour so the blocks read at a glance.
                     ForEach(Array(offerGroups.enumerated()), id: \.element.id) { index, group in

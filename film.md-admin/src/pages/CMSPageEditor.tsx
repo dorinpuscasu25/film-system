@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftIcon, DatabaseIcon, SaveIcon, SearchIcon } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { CKEditor } from "@ckeditor/ckeditor5-react";
@@ -27,6 +27,8 @@ import {
   PasteFromOffice,
   SourceEditing,
   Table,
+  TableProperties,
+  TableCellProperties,
   TableToolbar,
   Underline,
 } from "ckeditor5";
@@ -112,6 +114,7 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const editorRef = useRef<ClassicEditor | null>(null);
 
   const editorConfig = useMemo(
     () => ({
@@ -130,6 +133,8 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
         Link,
         BlockQuote,
         Table,
+        TableProperties,
+        TableCellProperties,
         TableToolbar,
         MediaEmbed,
         Image,
@@ -177,7 +182,14 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
         toolbar: ["imageTextAlternative", "toggleImageCaption", "imageStyle:inline", "imageStyle:block", "imageStyle:side", "resizeImage"],
       },
       table: {
-        contentToolbar: ["tableColumn", "tableRow", "mergeTableCells"],
+        contentToolbar: ["tableColumn", "tableRow", "mergeTableCells", "tableProperties", "tableCellProperties"],
+      },
+      htmlSupport: {
+        allow: [{
+          name: /^(div|section|article|aside|p|span|a|strong|b|em|i|table|thead|tbody|tr|td|th|figure|figcaption|img|h[1-6]|ul|ol|li|blockquote|hr)$/,
+          classes: [/^cms-[a-z0-9-]+$/, /^image(?:-inline|-style-[a-z-]+)?$/, "table", "text-tiny", "text-small", "text-big", "text-huge"],
+          styles: ["color", "background", "background-color", "font-size", "font-weight", "font-style", "font-family", "line-height", "letter-spacing", "text-align", "text-decoration", "text-transform", "vertical-align", "white-space", "padding", "padding-top", "padding-right", "padding-bottom", "padding-left", "margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "border", "border-top", "border-right", "border-bottom", "border-left", "border-color", "border-width", "border-style", "border-radius", "border-collapse", "border-spacing", "width", "max-width", "height", "max-height", "display", "gap", "row-gap", "column-gap", "grid-template-columns", "flex-wrap", "flex-direction", "flex", "align-items", "justify-content", "object-fit", "table-layout", "list-style-type"],
+        }],
       },
     }),
     [],
@@ -252,6 +264,7 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
     }
     const missing = form.extra_locales.find((locale) => !form.title[locale]?.trim());
     if (missing) {
+      if (editorRef.current) updateLocalized("content", editorRef.current.getData());
       setActiveLocale(missing);
       setError(`Completează titlul în ${missing.toUpperCase()} sau șterge limba.`);
       return;
@@ -259,12 +272,15 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
 
     try {
       setIsSaving(true);
+      // getData also commits edits made while CKEditor's source mode is open.
+      const payload = { ...form, content: { ...form.content, [activeLocale]: editorRef.current?.getData() ?? form.content[activeLocale] ?? "" } };
+      setForm(payload);
       if (isNew) {
-        const response = await adminApi.createPage(form);
+        const response = await adminApi.createPage(payload);
         setSuccess("Pagina a fost creată.");
         navigate(`/cms/${response.page.id}`, { replace: true });
       } else if (pageId) {
-        await adminApi.updatePage(Number(pageId), form);
+        await adminApi.updatePage(Number(pageId), payload);
         setSuccess("Pagina a fost salvată.");
       }
     } catch (saveError) {
@@ -298,7 +314,9 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
       {error ? <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
       {success ? <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{success}</div> : null}
 
-      <Tabs defaultValue="data">
+      <Tabs defaultValue="data" onValueChange={() => {
+        if (editorRef.current) updateLocalized("content", editorRef.current.getData());
+      }}>
         <TabsList>
           <TabsTrigger value="data">
             <DatabaseIcon className="mr-2 h-4 w-4" />
@@ -317,7 +335,10 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
               <LocaleSwitcher
                 className="mt-2"
                 active={activeLocale}
-                onActiveChange={setActiveLocale}
+                onActiveChange={(locale) => {
+                  if (editorRef.current) updateLocalized("content", editorRef.current.getData());
+                  setActiveLocale(locale);
+                }}
                 extraLocales={form.extra_locales}
                 options={extraOptions}
                 max={maxExtra}
@@ -369,12 +390,34 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
 
               <div className="space-y-2">
                 <Label>Conținut</Label>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" disabled={(form.content[activeLocale] ?? "").includes("[[price-plans]]")} onClick={() => {
+                    const content = editorRef.current?.getData() ?? form.content[activeLocale] ?? "";
+                    if (!content.includes("[[price-plans]]")) updateLocalized("content", `${content}<p>[[price-plans]]</p>`);
+                  }}>
+                    Inserează tarife dinamice
+                  </Button>
+                  {!(form.content[activeLocale] ?? "").trim() && (
+                    <Button type="button" variant="outline" onClick={() => updateLocalized("content", pricingTemplate(activeLocale))}>
+                      Șablon politică de prețuri
+                    </Button>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500">
+                  Tarifele se actualizează automat din „Planuri de preț”. Culorile, spațierea și formatarea sigură se păstrează la salvare.
+                </p>
+                <details className="text-xs text-slate-500">
+                  <summary className="cursor-pointer">Formatare avansată în sursa HTML</summary>
+                  <p className="mt-2">Păstrează [[price-plans]] într-un paragraf separat. Pentru carduri și accente poți folosi clasele cms-cards, cms-card, cms-card-gold, cms-callout, cms-gold și cms-muted. Scripturile, blocurile &lt;style&gt; și poziționarea peste interfața site-ului sunt eliminate.</p>
+                </details>
                 <div className="cms-editor min-h-[520px] rounded-lg border bg-white">
                   <CKEditor
                     key={activeLocale}
                     editor={ClassicEditor}
                     config={editorConfig}
                     data={form.content[activeLocale] ?? ""}
+                    onReady={(editor) => { editorRef.current = editor; }}
+                    onAfterDestroy={() => { editorRef.current = null; }}
                     onChange={(_, editor) => updateLocalized("content", editor.getData())}
                   />
                 </div>
@@ -404,4 +447,14 @@ export function CMSPageEditor({ pageId }: { pageId?: string }) {
       </Tabs>
     </form>
   );
+}
+
+function pricingTemplate(locale: string): string {
+  const text = locale === "en"
+    ? ["No subscriptions. Pay only for what you want to watch.", "Buy now. Watch when you want.", "Choose your film and the viewing option that suits you.", "How are prices determined?", "Prices depend on licensing terms, content, quality and the viewing period."]
+    : locale === "ru"
+      ? ["Без подписки. Платите только за то, что хотите посмотреть.", "Покупайте сейчас. Смотрите, когда удобно.", "Выберите фильм и подходящий вариант просмотра.", "Как формируются цены?", "Цены зависят от условий лицензирования, контента, качества и периода просмотра."]
+      : ["Fără abonamente. Plătești doar pentru ceea ce vrei să privești.", "Cumpără acum. Privește când vrei.", "Alege filmul și opțiunea de vizionare care ți se potrivesc.", "Cum sunt stabilite prețurile?", "Prețurile depind de condițiile de licențiere, conținut, calitate și perioada de vizionare."];
+
+  return `<p style="font-size:22px;font-weight:bold">${text[0]}</p><div class="cms-callout"><p class="cms-gold"><strong>${text[1]}</strong></p><p>${text[2]}</p></div><p>[[price-plans]]</p><div class="cms-card"><h2>${text[3]}</h2><p>${text[4]}</p></div>`;
 }

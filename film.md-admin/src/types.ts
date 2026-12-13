@@ -678,6 +678,12 @@ export interface PaymentRefundResponse {
 }
 
 export interface PlaybackOpsStats {
+  purchases?: number;
+  activations?: number;
+  awaiting_activation?: number;
+  repeat_viewings?: number;
+  bandwidth_bytes?: number;
+  traffic_synced_at?: string | null;
   active_streams: number;
   completed_today: number;
   total_watch_time_seconds: number;

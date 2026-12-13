@@ -253,6 +253,13 @@ export function PurchaseModal({
                 {t('checkout.choose_option')}
               </p>
 
+              {selectedOffer?.accessType === 'rental' && (
+                <div className="mb-6 w-full max-w-3xl rounded-xl border border-accentGold/30 bg-black/45 p-4 sm:p-5">
+                  <p className="font-bold text-accentGold">{t('checkout.watch_later_title')}</p>
+                  <p className="mt-2 text-sm leading-6 text-gray-200">{t('checkout.watch_later_description', { duration: groupLabel(selectedOffer, t) })}</p>
+                </div>
+              )}
+
               <div className="mb-6 grid w-full max-w-3xl grid-cols-1 gap-4 sm:mb-10 md:grid-cols-2 md:gap-5">
                 {offerGroups.map((group, index) => {
                   const tint = GROUP_TINTS[index] ?? FALLBACK_TINT;

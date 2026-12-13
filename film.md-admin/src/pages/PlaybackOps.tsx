@@ -328,6 +328,10 @@ export function PlaybackOps({
       <div className={`grid gap-4 md:grid-cols-2 ${advertisingOnly ? "xl:grid-cols-2" : "xl:grid-cols-4"}`}>
         {!advertisingOnly ? (
           <>
+            <StatsCard title="Procurări" value={ops.stats.purchases ?? 0} icon={PlayCircleIcon} trendLabel={`${ops.stats.awaiting_activation ?? 0} neîncepute`} colorClass="bg-muted" />
+            <StatsCard title="Activări" value={ops.stats.activations ?? 0} icon={PlayCircleIcon} trendLabel="Prima redare a închirierilor" colorClass="bg-muted" />
+            <StatsCard title="Revizionări" value={ops.stats.repeat_viewings ?? 0} icon={PlayCircleIcon} trendLabel="Redări suplimentare în perioada procurată" colorClass="bg-muted" />
+            <StatsCard title="Trafic Bunny" value={`${((ops.stats.bandwidth_bytes ?? 0) / 1_000_000_000).toFixed(2)} GB`} icon={ActivityIcon} trendLabel={ops.stats.traffic_synced_at ? `Sincronizat: ${new Date(ops.stats.traffic_synced_at).toLocaleString()}` : 'Încă nesincronizat'} colorClass="bg-muted" />
             <StatsCard
               title="Streamuri active"
               value={ops.stats.active_streams}

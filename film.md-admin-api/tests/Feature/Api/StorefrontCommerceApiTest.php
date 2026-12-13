@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Api;
 
+use App\Jobs\ProcessVideoAnalyticsEvent;
+use App\Models\ContentEntitlement;
 use App\Models\Offer;
 use App\Models\PersonalAccessToken;
 use App\Models\PlatformSetting;
@@ -16,6 +18,7 @@ use Database\Seeders\AccessControlSeeder;
 use Database\Seeders\ContentSeeder;
 use Database\Seeders\TaxonomySeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class StorefrontCommerceApiTest extends TestCase
@@ -238,7 +241,7 @@ class StorefrontCommerceApiTest extends TestCase
         ]);
     }
 
-    public function test_an_hourly_rental_ends_after_its_hours(): void
+    public function test_an_hourly_rental_ends_after_its_hours_from_first_play(): void
     {
         $token = $this->registerViewerAndReturnToken();
         $offer = Offer::query()
@@ -252,8 +255,17 @@ class StorefrontCommerceApiTest extends TestCase
             'Authorization' => 'Bearer '.$token,
         ])->assertOk();
 
-        $entitlement = \App\Models\ContentEntitlement::query()->where('offer_id', $offer->id)->firstOrFail();
-        $this->assertSame(now()->addHours(6)->toIso8601String(), $entitlement->expires_at->toIso8601String());
+        $entitlement = ContentEntitlement::query()->where('offer_id', $offer->id)->firstOrFail();
+        $this->assertNull($entitlement->expires_at);
+        $this->assertSame(6 * 3600, $entitlement->rental_duration_seconds);
+        Queue::fake([ProcessVideoAnalyticsEvent::class]);
+        $this->travel(2)->days();
+        PersonalAccessToken::query()->where('user_id', $entitlement->user_id)->update(['expires_at' => now()->addDay()]);
+        $session = $this->getJson('/api/v1/storefront/content/teambuilding/playback', ['Authorization' => 'Bearer '.$token])->assertOk()->json('playback.session_token');
+        $this->postJson('/api/v1/storefront/tracking/watch-progress', [
+            'session_token' => $session, 'content_id' => $offer->content_id, 'event_type' => 'play',
+        ], ['Authorization' => 'Bearer '.$token])->assertOk();
+        $this->assertSame(now()->addHours(6)->toIso8601String(), $entitlement->fresh()->expires_at->toIso8601String());
     }
 
     public function test_purchase_records_declared_access_location(): void
@@ -353,6 +365,7 @@ class StorefrontCommerceApiTest extends TestCase
     public function test_playback_for_paid_title_requires_access_and_returns_offer_url_after_purchase(): void
     {
         config()->set('services.bunny.libraries.movies.api_key', 'test-library-api-key');
+        config()->set('services.bunny.libraries.movies.token_key', 'test-iframe-security-key');
         $token = $this->registerViewerAndReturnToken();
         $offer = Offer::query()
             ->where('name', 'Forever Full HD')

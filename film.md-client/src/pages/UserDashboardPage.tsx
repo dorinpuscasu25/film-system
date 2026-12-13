@@ -383,7 +383,7 @@ export function UserDashboardPage() {
               {purchasedMovies.length > 0 ? (
                 <div className="grid grid-cols-2 gap-6 md:grid-cols-3 lg:grid-cols-4">
                   {purchasedMovies.map(({ purchase, movie }) => {
-                    const isActive = !purchase.expiresAt || new Date() < new Date(purchase.expiresAt);
+                    const isActive = purchase.isActive !== false && ((!purchase.activatedAt && purchase.activationDeadlineAt) ? new Date() < new Date(purchase.activationDeadlineAt) : (!purchase.expiresAt || new Date() < new Date(purchase.expiresAt)));
 
                     return (
                       <div key={purchase.id} className="group relative overflow-hidden rounded-xl bg-surface">
@@ -398,7 +398,9 @@ export function UserDashboardPage() {
                           <div className="absolute inset-0 flex flex-col justify-end p-4">
                             <h3 className="mb-1 font-bold text-white">{movie.title}</h3>
                             <p className="mb-4 text-xs text-gray-300">
-                              {purchase.expiresAt
+                              {!purchase.activatedAt && purchase.activationDeadlineAt
+                                ? t('checkout.start_before', { date: new Date(purchase.activationDeadlineAt).toLocaleDateString() })
+                                : purchase.expiresAt
                                 ? t("dashboard.access_until", { date: new Date(purchase.expiresAt).toLocaleDateString() })
                                 : t("dashboard.lifetime_access")}
                             </p>
